@@ -7,6 +7,7 @@
 #   bash deploy/deploy.sh --config my-venue.env --open-terminal 1.0.2 [--force]
 #   bash deploy/deploy.sh --config my-venue.env --rollback <backup name> [--with-database]
 #   bash deploy/deploy.sh --config my-venue.env --list-backups | --status
+#   bash deploy/deploy.sh --config my-venue.env --verify maimai-q-1.0.2.tar.gz   (outside checks only)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
@@ -22,6 +23,7 @@ while [ $# -gt 0 ]; do
     --rollback) action="rollback"; target="$2"; shift 2 ;;
     --list-backups) action="list-backups"; shift ;;
     --status) action="status"; shift ;;
+    --verify) action="verify"; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     -*) echo "不认识的选项：$1" >&2; exit 2 ;;
     *) package="$1"; shift ;;
@@ -50,7 +52,7 @@ trap cleanup EXIT
 
 tool="$here/server_apply.py"
 version="" tag="" build="" asset="" apk_sha="" site_version=""
-if [ "$action" = "apply" ]; then
+if [ "$action" = "apply" ] || [ "$action" = "verify" ]; then
   [ -n "$package" ] && [ -f "$package" ] || { echo "缺少发布包文件。" >&2; exit 2; }
   echo "== 在本机校验发布包"
   tar -xzf "$package" -C "$local_dir"
@@ -79,6 +81,7 @@ PY
   echo "发布包 $version 校验通过。"
 fi
 
+if [ "$action" != "verify" ]; then
 echo "== 上传到 $SSH_TARGET"
 remote_dir="$(remote "mktemp -d /tmp/maimai-q-deploy.XXXXXX")"
 upload "$tool" "$config" "$SSH_TARGET:$remote_dir/"
@@ -98,8 +101,10 @@ esac
 quoted="$(printf "'%s' " "${args[@]}")"
 echo "== 在服务器上执行"
 remote "$SUDO python3 '$remote_dir/server_apply.py' --config '$cfg' $quoted"
+fi
 
-[ "$action" = "apply" ] || [ "$action" = "open-terminal" ] || exit 0
+[ "$action" = "apply" ] || [ "$action" = "open-terminal" ] || [ "$action" = "verify" ] || exit 0
+[ "$action" = "verify" ] && action="apply"  # same checks as after a deploy
 
 echo "== 从外部核对 $SITE_URL"
 updates_path="$(basename "${UPDATES_DIR:-/var/www/queue-site/terminal-updates}")"
@@ -108,9 +113,16 @@ problems=0
 parts="${only:-server,site,terminal}"
 if [ "$action" = "apply" ] && [[ "$parts" == *server* ]]; then
   if fetch "$SITE_URL/queue-api-healthz" >/dev/null; then echo "健康检查：正常"; else echo "健康检查：失败"; problems=1; fi
-  if body="$(fetch "$SITE_URL/api/versions" 2>/dev/null)"; then
-    running="$(printf '%s' "$body" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(((c.get("current") or {}).get("version","?") for c in d["components"] if c["key"]=="server"), "?"))')"
-    echo "版本信息接口：服务端 $running"
+  body="$(fetch "$SITE_URL/api/versions" 2>/dev/null || true)"
+  # Without the Nginx route a site often answers with its own page (HTML), not an error.
+  running="$(printf '%s' "$body" | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin)
+    print(next(((c.get("current") or {}).get("version", "?") for c in d["components"] if c["key"] == "server"), "?"))
+except Exception:
+    print("")' 2>/dev/null)"
+  if [ -n "$running" ]; then
+    echo "版本信息接口：服务端 ${running}"
     [ "$running" = "$version" ] || problems=1
   else
     echo "版本信息接口：站点上访问不到 /api/versions。"

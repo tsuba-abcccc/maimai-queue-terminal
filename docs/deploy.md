@@ -84,6 +84,7 @@ bash deploy/deploy.sh --config ~/maimai-q-venues/我的机厅.env maimai-q-1.0.2
 | `--rollback <备份名>` | 按备份把服务端、网页端和更新清单换回部署前 |
 | `--rollback <备份名> --with-database` | 同时换回数据库。备份之后写入的数据（新登记、操作日志等）会丢失，只在数据出错时用 |
 | `--list-backups`、`--status` | 列出部署备份；显示服务器上各部分的当前版本 |
+| `--verify <发布包>` | 只从外部核对（例如加好 Nginx 路由之后再核对一次） |
 
 ### 4. 没有 SSH 的部署者
 
