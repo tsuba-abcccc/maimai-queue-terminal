@@ -737,6 +737,16 @@ internal class ManagementApi(
         }
     }
 
+    /** The public version list of the venue server (/api/versions), as raw JSON. */
+    fun versions(): String {
+        val connection = openConnection(managementPath("/api/versions"), "GET")
+        try {
+            return readResponse(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun overviewEndpoint(): String = managementPath("/api/queue-management/overview")
 
     private fun commandEndpoint(): String = managementPath("/api/queue-management/commands")
@@ -784,7 +794,7 @@ internal class ManagementApi(
     }
 }
 
-private fun parseOverview(response: String): ManagementOverview {
+internal fun parseOverview(response: String): ManagementOverview {
     val source = JSONObject(response)
     val venue = source.optJSONObject("venue") ?: JSONObject()
     val terminal = source.optJSONObject("terminal") ?: JSONObject()
@@ -812,7 +822,8 @@ private fun parseOverview(response: String): ManagementOverview {
         ?.toBusinessHoursSettingsOrNull()
         ?: BusinessHoursSettings()
     return ManagementOverview(
-        venueName = venue.optString("name", "未命名机厅"),
+        // venue.name is null until it is filled in; optString would turn that into "null".
+        venueName = venue.optionalString("name") ?: "未命名机厅",
         venueCode = venue.optionalString("code"),
         terminalName = terminal.optionalString("name"),
         terminalOnline = terminal.optBoolean("online", false),

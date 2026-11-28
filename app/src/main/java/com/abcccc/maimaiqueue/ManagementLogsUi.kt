@@ -53,7 +53,7 @@ internal fun ManagementLogsPage(
         return
     }
     if (overview == null) {
-        EmptyManagementPage("暂无日志")
+        EmptyManagementPage("暂无操作日志")
         return
     }
     val queueId = overview.queueId
@@ -89,7 +89,7 @@ internal fun ManagementLogsPage(
                 nextCursor = page.nextCursor
                 onError(null)
             }.onFailure { throwable ->
-                onError(throwable.message ?: "日志读取失败")
+                onError(throwable.message ?: "操作日志读取失败")
             }
             busy = false
         }
@@ -110,7 +110,7 @@ internal fun ManagementLogsPage(
                 }
                 IconButton(onClick = { load(reset = true) }, enabled = !busy) {
                     if (busy && logs.isEmpty()) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Default.Refresh, contentDescription = "刷新日志")
+                    else Icon(Icons.Default.Refresh, contentDescription = "刷新操作日志")
                 }
             }
         }
@@ -141,7 +141,7 @@ internal fun ManagementLogsPage(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        "当前筛选暂无日志",
+                        "当前筛选暂无操作日志",
                         color = SecondaryText,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -160,7 +160,7 @@ internal fun ManagementLogsPage(
                         contentPadding = PaddingValues(vertical = 8.dp)
                     ) {
                         if (busy) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        else Text("加载更早日志")
+                        else Text("加载更早的操作日志")
                     }
                 }
             }

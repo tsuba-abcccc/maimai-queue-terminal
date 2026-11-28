@@ -143,6 +143,14 @@ const QUEUE_LOG_API_URL = import.meta.env.VITE_QUEUE_LOG_API_URL ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-logs')
 const QUEUE_VERSIONS_API_URL = import.meta.env.VITE_QUEUE_VERSIONS_API_URL ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-versions')
+// The version list every client reads (docs/releases/version-api-plan.md); the older address
+// above is used only when a venue server does not have it yet.
+const VERSIONS_API_URL = import.meta.env.VITE_VERSIONS_API_URL ||
+  QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'versions')
+// The version of this page, set at build time (vite.config.js). A copy of these files built
+// elsewhere may not set it; the page then does not compare itself.
+// eslint-disable-next-line no-undef
+const PAGE_VERSION = typeof __QUEUE_SITE_VERSION__ === 'string' ? __QUEUE_SITE_VERSION__ : null
 const QUEUE_ONLINE_PROFILE_API_URL = import.meta.env.VITE_QUEUE_ONLINE_PROFILE_API_URL ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-online/profile')
 const QUEUE_ONLINE_JOIN_API_URL = import.meta.env.VITE_QUEUE_ONLINE_JOIN_API_URL ||
@@ -373,7 +381,77 @@ const activeMachineGroup = computed(() => (
 
 const visibleMachines = computed(() => activeMachineGroup.value?.machines ?? machines.value)
 
+// 机厅与系统 → 版本信息, as the approved mockup (versions-mockup.html, 2026-11-28) and the apps
+// (VersionInfo.kt) show it: the same labels, lines and caption.
+const VERSION_STATUS_LABELS = {
+  LATEST: ['已是最新版本', 'latest'],
+  UPDATE_AVAILABLE: ['有新版本', 'update-available'],
+  PROJECT_UPDATE: ['项目已发布新版本', 'update-available'],
+  AHEAD: ['高于公开版本', 'ahead'],
+  UNAVAILABLE: ['暂时不可用', 'unknown'],
+  UNKNOWN: ['暂时无法确认', 'unknown']
+}
+
+function versionText(source) {
+  const version = normalizeClientVersion(source?.version)
+  if (!version) return null
+  return Number.isInteger(source.build) && source.build > 0 ? `${version}（构建 ${source.build}）` : version
+}
+
+function compareClientVersions(left, right) {
+  const parts = (value) => normalizeClientVersion(value)?.split(/[-+]/)[0].split('.').map(Number)
+  const a = parts(left)
+  const b = parts(right)
+  if (!a || !b) return null
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1
+  }
+  return 0
+}
+
+const clientVersionCaption = computed(() => {
+  if (clientVersions.value?.format !== 1) return null
+  const published = clientVersions.value.published
+  if (!published?.enabled) return '机厅未开启项目最新版本查询，以下只显示机厅当前的版本。'
+  if (published.checked_at) return `项目最新版本查询于 ${fullTimeText(published.checked_at)}。`
+  return '暂时无法查询项目最新版本，以下只显示机厅当前的版本。'
+})
+
 const clientVersionRows = computed(() => {
+  const source = clientVersions.value
+  if (source?.format === 1 && Array.isArray(source.components)) {
+    return source.components.filter((component) => component && component.name).map((component) => {
+      let [statusLabel, tone] = VERSION_STATUS_LABELS[component.status] || VERSION_STATUS_LABELS.UNKNOWN
+      const lines = []
+      let notice = typeof component.notice === 'string' && component.notice ? component.notice : null
+      let refresh = false
+      if (component.available !== false) {
+        const current = versionText(component.current)
+        lines.push(['当前版本', current || (component.key === 'terminal' ? '尚未上报' : '未知')])
+        const offered = component.key === 'terminal' ? versionText(component.offered) : null
+        if (offered && offered !== current) lines.push(['可安装版本', offered])
+        const published = versionText(component.published)
+        if (published) lines.push(['项目最新版本', published])
+        if (component.key === 'terminal' && component.current?.reported_at) {
+          lines.push(['最后上报', fullTimeText(component.current.reported_at)])
+        }
+        // The open page is older than the one deployed here: refreshing brings the new one.
+        if (component.key === 'website' && PAGE_VERSION &&
+          compareClientVersions(PAGE_VERSION, component.current?.version) === -1) {
+          ;[statusLabel, tone] = VERSION_STATUS_LABELS.UPDATE_AVAILABLE
+          lines.push(['当前页面', normalizeClientVersion(PAGE_VERSION)])
+          notice = '当前打开的页面版本较旧，刷新后即可使用新版本。'
+          refresh = true
+        }
+      }
+      return { key: component.key, name: component.name, statusLabel, tone, lines, notice, refresh }
+    })
+  }
+  return legacyClientVersionRows.value
+})
+
+// For a venue server without /api/versions (1.0.1 and earlier).
+const legacyClientVersionRows = computed(() => {
   const definitions = [
     { key: 'terminal', name: '现场终端' },
     { key: 'website', name: '网页端' },
@@ -389,16 +467,15 @@ const clientVersionRows = computed(() => {
       name: typeof source?.name === 'string' && source.name.trim()
         ? source.name.trim()
         : definition.name,
-      currentVersion: normalizeClientVersion(source?.current_version),
-      latestVersion: normalizeClientVersion(source?.latest_version),
-      updatedAt: source?.updated_at ?? null,
-      status,
-      statusLabel: {
-        LATEST: '已是最新版本',
-        UPDATE_AVAILABLE: '有新版本',
-        AHEAD: '高于公开版本',
-        UNKNOWN: '暂时无法确认'
-      }[status]
+      statusLabel: VERSION_STATUS_LABELS[status][0],
+      tone: VERSION_STATUS_LABELS[status][1],
+      lines: [
+        ['当前版本', normalizeClientVersion(source?.current_version) || '未知'],
+        ['最新版本', normalizeClientVersion(source?.latest_version) || '未知'],
+        ['最后上报', fullTimeText(source?.updated_at ?? null, '尚未上报')]
+      ],
+      notice: null,
+      refresh: false
     }
   })
 })
@@ -1456,13 +1533,16 @@ async function loadClientVersions() {
   clientVersionsLoading.value = true
   clientVersionsError.value = false
   const controller = new AbortController()
-  const timeout = window.setTimeout(() => controller.abort(), 5000)
+  // The venue server may ask GitHub for the project's latest release first (up to 5 seconds).
+  const timeout = window.setTimeout(() => controller.abort(), 9000)
   try {
-    const response = await fetch(QUEUE_VERSIONS_API_URL, {
+    const request = (url) => fetch(url, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: controller.signal
     })
+    let response = await request(VERSIONS_API_URL)
+    if (response.status === 404) response = await request(QUEUE_VERSIONS_API_URL)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const data = await response.json()
     if (!data?.components || typeof data.components !== 'object') {
@@ -1475,6 +1555,10 @@ async function loadClientVersions() {
     window.clearTimeout(timeout)
     clientVersionsLoading.value = false
   }
+}
+
+function reloadPage() {
+  window.location.reload()
 }
 
 function openVersionDialog() {
@@ -4038,7 +4122,7 @@ onBeforeUnmount(() => {
           <button :class="{ active: activeView === 'logs' }" type="button" @click="switchView('logs')">
             <!-- The icon of 查看日志, a page of records; a clock would read as 延后 (maintainer, 2026-11-28). -->
             <OperationIcon name="log" :size="15" />
-            日志
+            操作日志
           </button>
         </div>
         <div class="queue-system">
@@ -4339,18 +4423,18 @@ onBeforeUnmount(() => {
     <section v-else class="queue-logs" aria-live="polite">
       <header class="queue-logs-header">
         <div>
-          <h2>队列日志</h2>
-          <p>仅显示与公开排队状态有关的变动，不包含联系方式或玩家资料。</p>
+          <h2>操作日志</h2>
+          <p><span>仅显示与公开排队状态有关的变动，</span><span>不包含联系方式或玩家资料。</span></p>
         </div>
       </header>
       <div class="queue-log-filter-groups">
-        <div class="queue-log-filters" aria-label="按范围筛选日志">
+        <div class="queue-log-filters" aria-label="按范围筛选操作日志">
           <button v-for="filter in logMachineFilters" :key="filter.value" type="button"
             :class="{ active: logFilter === filter.value }" @click="logFilter = filter.value">
             {{ filter.label }}
           </button>
         </div>
-        <div class="queue-log-filters" aria-label="按操作来源筛选日志">
+        <div class="queue-log-filters" aria-label="按操作来源筛选操作日志">
           <button v-for="source in logSourceDefinitions" :key="source.value" type="button"
             :class="{ active: logSourceFilter === source.value }"
             @click="logSourceFilter = source.value">
@@ -4361,17 +4445,17 @@ onBeforeUnmount(() => {
 
       <div v-if="logsLoading" class="queue-logs-empty">
         <RefreshCw class="spinning" :size="20" aria-hidden="true" />
-        <span>正在读取日志</span>
+        <span>正在读取操作日志</span>
       </div>
       <div v-else-if="logsError" class="queue-logs-empty is-error">
         <TriangleAlert :size="20" aria-hidden="true" />
-        <strong>暂时无法读取日志</strong>
-        <span>队列状态仍可正常查看。请稍后重新读取日志。</span>
+        <strong>暂时无法读取操作日志</strong>
+        <span>队列状态仍可正常查看。请稍后重新读取操作日志。</span>
         <button type="button" @click="loadCurrentLogs(true)">重新读取</button>
       </div>
       <div v-else-if="filteredLogs.length === 0" class="queue-logs-empty">
         <OperationIcon name="log" :size="20" />
-        <strong>{{ currentLogs.length ? '这个筛选范围内没有日志' : '还没有可显示的队列日志' }}</strong>
+        <strong>{{ currentLogs.length ? '这个筛选范围内没有操作日志' : '还没有可显示的操作日志' }}</strong>
         <span>现场终端同步后发生的队列变动会显示在这里。</span>
       </div>
       <ol v-else class="queue-log-list">
@@ -4394,7 +4478,7 @@ onBeforeUnmount(() => {
       </ol>
       <button v-if="currentLogsNextCursor && !logsError" class="queue-load-more" type="button"
         :disabled="logsLoadingMore" @click="loadCurrentLogs(false)">
-        {{ logsLoadingMore ? '正在读取' : '查看更早的日志' }}
+        {{ logsLoadingMore ? '正在读取' : '查看更早的操作日志' }}
       </button>
     </section>
 
@@ -4438,6 +4522,7 @@ onBeforeUnmount(() => {
             </section>
 
             <h3 class="queue-version-section-title">版本信息</h3>
+            <p v-if="clientVersionCaption" class="queue-version-caption">{{ clientVersionCaption }}</p>
             <div v-if="clientVersionsLoading && !clientVersions" class="queue-version-loading" aria-live="polite">
               <RefreshCw :size="20" class="spinning" aria-hidden="true" />
               <span>正在读取版本信息</span>
@@ -4450,15 +4535,13 @@ onBeforeUnmount(() => {
                 <section v-for="row in clientVersionRows" :key="row.key">
                   <header>
                     <strong>{{ row.name }}</strong>
-                    <span :class="`is-${row.status.toLowerCase().replace('_', '-')}`">
-                      {{ row.statusLabel }}
-                    </span>
+                    <span :class="`is-${row.tone}`">{{ row.statusLabel }}</span>
                   </header>
-                  <dl>
-                    <div><dt>当前版本</dt><dd>{{ row.currentVersion || '未知' }}</dd></div>
-                    <div><dt>最新版本</dt><dd>{{ row.latestVersion || '未知' }}</dd></div>
-                    <div><dt>最后上报</dt><dd>{{ fullTimeText(row.updatedAt, '尚未上报') }}</dd></div>
+                  <dl v-if="row.lines.length">
+                    <div v-for="[label, value] in row.lines" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
                   </dl>
+                  <p v-if="row.notice" class="queue-version-notice">{{ row.notice }}</p>
+                  <button v-if="row.refresh" class="queue-detail-secondary" type="button" @click="reloadPage">刷新页面</button>
                 </section>
               </div>
               <button v-if="clientVersionsError" class="queue-detail-secondary" type="button"
@@ -5560,6 +5643,8 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
 .queue-logs-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .queue-logs-header h2 { margin: 0; border: 0; font-size: 20px; font-weight: 630; letter-spacing: 0; }
 .queue-logs-header p { margin: 4px 0 0; color: var(--queue-secondary); font-size: 11px; line-height: 1.5; }
+/* On a narrow screen the sentence wraps at its comma, never leaving one or two characters alone. */
+.queue-logs-header p span { display: inline-block; }
 .queue-log-filter-groups { display: grid; width: 100%; min-width: 0; margin-top: 13px; gap: 6px; }
 .queue-log-filters { display: flex; width: 100%; min-width: 0; padding: 3px; gap: 0; overflow: hidden; border-radius: 9px; background: var(--queue-position); }
 .queue-log-filters button { min-width: 0; min-height: 30px; padding: 0 7px; flex: 1 1 0; overflow: hidden; border: 0; border-radius: 7px; color: var(--queue-secondary); background: transparent; cursor: pointer; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; transition: color .16s ease, background .16s ease, box-shadow .16s ease; }
@@ -5716,6 +5801,7 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
 .queue-version-list dt, .queue-version-list dd { margin: 0; font-size: 10px; line-height: 1.45; }
 .queue-version-list dt { color: var(--queue-tertiary); }
 .queue-version-list dd { overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
+.queue-version-caption, .queue-version-notice { margin: 6px 0 0; color: var(--queue-secondary); font-size: 11px; line-height: 1.6; }
 
 .queue-online-dialog { width: min(100%, 520px); }
 .queue-online-form { display: grid; margin-top: 18px; gap: 16px; }

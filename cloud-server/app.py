@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 import time
 import unicodedata
+import urllib.request
 import warnings
 from contextlib import contextmanager
 from io import BytesIO
@@ -62,6 +63,26 @@ SEMANTIC_VERSION_PATTERN = re.compile(
     r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
     r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
+# The version of this project server code, shown by /api/versions as 服务端. Raised with every
+# release (docs/releases/version-api-plan.md).
+SERVER_VERSION = "1.0.2"
+# Where the project publishes its releases. A deployer running a fork sets QUEUE_RELEASE_REPOSITORY.
+DEFAULT_RELEASE_REPOSITORY = "tsuba-abcccc/maimai-queue-terminal"
+RELEASE_REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+RELEASE_CHECK_TIMEOUT_SECONDS = 2.5
+RELEASE_CHECK_RETRY_SECONDS = 600
+RELEASE_MANIFEST_MAX_BYTES = 64 * 1024
+RELEASE_API_MAX_BYTES = 2 * 1024 * 1024
+VERSION_COMPONENT_KEYS = ("terminal", "server", "website", "bot")
+VERSION_COMPONENT_NAMES = {
+    "terminal": "现场终端",
+    "server": "服务端",
+    "website": "网页端",
+    "bot": "QQ Bot",
+}
+BOT_UNAVAILABLE_NOTICE = "QQ Bot 正在重构，将随新版本恢复。"
+TERMINAL_UPDATE_OFFERED_NOTICE = "可在现场终端的“应用详情”中点击“检查更新”安装。"
+TERMINAL_UPDATE_NOT_OFFERED_NOTICE = "机厅部署新版本后，现场终端才能检查到这次更新。"
 PREFERENCES = {"SOLO", "OPEN_TO_JOIN"}
 STOP_REASONS = {"NOT_POWERED_ON", "NETWORK_DISCONNECTED", "MAINTENANCE", "OTHER"}
 REGISTRATION_TYPES = {"TEMPORARY", "PLAYER_PROFILE"}
@@ -785,6 +806,27 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
             "QUEUE_LATEST_WEBSITE_VERSION", "1.0.0"
         ),
         LATEST_BOT_VERSION=os.getenv("QUEUE_LATEST_BOT_VERSION", "0.4.0"),
+        # /api/versions reads what this venue has deployed from these files, at the places the
+        # project's Nginx example uses; a missing file only leaves that version unknown.
+        SITE_ROOT=os.getenv("QUEUE_SITE_ROOT", "/var/www/queue-site/dist").strip(),
+        TERMINAL_UPDATE_MANIFEST=os.getenv(
+            "QUEUE_TERMINAL_UPDATE_MANIFEST",
+            "/var/www/queue-site/terminal-updates/terminal-update.json",
+        ).strip(),
+        # The project's latest release, asked from GitHub Releases. Venue terminals cannot reach
+        # GitHub; this server can (the API answers in under a second, 2026-11-28).
+        RELEASE_REPOSITORY=os.getenv(
+            "QUEUE_RELEASE_REPOSITORY", DEFAULT_RELEASE_REPOSITORY
+        ).strip(),
+        RELEASE_CHECK_ENABLED=os.getenv("QUEUE_RELEASE_CHECK", "on").strip().lower()
+        not in {"0", "false", "no", "off"},
+        RELEASE_CHECK_INTERVAL_SECONDS=max(
+            600, int(os.getenv("QUEUE_RELEASE_CHECK_INTERVAL_SECONDS", "21600"))
+        ),
+        RELEASE_FETCHER=fetch_published_release,
+        # The QQ Bot is paused in 1.0.x (maintainer, 2026-11-27); /api/versions says so.
+        BOT_AVAILABLE=os.getenv("QUEUE_BOT_AVAILABLE", "false").strip().lower()
+        in {"1", "true", "yes", "on"},
         MAX_CONTENT_LENGTH=MAX_AVATAR_REQUEST_BYTES,
         JSON_AS_ASCII=False,
     )
@@ -1286,6 +1328,19 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS release_check (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                repository TEXT NOT NULL,
+                release_tag TEXT,
+                components TEXT,
+                succeeded_at INTEGER,
+                attempted_at INTEGER NOT NULL,
+                failed INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
         service_identity_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(service_identity)")
         }
@@ -1670,6 +1725,12 @@ def register_routes(app: Flask) -> None:
     @app.get("/api/queue-versions")
     def queue_versions():
         return read_queue_versions()
+
+    # One version list for every client (maintainer, 2026-11-28): the website, the management
+    # app and the terminal read this; /api/queue-versions stays for 1.0.0 clients.
+    @app.get("/api/versions")
+    def versions():
+        return read_versions()
 
     @app.route("/api/queue-terminal/installation", methods=["GET", "POST"])
     def queue_terminal_installation():
@@ -5792,6 +5853,10 @@ def read_queue_versions():
         if isinstance(terminal, dict):
             terminal_version = terminal.get("app_version")
         terminal_updated_at = snapshot_row["received_at"]
+    # For 1.0.0 clients. What this venue has deployed comes before the hand-set variables, which
+    # went stale on the maintainer's instance (0.13.6, 0.13.4 in 2026-11).
+    offered_terminal = read_offered_terminal_update()
+    deployed_website = read_deployed_website_version()
 
     return jsonify(
         {
@@ -5800,15 +5865,18 @@ def read_queue_versions():
                 "terminal": build_version_component(
                     "现场终端",
                     terminal_version,
-                    current_app.config.get("LATEST_TERMINAL_VERSION"),
+                    offered_terminal["version"]
+                    if offered_terminal is not None
+                    else current_app.config.get("LATEST_TERMINAL_VERSION"),
                     terminal_updated_at,
                 ),
                 "website": build_version_component(
                     "网页端",
-                    identity["website_version"] if identity is not None else None,
-                    current_app.config.get("LATEST_WEBSITE_VERSION"),
+                    deployed_website
+                    or (identity["website_version"] if identity is not None else None),
+                    deployed_website or current_app.config.get("LATEST_WEBSITE_VERSION"),
                     identity["website_version_updated_at"]
-                    if identity is not None
+                    if identity is not None and deployed_website is None
                     else None,
                 ),
                 "bot": build_version_component(
@@ -5818,6 +5886,363 @@ def read_queue_versions():
                     identity["bot_version_updated_at"] if identity is not None else None,
                 ),
             },
+        }
+    )
+
+
+def read_small_json_file(path_text: str) -> Any:
+    """A small JSON file, or None when it is missing, too large or not JSON."""
+    if not path_text:
+        return None
+    try:
+        path = Path(path_text)
+        if not path.is_file() or path.stat().st_size > RELEASE_MANIFEST_MAX_BYTES:
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def read_deployed_website_version() -> str | None:
+    """The website version this venue serves, from the version file in its site directory."""
+    root = current_app.config.get("SITE_ROOT") or ""
+    if not root:
+        return None
+    data = read_small_json_file(str(Path(root) / "queue-client-version.json"))
+    version = normalize_semantic_version(data.get("version")) if isinstance(data, dict) else None
+    return version[0] if version is not None else None
+
+
+def read_offered_terminal_update() -> dict[str, Any] | None:
+    """The terminal update this venue offers: its update manifest, the file the terminal reads."""
+    data = read_small_json_file(current_app.config.get("TERMINAL_UPDATE_MANIFEST") or "")
+    if not isinstance(data, dict):
+        return None
+    version = normalize_semantic_version(data.get("versionName"))
+    build = data.get("versionCode")
+    if version is None or type(build) is not int or not 0 < build <= 2_000_000_000:
+        return None
+    return {"version": version[0], "build": build}
+
+
+def read_url_bytes(url: str, headers: dict[str, str], max_bytes: int) -> bytes:
+    outgoing = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(outgoing, timeout=RELEASE_CHECK_TIMEOUT_SECONDS) as response:
+        data = response.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError("response too large")
+    return data
+
+
+def parse_release_components(source: Any) -> dict[str, dict[str, Any]]:
+    """The component versions of a release.json: {"components": {"terminal": {"version", "build"}}}."""
+    components = source.get("components") if isinstance(source, dict) else None
+    parsed: dict[str, dict[str, Any]] = {}
+    if not isinstance(components, dict):
+        return parsed
+    for key in VERSION_COMPONENT_KEYS:
+        entry = components.get(key)
+        if not isinstance(entry, dict):
+            continue
+        version = normalize_semantic_version(entry.get("version"))
+        if version is None:
+            continue
+        component: dict[str, Any] = {"version": version[0]}
+        build = entry.get("build")
+        if type(build) is int and 0 < build <= 2_000_000_000:
+            component["build"] = build
+        parsed[key] = component
+    return parsed
+
+
+def fetch_published_release(repository: str) -> dict[str, Any]:
+    """The project's latest release on GitHub: its tag and the versions in its release.json."""
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "maimai-q-server",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    release = json.loads(
+        read_url_bytes(
+            f"https://api.github.com/repos/{repository}/releases/latest",
+            headers,
+            RELEASE_API_MAX_BYTES,
+        )
+    )
+    tag = release.get("tag_name") if isinstance(release, dict) else None
+    if not isinstance(tag, str) or not tag.strip():
+        raise ValueError("release without a tag")
+    components: dict[str, dict[str, Any]] = {}
+    for asset in release.get("assets") or []:
+        if not isinstance(asset, dict) or asset.get("name") != "release.json":
+            continue
+        asset_url = asset.get("url")
+        if isinstance(asset_url, str) and asset_url.startswith("https://api.github.com/"):
+            components = parse_release_components(
+                json.loads(
+                    read_url_bytes(
+                        asset_url,
+                        {**headers, "Accept": "application/octet-stream"},
+                        RELEASE_MANIFEST_MAX_BYTES,
+                    )
+                )
+            )
+        break
+    if not components:
+        # A release made before release.json existed (1.0.0, 1.0.1): the tag is the version of
+        # the terminal, the server and the website alike.
+        version = normalize_semantic_version(tag.strip())
+        if version is not None:
+            components = {
+                key: {"version": version[0]} for key in ("terminal", "server", "website")
+            }
+    return {"tag": tag.strip()[:64], "components": components}
+
+
+def published_release_state() -> dict[str, Any]:
+    """
+    The project's latest release, asked from GitHub at most once per interval (after a failure,
+    again after RELEASE_CHECK_RETRY_SECONDS). The attempt is recorded before asking, so requests
+    arriving meanwhile use what is stored instead of asking again.
+    """
+    repository = current_app.config.get("RELEASE_REPOSITORY") or ""
+    if not current_app.config.get("RELEASE_CHECK_ENABLED") or not RELEASE_REPOSITORY_PATTERN.fullmatch(
+        repository
+    ):
+        return {"enabled": False, "release": None, "checked_at": None, "failed": False, "components": {}}
+    now = int(time.time())
+    with open_database() as connection:
+        row = connection.execute("SELECT * FROM release_check WHERE id = 1").fetchone()
+        if row is not None and row["repository"] != repository:
+            connection.execute("DELETE FROM release_check WHERE id = 1")
+            row = None
+        due = row is None or now - row["attempted_at"] >= (
+            RELEASE_CHECK_RETRY_SECONDS
+            if row["failed"]
+            else current_app.config["RELEASE_CHECK_INTERVAL_SECONDS"]
+        )
+        if due:
+            if row is None:
+                connection.execute(
+                    "INSERT INTO release_check (id, repository, attempted_at) VALUES (1, ?, ?)",
+                    (repository, now),
+                )
+            else:
+                connection.execute(
+                    "UPDATE release_check SET attempted_at = ? WHERE id = 1", (now,)
+                )
+            connection.commit()
+    if due:
+        try:
+            result = current_app.config["RELEASE_FETCHER"](repository)
+            components = parse_release_components({"components": result.get("components")})
+            with open_database() as connection:
+                connection.execute(
+                    """
+                    UPDATE release_check
+                    SET release_tag = ?, components = ?, succeeded_at = ?, failed = 0
+                    WHERE id = 1
+                    """,
+                    (str(result.get("tag") or "")[:64] or None, json.dumps(components), now),
+                )
+                connection.commit()
+        except Exception as error:  # Any network or format problem leaves the last good answer.
+            current_app.logger.warning("Release check failed: %s", error)
+            with open_database() as connection:
+                connection.execute("UPDATE release_check SET failed = 1 WHERE id = 1")
+                connection.commit()
+    with open_database() as connection:
+        row = connection.execute("SELECT * FROM release_check WHERE id = 1").fetchone()
+    components = {}
+    if row is not None and row["components"]:
+        try:
+            components = parse_release_components({"components": json.loads(row["components"])})
+        except ValueError:
+            components = {}
+    return {
+        "enabled": True,
+        "release": row["release_tag"] if row is not None else None,
+        "checked_at": optional_epoch_millis(row["succeeded_at"]) if row is not None else None,
+        "failed": bool(row["failed"]) if row is not None else False,
+        "components": components,
+    }
+
+
+def compare_component_versions(left: dict[str, Any], right: dict[str, Any]) -> int | None:
+    """Like compare_semantic_versions; equal versions are told apart by their build numbers."""
+    left_version = normalize_semantic_version(left.get("version"))
+    right_version = normalize_semantic_version(right.get("version"))
+    if left_version is None or right_version is None:
+        return None
+    comparison = compare_semantic_versions(left_version[1], right_version[1])
+    left_build = left.get("build")
+    right_build = right.get("build")
+    if comparison == 0 and type(left_build) is int and type(right_build) is int:
+        return (left_build > right_build) - (left_build < right_build)
+    return comparison
+
+
+def published_version_status(current: dict[str, Any] | None, published: dict[str, Any] | None) -> str:
+    if current is None or published is None:
+        return "UNKNOWN"
+    comparison = compare_component_versions(current, published)
+    if comparison is None:
+        return "UNKNOWN"
+    return "LATEST" if comparison == 0 else "PROJECT_UPDATE" if comparison < 0 else "AHEAD"
+
+
+def version_component(
+    key: str,
+    *,
+    status: str,
+    current: dict[str, Any] | None,
+    published: dict[str, Any] | None,
+    available: bool = True,
+    notice: str | None = None,
+    offered: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    component: dict[str, Any] = {
+        "key": key,
+        "name": VERSION_COMPONENT_NAMES[key],
+        "available": available,
+        "status": status,
+        "current": current,
+        "published": published,
+    }
+    if key == "terminal":
+        component["offered"] = offered
+    if notice:
+        component["notice"] = notice
+    return component
+
+
+def read_versions():
+    """
+    /api/versions (docs/releases/version-api-plan.md): each component's current version, and the
+    project's latest release to compare with; the terminal also with the update this venue offers,
+    because that is the only one it can install. Names and notices come from here, so that every
+    client shows the same words.
+    """
+    with open_database() as connection:
+        snapshot_row = connection.execute(
+            "SELECT payload, received_at FROM queue_snapshot WHERE id = 1"
+        ).fetchone()
+        identity = connection.execute(
+            """
+            SELECT bot_version, bot_version_updated_at, website_version
+            FROM service_identity WHERE profile_scope_id = ?
+            """,
+            (current_app.config["PROFILE_SCOPE_ID"],),
+        ).fetchone()
+
+    terminal_current = None
+    if snapshot_row is not None:
+        terminal = json.loads(snapshot_row["payload"]).get("terminal")
+        version = (
+            normalize_semantic_version(terminal.get("app_version"))
+            if isinstance(terminal, dict)
+            else None
+        )
+        if version is not None:
+            terminal_current = {"version": version[0]}
+            build = terminal.get("app_build")
+            if type(build) is int and build > 0:
+                terminal_current["build"] = build
+            terminal_current["reported_at"] = optional_epoch_millis(snapshot_row["received_at"])
+
+    published = published_release_state()
+    published_components = published["components"]
+    offered = read_offered_terminal_update()
+
+    terminal_status = published_version_status(
+        terminal_current, published_components.get("terminal")
+    )
+    if (
+        terminal_current is not None
+        and offered is not None
+        and (compare_component_versions(offered, terminal_current) or 0) > 0
+    ):
+        terminal_status = "UPDATE_AVAILABLE"
+    terminal_notice = {
+        "UPDATE_AVAILABLE": TERMINAL_UPDATE_OFFERED_NOTICE,
+        "PROJECT_UPDATE": TERMINAL_UPDATE_NOT_OFFERED_NOTICE,
+    }.get(terminal_status)
+
+    server_current = {"version": SERVER_VERSION}
+    website_version = read_deployed_website_version() or (
+        normalize_semantic_version(identity["website_version"])[0]
+        if identity is not None and normalize_semantic_version(identity["website_version"])
+        else None
+    )
+    website_current = {"version": website_version} if website_version else None
+
+    if current_app.config.get("BOT_AVAILABLE"):
+        bot_version = (
+            normalize_semantic_version(identity["bot_version"])
+            if identity is not None
+            else None
+        )
+        bot_current = (
+            {
+                "version": bot_version[0],
+                "reported_at": optional_epoch_millis(identity["bot_version_updated_at"]),
+            }
+            if bot_version is not None
+            else None
+        )
+        bot = version_component(
+            "bot",
+            status=published_version_status(bot_current, published_components.get("bot")),
+            current=bot_current,
+            published=published_components.get("bot"),
+        )
+    else:
+        bot = version_component(
+            "bot",
+            status="UNAVAILABLE",
+            current=None,
+            published=None,
+            available=False,
+            notice=BOT_UNAVAILABLE_NOTICE,
+        )
+
+    return jsonify(
+        {
+            "format": 1,
+            "checked_at": int(time.time()) * 1000,
+            "published": {
+                "enabled": published["enabled"],
+                "release": published["release"],
+                "checked_at": published["checked_at"],
+                "failed": published["failed"],
+            },
+            "components": [
+                version_component(
+                    "terminal",
+                    status=terminal_status,
+                    current=terminal_current,
+                    published=published_components.get("terminal"),
+                    offered=offered,
+                    notice=terminal_notice,
+                ),
+                version_component(
+                    "server",
+                    status=published_version_status(
+                        server_current, published_components.get("server")
+                    ),
+                    current=server_current,
+                    published=published_components.get("server"),
+                ),
+                version_component(
+                    "website",
+                    status=published_version_status(
+                        website_current, published_components.get("website")
+                    ),
+                    current=website_current,
+                    published=published_components.get("website"),
+                ),
+                bot,
+            ],
         }
     )
 
@@ -12460,6 +12885,8 @@ def normalize_snapshot(payload: dict[str, Any], device_id: str) -> dict[str, Any
     if not isinstance(terminal, dict):
         raise ValidationError("terminal 必须是对象。")
     app_version = read_optional_string(terminal, "app_version", maximum_length=32)
+    # The build number, which the update check compares (terminal 1.0.2 and later).
+    app_build = read_optional_integer(terminal, "app_build", minimum=1, maximum=2_000_000_000)
     terminal_name = (
         read_optional_string(terminal, "name", maximum_length=MAX_TERMINAL_NAME_CHARACTERS)
         if schema_version >= 8
@@ -12573,6 +13000,7 @@ def normalize_snapshot(payload: dict[str, Any], device_id: str) -> dict[str, Any
             "name": terminal_name,
             "online": True,
             "app_version": app_version,
+            "app_build": app_build,
             "last_seen_at": captured_at,
         },
         "venue": venue,

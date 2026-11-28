@@ -14,7 +14,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -33,7 +35,8 @@ internal data class Update(val code: Long, val version: String, val apk: URL, va
 private class HttpStatus(val code: Int) : java.io.IOException()
 private class UpdateSiteProblem(message: String) : java.io.IOException(message)
 
-private fun <T> readUrl(url: URL, read: (java.io.InputStream) -> T): T {
+/** [read] also gets the length the server announces, or -1 when it does not say. */
+private fun <T> readUrl(url: URL, read: (java.io.InputStream, Long) -> T): T {
     val connection = url.openConnection() as HttpURLConnection
     connection.instanceFollowRedirects = false
     connection.connectTimeout = 15000
@@ -41,13 +44,14 @@ private fun <T> readUrl(url: URL, read: (java.io.InputStream) -> T): T {
     try {
         val code = connection.responseCode
         if (code != HttpURLConnection.HTTP_OK) throw HttpStatus(code)
-        return connection.inputStream.use(read)
+        val length = connection.contentLengthLong
+        return connection.inputStream.use { read(it, length) }
     } finally {
         connection.disconnect()
     }
 }
 
-private fun readMetadata(url: URL): String = readUrl(url) { stream ->
+private fun readMetadata(url: URL): String = readUrl(url) { stream, _ ->
     val bytes = ByteArray(8193)
     var used = 0
     while (used < bytes.size) {
@@ -59,18 +63,61 @@ private fun readMetadata(url: URL): String = readUrl(url) { stream ->
     String(bytes, 0, used, Charsets.UTF_8).trim().removePrefix("\uFEFF")
 }
 
-// Older deployments already expose the component version matrix. Use it only
-// for information; an install always requires a complete OTA manifest.
-private fun unpublishedNotice(directory: URL, reason: String): String {
-    val reported = try {
-        val matrix = JSONObject(readMetadata(URL(directory, "/api/queue-versions")))
-        matrix.getJSONObject("components").getJSONObject("terminal").getString("latest_version")
-            .takeIf { it.matches(Regex("[0-9][A-Za-z0-9.+-]{0,39}")) }
-    } catch (_: Exception) {
-        null
+/** What the terminal uses from /api/versions (docs/releases/version-api-plan.md). */
+internal data class ServerVersions(
+    /** The version of the project server code this venue runs. */
+    val serverVersion: String?,
+    /** The terminal of the project's latest release, such as 1.0.2（构建 76）. */
+    val publishedTerminal: String?
+)
+
+private val versionText = Regex("[0-9][A-Za-z0-9.+-]{0,39}")
+
+internal fun parseServerVersions(raw: String): ServerVersions {
+    val components = JSONObject(raw).getJSONArray("components")
+    var server: String? = null
+    var published: String? = null
+    for (index in 0 until components.length()) {
+        val component = components.optJSONObject(index) ?: continue
+        when (component.optString("key")) {
+            "server" -> server = component.optJSONObject("current")?.optString("version")
+                ?.takeIf { it.matches(versionText) }
+            "terminal" -> published = component.optJSONObject("published")?.let { release ->
+                release.optString("version").takeIf { it.matches(versionText) }?.let { version ->
+                    val build = release.optLong("build", 0L)
+                    if (build > 0L) "$version（构建 $build）" else version
+                }
+            }
+        }
     }
-    return listOfNotNull(reason, reported?.let { "服务端记录的最新终端版本为 $it。" })
-        .joinToString("")
+    return ServerVersions(server, published)
+}
+
+/** The versions the venue server reports, or null when it cannot be read (an older server). */
+internal fun readServerVersions(directory: URL): ServerVersions? = try {
+    parseServerVersions(readMetadata(URL(directory, "/api/versions")))
+} catch (_: Exception) {
+    null
+}
+
+// Says which terminal the project has released, so that a missing manifest is plain. Older
+// servers only have the version matrix; either is for information, an install always requires
+// a complete OTA manifest.
+private fun unpublishedNotice(directory: URL, reason: String): String {
+    val published = readServerVersions(directory)?.publishedTerminal
+    val reported = if (published != null) {
+        "项目最新发布的现场终端版本为 $published。"
+    } else {
+        try {
+            val matrix = JSONObject(readMetadata(URL(directory, "/api/queue-versions")))
+            matrix.getJSONObject("components").getJSONObject("terminal").getString("latest_version")
+                .takeIf { it.matches(versionText) }
+                ?.let { "服务端记录的最新终端版本为 $it。" }
+        } catch (_: Exception) {
+            null
+        }
+    }
+    return listOfNotNull(reason, reported).joinToString("")
 }
 
 internal fun checkUpdate(directory: URL): Update? {
@@ -98,15 +145,17 @@ internal fun checkUpdate(directory: URL): Update? {
     return Update(code, version, URL(directory, "$tag/$asset"), digest)
 }
 
-private fun prepareApk(context: Context, update: Update): File {
+/** [onProgress] gets the whole percent downloaded each time it rises, when the length is known. */
+private fun prepareApk(context: Context, update: Update, onProgress: (Int) -> Unit = {}): File {
     val dir = File(context.cacheDir, "updates").apply { mkdirs() }
     val temp = File.createTempFile("download-", ".tmp", dir)
     try {
         val hash = MessageDigest.getInstance("SHA-256")
-        readUrl(update.apk) { input ->
+        readUrl(update.apk) { input, length ->
             temp.outputStream().use { output ->
                 val buffer = ByteArray(65536)
                 var total = 0L
+                var reported = -1
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
@@ -114,6 +163,13 @@ private fun prepareApk(context: Context, update: Update): File {
                     require(total <= 256L * 1024 * 1024)
                     hash.update(buffer, 0, count)
                     output.write(buffer, 0, count)
+                    if (length > 0L) {
+                        val percent = downloadPercent(total, length)
+                        if (percent != reported) {
+                            reported = percent
+                            onProgress(percent)
+                        }
+                    }
                 }
             }
         }
@@ -138,6 +194,119 @@ internal fun updateCheckFailure(error: Exception): String = when (error) {
     else -> "暂时无法连接服务器，请稍后重试。"
 }
 
+/**
+ * The whole percent of [total] bytes out of [length], at most 99 until the last byte (100 would
+ * read as done while the package is still being checked).
+ */
+internal fun downloadPercent(total: Long, length: Long): Int = when {
+    length <= 0L -> 0
+    total >= length -> 100
+    else -> (total * 100 / length).toInt().coerceIn(0, 99)
+}
+
+/**
+ * Checking, downloading and installing an update, for the whole app rather than the 应用详情
+ * dialog: closing the dialog no longer stops a download, and reopening it shows where it is
+ * (maintainer, 2026-11-28: “下载更新时不应该因为关闭弹窗暂停下载”). The download shows the
+ * percent done (“不要进度条了，百分比就行”).
+ */
+internal object TerminalUpdater {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var directory: URL? = null
+
+    var update by mutableStateOf<Update?>(null)
+        private set
+    var apk by mutableStateOf<File?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var status by mutableStateOf("")
+        private set
+    /** The percent downloaded while a download runs. */
+    var progress by mutableStateOf<Int?>(null)
+        private set
+
+    /** Starts afresh when the sync server changes; keeps everything while it stays the same. */
+    fun bind(target: URL) {
+        if (directory == target) return
+        if (busy) return
+        directory = target
+        update = null
+        apk = null
+        status = ""
+        progress = null
+    }
+
+    val action: String
+        get() = when {
+            update == null -> "检查更新"
+            apk == null -> "下载更新"
+            else -> "安装更新"
+        }
+
+    fun act(context: Context) {
+        val target = directory ?: return
+        if (busy) return
+        val appContext = context.applicationContext
+        val candidate = update
+        val ready = apk
+        if (candidate != null && ready != null) {
+            install(context, ready)
+            return
+        }
+        busy = true
+        scope.launch {
+            try {
+                if (candidate == null) {
+                    status = "正在检查更新。"
+                    val result = withContext(Dispatchers.IO) { checkUpdate(target) }
+                    update = result
+                    status = if (result == null) "当前已是最新版本。" else "发现新版本 ${result.version}。"
+                } else {
+                    progress = 0
+                    status = "正在下载安装包。"
+                    val file = withContext(Dispatchers.IO) {
+                        prepareApk(appContext, candidate) { percent ->
+                            scope.launch { if (busy) progress = percent }
+                        }
+                    }
+                    progress = null
+                    apk = file
+                    status = "安装包已校验。确认安装后，应用将关闭。"
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                progress = null
+                status = if (candidate == null) {
+                    updateCheckFailure(error)
+                } else {
+                    "暂时无法下载或校验安装包，请稍后重试。"
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun install(context: Context, ready: File) {
+        try {
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                status = "请在系统设置中允许安装应用。返回后点击“安装更新”。"
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")))
+            } else {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", ready)
+                context.startActivity(Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }
+        } catch (error: Exception) {
+            status = "暂时无法打开系统安装界面，请稍后重试。"
+        }
+    }
+}
+
 @Composable
 internal fun TerminalUpdateRow(endpoint: String) {
     val directory = remember(endpoint) { terminalUpdateDirectory(endpoint) }
@@ -146,60 +315,15 @@ internal fun TerminalUpdateRow(endpoint: String) {
         return
     }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var update by remember { mutableStateOf<Update?>(null) }
-    var apk by remember { mutableStateOf<File?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
-    val candidate = update
-    val action = when {
-        candidate == null -> "检查更新"
-        apk == null -> "下载更新"
-        else -> "安装更新"
-    }
-    val onClick: () -> Unit = {
-        busy = true
-        scope.launch {
-            try {
-                val ready = apk
-                if (candidate == null) {
-                    status = "正在检查更新。"
-                    val result = withContext(Dispatchers.IO) { checkUpdate(directory) }
-                    update = result
-                    status = if (result == null) "当前已是最新版本。" else "发现新版本 ${result.version}。"
-                } else if (ready == null) {
-                    status = "正在下载并校验安装包。"
-                    apk = withContext(Dispatchers.IO) { prepareApk(context, candidate) }
-                    status = "安装包已校验。确认安装后，应用将关闭。"
-                } else if (!context.packageManager.canRequestPackageInstalls()) {
-                    status = "请在系统设置中允许安装应用。返回后点击“安装更新”。"
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")))
-                } else {
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", ready)
-                    context.startActivity(Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(uri, "application/vnd.android.package-archive")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Exception) {
-                status = when {
-                    candidate == null -> updateCheckFailure(error)
-                    apk == null -> "暂时无法下载或校验安装包，请稍后重试。"
-                    else -> "暂时无法打开系统安装界面，请稍后重试。"
-                }
-            } finally {
-                busy = false
-            }
-        }
-    }
+    LaunchedEffect(directory) { TerminalUpdater.bind(directory) }
+    val updater = TerminalUpdater
+    val shownStatus = updater.progress?.let { "正在下载安装包，已完成 $it%。" } ?: updater.status
     Column(Modifier.fillMaxWidth()) {
-        TextButton(enabled = !busy, onClick = onClick) {
-            Text(action)
+        TextButton(enabled = !updater.busy, onClick = { updater.act(context) }) {
+            Text(updater.action)
         }
-        if (status.isNotEmpty()) {
-            Text(status, color = SecondaryText, fontSize = 12.sp)
+        if (shownStatus.isNotEmpty()) {
+            Text(shownStatus, color = SecondaryText, fontSize = 12.sp)
         }
     }
 }

@@ -121,6 +121,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -160,6 +161,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -3753,6 +3755,24 @@ internal fun RegistrationApp() {
             fixedPair = true,
             onShowDetails = { showPassingDetails(fixedPair = true) }
         )
+    }
+
+    /**
+     * Turns the 单人游玩 choice to let others pass on or off for [registration], from its own
+     * menu or from its position's menu (maintainer, 2026-11-28: the position menu shows the same
+     * tick box as for a fixed pair). The player's profile remembers the choice.
+     */
+    fun setSoloPassing(machineId: MachineId, registration: Registration) {
+        val enabled = !registration.allowsPassing
+        val changed = updateQueueByAction(
+            action = QueueAction.SetAllowsPassing(machineId.name, registration.key, enabled),
+            surfaceHomeFeedback = true,
+            homeFeedbackTitle = "游玩偏好已更改"
+        )
+        if (changed) {
+            rememberPassingChoice(registration.playerProfileId, enabled)
+            if (enabled) showPassingExplanationOnFirstUse(registration.playerProfileId, fixedPair = false)
+        }
     }
 
     /** Turns the choice of the fixed pair of [registrationKey] on or off, from any of its entries. */
@@ -7496,24 +7516,7 @@ internal fun RegistrationApp() {
                                         registration.playerProfileId
                                     )
                                 } else {
-                                    val changed = updateQueueByAction(
-                                        action = QueueAction.SetAllowsPassing(
-                                            selection.machineId.name,
-                                            registration.key,
-                                            enabled
-                                        ),
-                                        surfaceHomeFeedback = true,
-                                        homeFeedbackTitle = "游玩偏好已更改"
-                                    )
-                                    if (changed) {
-                                        rememberPassingChoice(registration.playerProfileId, enabled)
-                                        if (enabled) {
-                                            showPassingExplanationOnFirstUse(
-                                                registration.playerProfileId,
-                                                fixedPair = false
-                                            )
-                                        }
-                                    }
+                                    setSoloPassing(selection.machineId, registration)
                                 }
                             },
                             onShowPassingDetails = ::showPassingDetails,
@@ -8709,7 +8712,17 @@ internal fun RegistrationApp() {
                             }
                             // A tick box: the menu stays open and shows the new state.
                         },
-                        onShowPassingDetails = { showPassingDetails(fixedPair = true) },
+                        onToggleSoloPassing = {
+                            queueFor(selection.machineId).allRegistrations
+                                .singleOrNull { it.key in selection.registrationKeys }
+                                ?.let { setSoloPassing(selection.machineId, it) }
+                        },
+                        onShowPassingDetails = {
+                            showPassingDetails(
+                                fixedPair = queueFor(selection.machineId).allRegistrations
+                                    .any { it.key in selection.registrationKeys && it.fixedPartnerKey != null }
+                            )
+                        },
                         onFormFixedPair = {
                             val pair = queueFor(selection.machineId).allRegistrations
                                 .filter { it.key in selection.registrationKeys }
@@ -8721,7 +8734,12 @@ internal fun RegistrationApp() {
                         },
                         pairPassingStatus = selection.registrationKeys.firstOrNull()?.let { key ->
                             soloPassingState(shownQueue(selection.machineId).first, key)
-                                ?.let { soloPassingStatusText(it, fixedPair = true) }
+                                ?.let { state ->
+                                    soloPassingStatusText(
+                                        state,
+                                        fixedPair = selection.registrationKeys.size == 2
+                                    )
+                                }
                         },
                         onNoShow = {
                             val currentQueue = queueFor(selection.machineId)
@@ -20850,6 +20868,8 @@ private fun PositionActions(
     onReleaseFixedPair: () -> Unit,
     /** Turns the fixed pair's choice to let others pass on or off; null where it does not apply. */
     onTogglePairPassing: (() -> Unit)? = null,
+    /** The same for the one 单人游玩 registration of the position. */
+    onToggleSoloPassing: (() -> Unit)? = null,
     /** Opens the explanation of letting others pass (the question mark beside the tick box). */
     onShowPassingDetails: (() -> Unit)? = null,
     /** What the pair's choice currently leads to, for the line under the description. */
@@ -20871,6 +20891,10 @@ private fun PositionActions(
     val isFixedPair = registrations.size == 2 &&
         registrations[0].fixedPartnerKey == registrations[1].key &&
         registrations[1].fixedPartnerKey == registrations[0].key
+    // The one 单人游玩 registration of the position, whose choice to let others pass the menu
+    // shows as a fixed pair's is shown.
+    val soloPassingRegistration = registrations.singleOrNull()
+        ?.takeIf { it.fixedPartnerKey == null && it.preference == PlayPreference.SOLO }
     val detailPositionLabel = if (selection.isPlayingPosition) {
         playingPositionLabel
     } else {
@@ -21040,6 +21064,8 @@ private fun PositionActions(
             selection.registrationKeys.toSet()
         )
     }
+    // With the tick box to let others pass the menu can be taller than the screen; it scrolls
+    // (maintainer, 2026-11-28: keep the small text, “菜单可上下滚动”).
     ModalSurface(onDismiss, width = 560.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(detailPositionLabel, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -21119,7 +21145,7 @@ private fun PositionActions(
             fontSize = 12.sp,
             lineHeight = 18.sp
         )
-        if (pairPassingStatus != null && isFixedPair) {
+        if (pairPassingStatus != null && (isFixedPair || soloPassingRegistration != null)) {
             Spacer(Modifier.height(6.dp))
             RegistrationMenuStatusLine(pairPassingStatus, TextAlign.Start)
         }
@@ -21235,6 +21261,19 @@ private fun PositionActions(
                 enabled = machineOperational,
                 disabledReason = stoppedActionReason,
                 fixedPair = true,
+                onShowDetails = onShowPassingDetails
+            )
+        } else if (
+            soloPassingRegistration != null && isPhysicalWaitingPosition && !hasPendingCheckIn &&
+            onToggleSoloPassing != null && machineConfiguration.capacity == 2
+        ) {
+            // A 单人游玩 registration alone in its position gets the same tick box (maintainer,
+            // 2026-11-28: “像固定组合一样，点开位置菜单的时候显示一样的勾选框”).
+            SoloPassingOption(
+                checked = soloPassingRegistration.allowsPassing,
+                onToggle = onToggleSoloPassing,
+                enabled = machineOperational,
+                disabledReason = stoppedActionReason,
                 onShowDetails = onShowPassingDetails
             )
         } else {
@@ -23307,6 +23346,16 @@ private fun AppDetailsDialog(
             divider()
             AppDetailRowCompact("与服务端同步", summary)
         }
+        // The version of the project server code the venue runs, from /api/versions
+        // (docs/releases/version-api-plan.md: the terminal shows this one line).
+        terminalUpdateDirectory(queueSyncEndpoint)?.takeIf { BuildConfig.CLOUD_SYNC_AVAILABLE }?.let { directory ->
+            divider()
+            val serverVersion by produceState<String?>("正在读取", directory) {
+                value = withContext(Dispatchers.IO) { readServerVersions(directory) }?.serverVersion
+                    ?: "暂时无法读取"
+            }
+            AppDetailRowCompact("服务端版本", serverVersion ?: "暂时无法读取")
+        }
         Spacer(Modifier.height(12.dp))
         AppDetailSectionTitle("设备与数据")
         AppDetailRowCompact("设备", deviceDescription())
@@ -23416,6 +23465,11 @@ private fun TerminalInstallationDetailsDialog(
 @Composable
 private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     val releases = listOfNotNull(
+        // The local app skipped 1.0.1 (a terminal-only release), so its 1.0.2 entry includes 1.0.1.
+        if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.0.2", "统一的版本信息",
+            "应用详情新增“服务端版本”。在线更新下载安装包时，关闭应用详情不再中断下载，并显示已完成的百分比。单人游玩的登记独自在一个等待位置时，位置菜单中也可以勾选“允许后方的登记越过”。弹窗标题前的图标按文字基线对齐。")
+        else Triple("1.0.2", "操作图标与界面大小",
+            "登记菜单和位置菜单改为圆形图标按钮，关键操作配上专门设计的图标，登记菜单新增“查看日志”。界面大小增加 114%、118% 和 121% 三档。从“更多”打开玩家资料库时，正在排队的资料置顶，可以从资料页选择机台并确认加入排队。单人游玩的登记独自在一个等待位置时，位置菜单中也可以勾选“允许后方的登记越过”。弹窗标题前的图标按文字基线对齐。"),
         if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.0.1", "终端在线更新",
             "在应用详情中检查机厅服务器提供的新版本，下载并校验后按现场安排确认安装。界面大小增加 114%、118% 和 121% 三档。从“更多”打开玩家资料库时，正在排队的资料置顶，可以从资料页选择机台并确认加入排队。") else null,
         Triple(
@@ -25140,19 +25194,28 @@ private fun OperationDialogTitle(
     icon: OperationIcon,
     modifier: Modifier = Modifier
 ) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        // The strokes of Chinese characters sit 2 below the centre of the font's line at the
-        // title's 22, so the icon moves down by as much to share their centre line (measured on
-        // the emulator; maintainer, 2026-11-28: “logo中心线和文字对齐”). At the 15 of a button the
-        // difference is under 0.5 and needs nothing.
-        OperationIconImage(icon, PrimaryText, 24.dp, Modifier.offset(y = 2.dp))
+    // The icon shares the centre line of the Chinese characters (maintainer, 2026-11-28:
+    // “logo中心线和文字对齐”). A fixed nudge from the centre of the line fitted the emulator but
+    // sat low on the maintainer's device, whose font has other line metrics; so the icon is
+    // placed from the baseline instead, which every font shares (operationIconCentreAboveBaseline).
+    val baselineToIconTop = with(LocalDensity.current) {
+        12.dp.toPx() + QueueTextSize.DialogTitle.toPx() * CJK_CENTRE_ABOVE_BASELINE
+    }
+    Row(modifier) {
+        OperationIconImage(
+            icon,
+            PrimaryText,
+            24.dp,
+            Modifier.alignBy { baselineToIconTop.roundToInt() }
+        )
         Spacer(Modifier.width(10.dp))
         Text(
             title,
             color = PrimaryText,
             fontSize = QueueTextSize.DialogTitle,
             fontWeight = FontWeight.SemiBold,
-            lineHeight = 28.sp
+            lineHeight = 28.sp,
+            modifier = Modifier.alignBy(FirstBaseline)
         )
     }
 }

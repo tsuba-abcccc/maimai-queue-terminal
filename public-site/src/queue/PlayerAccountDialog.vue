@@ -1012,14 +1012,12 @@ onBeforeUnmount(() => {
   <div class="account-backdrop" @click.self="requestClose">
     <section class="account-dialog" role="dialog" aria-modal="true" :aria-label="title">
       <header>
-        <div class="account-title-icon" aria-hidden="true">
-          <ShieldCheck v-if="bindingToken && !bindingCompleted" :size="21" />
-          <UserRound v-else :size="21" />
-        </div>
-        <div>
-          <span>maimai Q</span>
-          <h2>{{ title }}</h2>
-        </div>
+        <!-- The icon left of the title in the title's colour, no circle, as the terminal's dialog
+             titles (maintainer, 2026-11-28). -->
+        <h2>
+          <ShieldCheck v-if="bindingToken && !bindingCompleted" class="account-title-icon" :size="22" aria-hidden="true" />
+          <UserRound v-else class="account-title-icon" :size="22" aria-hidden="true" />{{ title }}
+        </h2>
         <button
           type="button"
           :disabled="avatarSubmitting"
@@ -1550,10 +1548,12 @@ onBeforeUnmount(() => {
   --queue-soft-red: #3b2020; --queue-green: #63d8a0; --queue-soft-green: #173b2a;
   --queue-orange: #ffb35c; --queue-disabled: #2c2c2e;
 }
-.account-dialog header { display: grid; grid-template-columns: 42px 1fr 44px; gap: 12px; align-items: center; }
-.account-title-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; background: var(--queue-soft-blue); color: var(--queue-blue); }
-.account-dialog header span { display: block; color: var(--queue-secondary, #6e6e73); font-size: 11px; font-weight: 650; }
-.account-dialog h2 { margin: 2px 0 0; font-size: 21px; letter-spacing: 0; }
+.account-dialog header { display: grid; grid-template-columns: 1fr 44px; gap: 12px; align-items: center; }
+.account-dialog h2 { margin: 0; font-size: 21px; letter-spacing: 0; }
+/* Centred on the middle of the Chinese characters, placed from the baseline as the terminal's
+   OperationDialogTitle: 0.36 of the font size above it, between Apple's PingFang (0.334, measured)
+   and Android's Noto Sans CJK (0.38), so within half a pixel on either; half of 22 is 11. */
+.account-title-icon { margin-right: 10px; vertical-align: calc(0.36em - 11px); }
 .account-dialog header > button { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
 .account-dialog header > button:hover { background: var(--queue-soft, #f5f5f7); }
 .account-dialog header > button:disabled { opacity: .45; cursor: default; }

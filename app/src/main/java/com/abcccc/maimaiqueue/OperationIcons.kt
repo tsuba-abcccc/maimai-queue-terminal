@@ -23,6 +23,14 @@ import androidx.compose.ui.unit.dp
  * arrow of 结束本轮 always was. The path data is the mockup's, so the two cannot differ.
  */
 
+/**
+ * Where the middle of a Chinese character sits, above its baseline, in parts of the font size:
+ * CJK fonts draw ideographs in an em box from 0.88 above the baseline to 0.12 below it, so its
+ * middle is 0.38 above. An icon centred there shares the characters' centre line whatever the
+ * font's line height (dialog titles, maintainer 2026-11-28).
+ */
+internal const val CJK_CENTRE_ABOVE_BASELINE = 0.38f
+
 /** One line of an icon: SVG path data, and how strongly it is drawn (the origin of 转至 is faint). */
 internal class OperationIconPath(val pathData: String, val alpha: Float = 1f)
 

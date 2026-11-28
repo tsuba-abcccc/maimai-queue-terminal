@@ -11,11 +11,13 @@ parser.add_argument("apk", type=Path)
 parser.add_argument("tag")
 parser.add_argument("--aapt", default="aapt", help="Android SDK build-tools aapt")
 parser.add_argument("--apksigner", default="apksigner", help="Android SDK build-tools apksigner")
+parser.add_argument("--certificate", default="daa2e919d2f8d956c0a93417aae601e6ec658edc5ae7c9673830c53f649ec925",
+                    help="SHA-256 of the signing certificate (default: the project's long-term one)")
 args = parser.parse_args()
 certs = subprocess.check_output(
     [args.apksigner, "verify", "--print-certs", str(args.apk)], text=True
 )
-expected = "daa2e919d2f8d956c0a93417aae601e6ec658edc5ae7c9673830c53f649ec925"
+expected = args.certificate.lower()
 if re.findall(r"^Signer #\d+ certificate SHA-256 digest: (\w+)$", certs, re.M) != [expected]:
     parser.error("APK must use the project's long-term release certificate")
 if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", args.tag):

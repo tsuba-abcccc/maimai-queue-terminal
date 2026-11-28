@@ -13,6 +13,7 @@
 
 ## 快速链接
 
+- [发布与部署（1.0.2 起）](docs/deploy.md)
 - [公开测试版自建部署方案](docs/public-beta-deployment.md)
 - [独立公开队列页说明](public-site/README.md)
 - [玩家使用手册](docs/user-manual.md)
@@ -415,10 +416,12 @@ maimai-queue-terminal/
 ├─ app/                    Android 终端、界面和平台接入测试
 ├─ queue-core/             纯 Kotlin 队列模型、本轮规划和不变量测试
 ├─ cloud-server/           可选的 Flask 同步 API 与部署配置
+├─ deploy/                 发布脚本（维护者）和部署脚本（各机厅）
 ├─ koishi-bot/             Koishi OneBot 插件、接入说明和测试
 ├─ docs/
 │  ├─ cloud-queue-sync.md  同步协议和公开字段边界
 │  ├─ copywriting-guide.md 界面文字的写法规范
+│  ├─ deploy.md            发布与部署
 │  ├─ ui-guide.md          现场终端界面的样式规范
 │  ├─ update.md            累计更新日志
 │  ├─ user-manual.md       玩家使用手册

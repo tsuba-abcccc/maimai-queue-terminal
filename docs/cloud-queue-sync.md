@@ -136,7 +136,7 @@ Content-Type: application/json; charset=utf-8
 - `schema_version`、`queue_id`、`revision`、`captured_at` 和 `registration_open` 在所有版本中必填。`queue_id` 是 UUID；`revision` 是正整数，不超过 64 位有符号整数的上限；`captured_at` 是终端生成快照时的毫秒时间戳。
 - `machine_configuration_revision` 从版本 6 起必填，更早的版本由服务端记为 `1`。
 - `website_remote_enabled` 缺省为 `false`，`onebot_sync_enabled` 缺省为 `true`，出现时必须是布尔值。
-- `terminal` 在所有版本中都必须是对象。服务端只读取 `app_version`（可省略，最多 `32` 个字符）和版本 8 的 `name`；终端同时发送的 `id`、`online` 和 `last_seen_at` 不会被采用。
+- `terminal` 在所有版本中都必须是对象。服务端只读取 `app_version`（可省略，最多 `32` 个字符）、`app_build`（构建号，可省略，正整数；1.0.2 起的终端发送，不是正整数时整份快照以 `400` 拒绝）和版本 8 的 `name`；终端同时发送的 `id`、`online` 和 `last_seen_at` 不会被采用。
 - `machines` 的键必须是从 `A` 开始连续的 1 至 10 个字母。`recent_events` 缺省为空数组。
 - 顶层出现的其他键会被忽略。
 
@@ -1064,11 +1064,44 @@ Vary: Origin
 
 管理后台使用的 `GET /api/queue-management/logs` 是同一实现，但需要管理令牌。
 
-### 版本状态
+### 统一版本信息
+
+`GET /api/versions`（1.0.2 起）
+
+网页端“机厅与系统”、管理后台的“版本信息”和现场终端“应用详情”的“服务端版本”都读这个接口（方案见 [`releases/version-api-plan.md`](releases/version-api-plan.md)）。公开、只读、不缓存，始终返回 `200`。
+
+```json
+{
+  "format": 1,
+  "checked_at": 1795850000000,
+  "published": {"enabled": true, "release": "v1.0.2", "checked_at": 1795840000000, "failed": false},
+  "components": [
+    {"key": "terminal", "name": "现场终端", "available": true, "status": "UPDATE_AVAILABLE",
+     "notice": "可在现场终端的“应用详情”中点击“检查更新”安装。",
+     "current": {"version": "1.0.1", "build": 75, "reported_at": 1795849900000},
+     "offered": {"version": "1.0.2", "build": 76},
+     "published": {"version": "1.0.2", "build": 76}},
+    {"key": "server", "name": "服务端", "available": true, "status": "LATEST",
+     "current": {"version": "1.0.2"}, "published": {"version": "1.0.2"}},
+    {"key": "website", "name": "网页端", "available": true, "status": "LATEST",
+     "current": {"version": "1.0.2"}, "published": {"version": "1.0.2"}},
+    {"key": "bot", "name": "QQ Bot", "available": false, "status": "UNAVAILABLE",
+     "notice": "QQ Bot 正在重构，将随新版本恢复。", "current": null, "published": null}
+  ]
+}
+```
+
+- 四项的顺序、`name` 和 `notice` 由服务端给出，各端照着显示。
+- `current`：现场终端取当前快照的 `terminal.app_version` 和 `app_build`（`reported_at` 为快照接收时间）；服务端是项目服务端代码自身的版本；网页端读 `QUEUE_SITE_ROOT` 下的 `queue-client-version.json`，读不到时退回 QQ Bot 以前上报的值；QQ Bot 由 Bot 上报。
+- `offered`（只有现场终端）：`QUEUE_TERMINAL_UPDATE_MANIFEST` 指向的更新清单，即终端检查更新读的同一个文件。
+- `published`：项目最新发布。服务端按 `QUEUE_RELEASE_REPOSITORY` 询问 GitHub Releases 的最新发布，读取其中的 `release.json`（`{"components": {"terminal": {"version", "build"}, ...}}`）；没有该文件的旧发布，按标签版本作为终端、服务端和网页端的版本。默认每 6 小时询问一次，失败后 10 分钟再试，期间沿用上次成功的结果；询问会先记录，避免同时到达的请求重复询问。顶层 `published.checked_at` 是上次成功的时间，`failed` 表示最近一次失败；`enabled` 为 `false` 表示机厅关闭了查询。
+- `status`：`UPDATE_AVAILABLE`（只有现场终端：机厅提供的更新比终端正在运行的新）、`PROJECT_UPDATE`（低于项目最新发布）、`LATEST`、`AHEAD`、`UNKNOWN`（缺少任一侧）、`UNAVAILABLE`（QQ Bot 暂停，`QUEUE_BOT_AVAILABLE=false`）。比较按语义化版本，版本相同时再比较构建号。网页端另外比较打开的页面自身的版本，页面较旧时在本地提示刷新。
+
+### 版本状态（旧接口）
 
 `GET /api/queue-versions`
 
-返回现场终端、队列网站和 QQ Bot 当前运行的版本，以及与服务端配置的最新版本比较的结果。没有参数，始终返回 `200`。
+供 1.0.0 的终端、网页端和旧 QQ Bot 读取，1.0.2 起的客户端改读 `/api/versions`。返回现场终端、队列网站和 QQ Bot 当前运行的版本，以及与最新版本比较的结果。没有参数，始终返回 `200`。1.0.2 起，终端的 `latest_version` 优先取更新清单里的版本，网站的当前和最新版本优先取已部署网页的版本文件；读不到时才用下文的配置。
 
 ```json
 {

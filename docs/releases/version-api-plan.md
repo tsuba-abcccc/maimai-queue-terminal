@@ -1,4 +1,6 @@
-# 统一版本接口与版本显示方案（示意图已确认，2026-11-28）
+# 统一版本接口与版本显示方案（示意图已确认，已实现未提交，2026-11-28）
+
+实现：项目服务端代码 `read_versions` 等（`cloud-server/app.py`，测试 13 项）；网页端 `QueueStatusPanel.vue` 的版本信息（本地演示四种情况与示意图逐像素对照，只有机厅 ID、时间和演示数据的版本数字不同）；管理后台设置页“版本信息”（`VersionInfo.kt` 共用解析，`VersionListTest`；2026-11-28 在模拟器上连本地演示看过，四项、标签和说明句正确）；现场终端“应用详情”的“服务端版本”和快照里的构建号（`ServerVersionsTest`）。上线时机厅实例的 Nginx 需加 `location = /api/versions`（见 `cloud-server/nginx-location.conf.example`）。
 
 2026-11-28。维护者：“之后在网页端版本那里加一下，终端版本、服务端版本、网页端版本、QQBot版本（暂时不可用）。并做一个新的获取版本的api，各端统一调用”；“现在出方案”。
 

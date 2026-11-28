@@ -11,10 +11,17 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import json
+
 from app import (
+    BOT_UNAVAILABLE_NOTICE,
+    SERVER_VERSION,
+    TERMINAL_UPDATE_NOT_OFFERED_NOTICE,
+    TERMINAL_UPDATE_OFFERED_NOTICE,
     ValidationError,
     compact_middle_dots,
     create_app,
+    fetch_published_release,
     initialize_database,
     normalize_avatar_upload,
 )
@@ -65,6 +72,12 @@ class QueueStatusApiTest(unittest.TestCase):
                 "PUBLIC_SITE_URL": "https://queue.example.test/queue-status",
                 "ONLINE_TIMEOUT_SECONDS": 90,
                 "EVENT_RECIPIENT_RETENTION_SECONDS": 30 * 24 * 60 * 60,
+                # Never the real site directory, update manifest or GitHub in tests.
+                "SITE_ROOT": str(Path(self.temporary_directory.name) / "site"),
+                "TERMINAL_UPDATE_MANIFEST": str(
+                    Path(self.temporary_directory.name) / "terminal-update.json"
+                ),
+                "RELEASE_CHECK_ENABLED": False,
             }
         )
         self.client = self.app.test_client()
@@ -11855,6 +11868,294 @@ class QueueStatusApiTest(unittest.TestCase):
         components = self.client.get("/api/queue-versions").get_json()["components"]
         self.assertEqual("AHEAD", components["bot"]["status"])
         self.assertEqual("UPDATE_AVAILABLE", components["website"]["status"])
+
+    # --- /api/versions (docs/releases/version-api-plan.md) ---
+
+    def write_site_version(self, version):
+        site = Path(self.app.config["SITE_ROOT"])
+        site.mkdir(parents=True, exist_ok=True)
+        (site / "queue-client-version.json").write_text(
+            json.dumps({"version": version}), encoding="utf-8"
+        )
+
+    def write_terminal_manifest(self, version, build):
+        Path(self.app.config["TERMINAL_UPDATE_MANIFEST"]).write_text(
+            json.dumps(
+                {
+                    "versionCode": build,
+                    "versionName": version,
+                    "tag": f"v{version}",
+                    "asset": f"maimai-Q-{version}-{build}-terminal.apk",
+                    "sha256": "0" * 64,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def publish_terminal(self, version, build=None):
+        snapshot = self.snapshot()
+        snapshot["terminal"]["app_version"] = version
+        if build is not None:
+            snapshot["terminal"]["app_build"] = build
+        response = self.client.post("/api/queue-status", json=snapshot, headers=self.headers)
+        self.assertEqual(204, response.status_code)
+
+    def enable_release_check(self, components, tag="v1.0.2"):
+        calls = []
+
+        def fetcher(repository):
+            calls.append(repository)
+            if isinstance(components, Exception):
+                raise components
+            return {"tag": tag, "components": components}
+
+        self.app.config["RELEASE_CHECK_ENABLED"] = True
+        self.app.config["RELEASE_FETCHER"] = fetcher
+        return calls
+
+    def versions(self):
+        response = self.client.get("/api/versions")
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("no-store, max-age=0", response.headers["Cache-Control"])
+        payload = response.get_json()
+        return payload, {component["key"]: component for component in payload["components"]}
+
+    def test_versions_lists_four_components_in_order_with_their_names(self):
+        self.publish_terminal("1.0.1", 75)
+        self.write_terminal_manifest("1.0.1", 75)
+        self.write_site_version("1.0.1")
+        self.enable_release_check(
+            {
+                "terminal": {"version": "1.0.2", "build": 76},
+                "server": {"version": SERVER_VERSION},
+                "website": {"version": "1.0.2"},
+            }
+        )
+
+        with patch("app.time.time", return_value=5_000):
+            payload, components = self.versions()
+
+        self.assertEqual(
+            ["terminal", "server", "website", "bot"],
+            [component["key"] for component in payload["components"]],
+        )
+        self.assertEqual(
+            ["现场终端", "服务端", "网页端", "QQ Bot"],
+            [component["name"] for component in payload["components"]],
+        )
+        self.assertEqual(
+            {"enabled": True, "release": "v1.0.2", "checked_at": 5_000_000, "failed": False},
+            payload["published"],
+        )
+        terminal = components["terminal"]
+        self.assertEqual("PROJECT_UPDATE", terminal["status"])
+        self.assertEqual(TERMINAL_UPDATE_NOT_OFFERED_NOTICE, terminal["notice"])
+        self.assertEqual("1.0.1", terminal["current"]["version"])
+        self.assertEqual(75, terminal["current"]["build"])
+        self.assertEqual({"version": "1.0.1", "build": 75}, terminal["offered"])
+        self.assertEqual({"version": "1.0.2", "build": 76}, terminal["published"])
+        self.assertEqual("LATEST", components["server"]["status"])
+        self.assertEqual({"version": SERVER_VERSION}, components["server"]["current"])
+        self.assertEqual("PROJECT_UPDATE", components["website"]["status"])
+        self.assertEqual({"version": "1.0.1"}, components["website"]["current"])
+        self.assertNotIn("notice", components["website"])
+        bot = components["bot"]
+        self.assertEqual(
+            {"available": False, "status": "UNAVAILABLE", "notice": BOT_UNAVAILABLE_NOTICE},
+            {key: bot[key] for key in ("available", "status", "notice")},
+        )
+        self.assertIsNone(bot["current"])
+
+    def test_versions_terminal_has_an_update_when_the_venue_offers_a_newer_build(self):
+        self.publish_terminal("1.0.1", 75)
+        self.write_terminal_manifest("1.0.2", 76)
+        self.enable_release_check({"terminal": {"version": "1.0.2", "build": 76}})
+
+        _, components = self.versions()
+
+        self.assertEqual("UPDATE_AVAILABLE", components["terminal"]["status"])
+        self.assertEqual(TERMINAL_UPDATE_OFFERED_NOTICE, components["terminal"]["notice"])
+
+    def test_versions_terminal_builds_tell_apart_one_version(self):
+        # The update check compares build numbers; so does this list.
+        self.publish_terminal("1.0.1", 74)
+        self.write_terminal_manifest("1.0.1", 75)
+        self.enable_release_check({"terminal": {"version": "1.0.1", "build": 75}})
+
+        _, components = self.versions()
+        self.assertEqual("UPDATE_AVAILABLE", components["terminal"]["status"])
+
+        self.publish_terminal("1.0.1", 75)
+        _, components = self.versions()
+        self.assertEqual("LATEST", components["terminal"]["status"])
+        self.assertNotIn("notice", components["terminal"])
+
+    def test_versions_without_a_release_check_leave_comparisons_unknown(self):
+        self.publish_terminal("1.0.1", 75)
+        self.write_site_version("1.0.1")
+
+        payload, components = self.versions()
+
+        self.assertEqual(
+            {"enabled": False, "release": None, "checked_at": None, "failed": False},
+            payload["published"],
+        )
+        for key in ("terminal", "server", "website"):
+            self.assertEqual("UNKNOWN", components[key]["status"])
+            self.assertIsNone(components[key]["published"])
+        self.assertEqual({"version": "1.0.1"}, components["website"]["current"])
+
+    def test_versions_older_terminal_without_build_compares_versions(self):
+        self.publish_terminal("1.0.0")
+        self.enable_release_check({"terminal": {"version": "1.0.1", "build": 75}})
+
+        _, components = self.versions()
+
+        self.assertNotIn("build", components["terminal"]["current"])
+        self.assertEqual("PROJECT_UPDATE", components["terminal"]["status"])
+
+    def test_versions_ask_github_once_per_interval(self):
+        calls = self.enable_release_check({"server": {"version": SERVER_VERSION}})
+
+        with patch("app.time.time", return_value=1_000):
+            self.versions()
+            self.versions()
+        with patch("app.time.time", return_value=1_000 + 21_599):
+            self.versions()
+        self.assertEqual(1, len(calls))
+        with patch("app.time.time", return_value=1_000 + 21_600):
+            payload, _ = self.versions()
+        self.assertEqual(2, len(calls))
+        self.assertEqual(22_600_000, payload["published"]["checked_at"])
+
+    def test_versions_failed_release_check_keeps_the_last_answer_and_retries_later(self):
+        calls = self.enable_release_check({"server": {"version": "1.0.3"}})
+        with patch("app.time.time", return_value=1_000):
+            self.versions()
+        self.app.config["RELEASE_FETCHER"] = lambda repository: calls.append(repository) or (
+            _ for _ in ()
+        ).throw(OSError("timed out"))
+
+        with patch("app.time.time", return_value=1_000 + 21_600):
+            payload, components = self.versions()
+        self.assertTrue(payload["published"]["failed"])
+        self.assertEqual(1_000_000, payload["published"]["checked_at"])
+        self.assertEqual("PROJECT_UPDATE", components["server"]["status"])
+
+        with patch("app.time.time", return_value=1_000 + 21_600 + 599):
+            self.versions()
+        self.assertEqual(2, len(calls))
+        with patch("app.time.time", return_value=1_000 + 21_600 + 600):
+            self.versions()
+        self.assertEqual(3, len(calls))
+
+    def test_versions_first_failed_release_check_reports_nothing_published(self):
+        self.enable_release_check(OSError("timed out"))
+
+        payload, components = self.versions()
+
+        self.assertEqual(
+            {"enabled": True, "release": None, "checked_at": None, "failed": True},
+            payload["published"],
+        )
+        self.assertEqual("UNKNOWN", components["server"]["status"])
+
+    def test_versions_ignore_an_invalid_repository(self):
+        calls = self.enable_release_check({"server": {"version": SERVER_VERSION}})
+        self.app.config["RELEASE_REPOSITORY"] = "https://github.com/someone/else"
+
+        payload, _ = self.versions()
+
+        self.assertEqual([], calls)
+        self.assertFalse(payload["published"]["enabled"])
+
+    def test_versions_report_the_bot_when_it_is_available(self):
+        self.app.config["BOT_AVAILABLE"] = True
+        self.enable_release_check({"bot": {"version": "0.5.0"}})
+        identity = self.client.post(
+            "/api/queue-bot/identity",
+            json={"bot_qq": "87654321", "bot_version": "0.4.0"},
+            headers=self.bot_headers,
+        )
+        self.assertEqual(200, identity.status_code)
+
+        _, components = self.versions()
+
+        self.assertTrue(components["bot"]["available"])
+        self.assertEqual("0.4.0", components["bot"]["current"]["version"])
+        self.assertEqual("PROJECT_UPDATE", components["bot"]["status"])
+        self.assertNotIn("notice", components["bot"])
+
+    def test_snapshot_rejects_an_invalid_terminal_build(self):
+        snapshot = self.snapshot()
+        snapshot["terminal"]["app_build"] = "75"
+
+        response = self.client.post("/api/queue-status", json=snapshot, headers=self.headers)
+
+        self.assertEqual(400, response.status_code)
+
+    def test_legacy_versions_prefer_what_the_venue_has_deployed(self):
+        self.write_terminal_manifest("1.0.1", 75)
+        self.write_site_version("1.0.1")
+        self.app.config["LATEST_TERMINAL_VERSION"] = "0.13.6"
+        self.app.config["LATEST_WEBSITE_VERSION"] = "0.13.4"
+
+        components = self.client.get("/api/queue-versions").get_json()["components"]
+
+        self.assertEqual("1.0.1", components["terminal"]["latest_version"])
+        self.assertEqual("1.0.1", components["website"]["current_version"])
+        self.assertEqual("1.0.1", components["website"]["latest_version"])
+        self.assertEqual("LATEST", components["website"]["status"])
+
+    def test_fetch_published_release_reads_release_json_or_falls_back_to_the_tag(self):
+        release = {
+            "tag_name": "v1.0.2",
+            "assets": [
+                {"name": "maimai-Q-1.0.2-76-terminal.apk", "url": "https://api.github.com/x/1"},
+                {"name": "release.json", "url": "https://api.github.com/repos/o/r/releases/assets/2"},
+            ],
+        }
+        manifest = {
+            "components": {
+                "terminal": {"version": "1.0.2", "build": 76},
+                "server": {"version": "1.0.2"},
+                "website": {"version": "v1.0.2"},
+                "bot": {"version": "not a version"},
+            }
+        }
+        requested = []
+
+        def fake_read(url, headers, max_bytes):
+            requested.append((url, headers["Accept"]))
+            return json.dumps(release if url.endswith("/latest") else manifest).encode()
+
+        with patch("app.read_url_bytes", side_effect=fake_read):
+            result = fetch_published_release("o/r")
+
+        self.assertEqual(
+            [
+                ("https://api.github.com/repos/o/r/releases/latest", "application/vnd.github+json"),
+                ("https://api.github.com/repos/o/r/releases/assets/2", "application/octet-stream"),
+            ],
+            requested,
+        )
+        self.assertEqual("v1.0.2", result["tag"])
+        self.assertEqual(
+            {
+                "terminal": {"version": "1.0.2", "build": 76},
+                "server": {"version": "1.0.2"},
+                "website": {"version": "1.0.2"},
+            },
+            result["components"],
+        )
+
+        release["assets"] = []
+        with patch("app.read_url_bytes", side_effect=fake_read):
+            result = fetch_published_release("o/r")
+        self.assertEqual(
+            {key: {"version": "1.0.2"} for key in ("terminal", "server", "website")},
+            result["components"],
+        )
 
     def test_legacy_bot_heartbeat_clears_stale_bot_version_but_preserves_site_report(self):
         with patch("app.time.time", return_value=100):

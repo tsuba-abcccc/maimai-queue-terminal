@@ -112,7 +112,9 @@ internal fun ManagementSettingsPage(
     onPolicySubmit: (ManagementTerminalPolicy) -> Unit,
     onRegistrationOpenChange: (Boolean) -> Unit,
     onSave: (ManagementSettingsDraft) -> Unit,
-    onMachineStatus: (ManagementMachine, Boolean, String?, String?) -> Unit
+    onMachineStatus: (ManagementMachine, Boolean, String?, String?) -> Unit,
+    /** Reads /api/versions for the 版本信息 card. */
+    loadVersions: suspend () -> VersionList = { error("versions unavailable") }
 ) {
     if (loading && overview == null) {
         LoadingManagementPage()
@@ -424,6 +426,7 @@ internal fun ManagementSettingsPage(
                 }
             }
         }
+        item { ManagementVersionsCard(loadVersions) }
     }
 
     if (closeRegistrationConfirm) {
@@ -1076,3 +1079,64 @@ private fun chineseDay(day: DayOfWeek): String = when (day) {
     DayOfWeek.SATURDAY -> "周六"
     DayOfWeek.SUNDAY -> "周日"
 }
+
+/**
+ * 版本信息: the same four rows as the website's 机厅与系统 (docs/releases/version-api-plan.md),
+ * read from /api/versions when the settings page opens.
+ */
+@Composable
+private fun ManagementVersionsCard(loadVersions: suspend () -> VersionList) {
+    var attempt by remember { mutableStateOf(0) }
+    val result by androidx.compose.runtime.produceState<Result<VersionList>?>(null, attempt) {
+        value = null
+        value = runCatching { loadVersions() }
+    }
+    SurfaceLikeSettingsCard {
+        Text("版本信息", color = PrimaryText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        val list = result?.getOrNull()
+        when {
+            result == null -> Text("正在读取版本信息", color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+            list == null -> {
+                Text("暂时无法读取版本信息，请稍后重试。", color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { attempt += 1 }) { Text("重新获取") }
+            }
+            else -> {
+                Spacer(Modifier.height(3.dp))
+                Text(list.caption, color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+                list.rows.forEach { row ->
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.material3.HorizontalDivider(color = Separator.copy(alpha = .65f))
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(row.name, color = PrimaryText, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        val (chipText, chipBackground) = when (row.tone) {
+                            VersionTone.GOOD -> SuccessText to SuccessBackground
+                            VersionTone.ATTENTION -> WarningText to WarningBackground
+                            VersionTone.NEUTRAL -> SecondaryText to DisabledBackground
+                        }
+                        Text(
+                            row.statusLabel,
+                            color = chipText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.background(chipBackground, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    row.lines.forEach { line ->
+                        Spacer(Modifier.height(4.dp))
+                        Row {
+                            Text(line.label, color = TertiaryText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Text(line.value, color = PrimaryText, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    row.notice?.let { notice ->
+                        Spacer(Modifier.height(5.dp))
+                        Text(notice, color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+

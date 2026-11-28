@@ -75,6 +75,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -284,14 +285,18 @@ internal fun ManagementApp() {
                 containerColor = CardBackground,
                 contentColor = SystemBlue
             ) {
-                listOf("队列", "玩家资料", "设置", "日志", "权限").forEachIndexed { index, label ->
+                listOf("队列", "玩家资料", "设置", "操作日志", "权限").forEachIndexed { index, label ->
+                    // Five tabs share a phone's width, so each label sits on one line without the
+                    // default side padding of 16, and 操作日志 has no icon: with the padding, it and
+                    // 玩家资料 broke into columns of single characters at 393dp (maintainer, 2026-11-28,
+                    // chose 乙 in tmp/claude-work/ui-review/management-tabs-candidates.png).
                     Tab(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        // 日志 carries the icon of 查看日志 (OperationIcons.kt), inline so the tab
-                        // keeps the height of the others.
-                        text = { ManagementOperationLabel(label, OperationIcon.LOG.takeIf { label == "日志" }) }
-                    )
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text(label, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -330,6 +335,12 @@ internal fun ManagementApp() {
                     onDelete = { deletingProfile = it }
                 )
                 2 -> ManagementSettingsPage(
+                    loadVersions = {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            // The app's own time format (as 刷新时间 in the top bar), not the website's.
+                            parseVersionList(ManagementApi(endpoint, token).versions(), ::formatManagementTime)
+                        }
+                    },
                     overview = overview,
                     loading = loading,
                     settingsBusy = updatingTerminalSettings,
@@ -1608,7 +1619,7 @@ private fun ManagementActionPromptDialog(
 /**
  * A dialog title with the operation's icon left of it in the title's colour, as on the terminal
  * (OperationIcons.kt; maintainer, 2026-11-28: no circle, “像按钮在文字左边添加logo一样”). The
- * icon moves down 2 to share the centre line of the Chinese characters, as on the terminal.
+ * icon shares the centre line of the Chinese characters, placed from the baseline as on the terminal.
  */
 @Composable
 private fun ManagementOperationTitle(title: String, icon: OperationIcon?) {
@@ -1616,15 +1627,20 @@ private fun ManagementOperationTitle(title: String, icon: OperationIcon?) {
         Text(title)
         return
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // Placed from the baseline, as on the terminal (CJK_CENTRE_ABOVE_BASELINE).
+    val fontSize = androidx.compose.material3.LocalTextStyle.current.fontSize
+    val baselineToIconTop = with(androidx.compose.ui.platform.LocalDensity.current) {
+        12.dp.toPx() + (if (fontSize.isSp) fontSize.toPx() else 24.sp.toPx()) * CJK_CENTRE_ABOVE_BASELINE
+    }
+    Row {
         Icon(
             icon.imageVector,
             contentDescription = null,
             tint = LocalContentColor.current,
-            modifier = Modifier.offset(y = 2.dp).size(24.dp)
+            modifier = Modifier.alignBy { kotlin.math.round(baselineToIconTop).toInt() }.size(24.dp)
         )
         Spacer(Modifier.width(10.dp))
-        Text(title)
+        Text(title, modifier = Modifier.alignBy(androidx.compose.ui.layout.FirstBaseline))
     }
 }
 

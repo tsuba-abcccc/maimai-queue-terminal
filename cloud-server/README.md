@@ -42,10 +42,21 @@ QUEUE_PLAYER_AUTH_LIMIT_BLOCK_SECONDS=900
 QUEUE_PLAYER_AUTH_LIMIT_FAILURES=5
 QUEUE_PLAYER_AUTH_LOOKUP_LIMIT_REQUESTS=30
 QUEUE_PLAYER_COOKIE_SECURE=true
+# /api/versions: what this venue has deployed, read from these files (defaults match the
+# project's Nginx example), and the project's latest release asked from GitHub Releases.
+QUEUE_SITE_ROOT=/var/www/queue-site/dist
+QUEUE_TERMINAL_UPDATE_MANIFEST=/var/www/queue-site/terminal-updates/terminal-update.json
+QUEUE_RELEASE_REPOSITORY=tsuba-abcccc/maimai-queue-terminal
+QUEUE_RELEASE_CHECK=on
+QUEUE_RELEASE_CHECK_INTERVAL_SECONDS=21600
+QUEUE_BOT_AVAILABLE=false
+# Only for 1.0.0 clients reading /api/queue-versions, and only where the files above are missing.
 QUEUE_LATEST_TERMINAL_VERSION=1.0.1
 QUEUE_LATEST_WEBSITE_VERSION=1.0.0
 QUEUE_LATEST_BOT_VERSION=0.4.0
 ```
+
+版本信息（`GET /api/versions`，网页端“机厅与系统”、管理后台和现场终端都读它）：`QUEUE_SITE_ROOT` 是网页目录，服务端从其中的 `queue-client-version.json` 读取已部署的网页端版本；`QUEUE_TERMINAL_UPDATE_MANIFEST` 是现场终端更新清单，从中读取机厅可提供的终端版本；两者缺失时对应版本显示为未知。`QUEUE_RELEASE_REPOSITORY` 是查询项目最新发布的 GitHub 仓库（用自己分支部署时改成自己的），服务端默认每 6 小时（`QUEUE_RELEASE_CHECK_INTERVAL_SECONDS`，最少 600）询问一次 GitHub Releases 接口，查询失败时 10 分钟后再试，并保留上次成功的结果；`QUEUE_RELEASE_CHECK=off` 可关闭查询。现场终端不需要访问 GitHub。`QUEUE_BOT_AVAILABLE` 在 QQ Bot 重构完成前保持 `false`，版本信息中 QQ Bot 显示“暂时不可用”。Docker 部署时，网页目录和更新清单需要挂载进容器并相应设置这两个路径。
 
 `QUEUE_PROFILE_SCOPE_ID` 表示同一机厅共享的玩家资料库。主备终端使用相同值即可读取同一份云端资料；同 UUID 通过递增的资料版本合并，终端仍负责拒绝昵称、QQ 和当前队列冲突。
 
@@ -269,6 +280,8 @@ Windows PowerShell 激活命令为 `.venv\Scripts\Activate.ps1`。
 不要提交 `.env`、生产数据库或任何令牌。`QUEUE_BOT_TOKEN` 只应存在于 Koishi 服务端配置中；`QUEUE_MANAGEMENT_TOKEN` 只应存在于管理 App 的受控配置或管理员输入中，不能发送到群聊、浏览器或公开仓库。
 
 ## 已有服务器升级与首次联调
+
+从 1.0.2 起，已有服务器的升级用发布包和部署脚本完成，见 [发布与部署](../docs/deploy.md)：自动备份、换服务端、换网页端、放终端更新，失败自动退回。下面的手工步骤留作首次联调和排查时参考。
 
 不要在旧后端上直接启用 Koishi 插件或管理 App。Bot 需要新版 `app.py`、独立的 Bot 令牌和 Nginx 的 `/api/queue-bot/` 路由同时生效；管理 App 还需要 `/api/queue-management/` 路由和独立管理令牌；只更新其中一项仍然无法使用。
 

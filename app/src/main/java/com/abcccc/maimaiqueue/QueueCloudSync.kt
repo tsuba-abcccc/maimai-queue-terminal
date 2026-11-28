@@ -2643,6 +2643,8 @@ internal fun buildPublicQueueSnapshot(
             }
             put("online", true)
             put("app_version", BuildConfig.VERSION_NAME)
+            // The build number, which the update check compares; /api/versions shows it.
+            put("app_build", BuildConfig.VERSION_CODE)
             put("last_seen_at", capturedAtMillis)
         }
     )
