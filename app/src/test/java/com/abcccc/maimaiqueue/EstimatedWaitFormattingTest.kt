@@ -61,6 +61,25 @@ class EstimatedWaitFormattingTest {
     }
 
     @Test
+    fun aSharedPositionUsesItsOwnMachineWaitWhenOneRegistrationMayPlayElsewhere() {
+        val estimates = WaitEstimator.Result(
+            registrations = mapOf(
+                1 to WaitEstimator.Estimate(15 * MINUTE, uncertain = false),
+                2 to WaitEstimator.Estimate(30 * MINUTE, uncertain = false),
+                3 to WaitEstimator.Estimate(15 * MINUTE, uncertain = true),
+                4 to WaitEstimator.Estimate(44 * MINUTE, uncertain = false)
+            ),
+            newRegistrationWaitMillis = emptyMap(),
+            here = mapOf(3 to WaitEstimator.Estimate(44 * MINUTE, uncertain = true))
+        )
+        val positions = listOf(setOf(1), setOf(2), setOf(3, 4))
+
+        assertEquals(ShownWait(44L, uncertain = true), shownPositionWait(estimates, positions, setOf(3, 4)))
+        assertEquals(ShownWait(15L, uncertain = true), shownPositionWait(estimates, positions, setOf(3)))
+        assertEquals(ShownWait(44L, uncertain = false), shownPositionWait(estimates, positions, setOf(4)))
+    }
+
+    @Test
     fun aPositionShowsItsRoundedWaitInTheMachinesOrder() {
         val estimates = WaitEstimator.Result(
             registrations = mapOf(
@@ -137,9 +156,16 @@ class EstimatedWaitFormattingTest {
         )
         // In order: nothing to say.
         assertEquals(null, earlierThanAheadNote("这个位置", result, positions, setOf(3), 40L))
-        // No registration ahead may be arranged away: the cause is not there, nothing is said.
-        val noMove = result.copy(moveConfidence = emptyMap())
-        assertEquals(null, earlierThanAheadNote("这个位置", noMove, positions, setOf(5), 25L))
+        // Nobody ahead leaves, but a registration of the other machine is about to arrive (the 16
+        // cases of the 2026-11-27 simulation): said all the same (maintainer, 2026-11-28: “只要非
+        // 寻常情况都按格式标明”).
+        val arriving = result.copy(moveConfidence = emptyMap())
+        assertEquals(
+            "受系统在两台机台之间安排登记的影响，这个位置预计早于前方的部分位置游玩。",
+            earlierThanAheadNote("这个位置", arriving, positions, setOf(5), 25L)
+        )
+        // The first position has nothing ahead of it.
+        assertEquals(null, earlierThanAheadNote("这个位置", result, positions, setOf(1), 10L))
     }
 
     @Test

@@ -1142,6 +1142,56 @@ class QueueCloudSnapshotTest {
     }
 
     @Test
+    fun aThirdSharedPositionKeepsItsMachineWaitWhenTheFirstMemberMayPlayElsewhere() {
+        val nowMillis = 1_000_000L
+        val registrations = (1..9).map { key ->
+            registration(key, "玩家 $key").copy(
+                preference = PlayPreference.OPEN_TO_JOIN,
+                isTemporary = key != 7,
+                alsoQueuesAtPairedMachine = key == 7
+            )
+        }
+        val pairedState = pairedState(
+            machineA = MachineQueue(
+                playing = registrations.take(2),
+                waiting = registrations.drop(2),
+                playingStartedAtMillis = nowMillis
+            ),
+            machineB = MachineQueue(
+                playing = listOf(registration(10, "机台 B 的玩家")),
+                playingStartedAtMillis = nowMillis
+            ),
+            nowMillis = nowMillis,
+            pairedArrangements = mapOf(7 to PairedArrangementRecord(previewSinceMillis = nowMillis))
+        )
+        val machines = buildPublicQueueSnapshot(
+            state = pairedState,
+            terminalId = "terminal-1",
+            capturedAtMillis = nowMillis,
+            displaySettings = pairedDisplaySettings
+        ).getJSONObject("machines")
+        val third = machines.getJSONObject("A").getJSONArray("waiting_positions").getJSONObject(2)
+        val members = third.getJSONArray("registrations")
+        val moving = members.getJSONObject(0)
+        val staying = members.getJSONObject(1)
+
+        assertEquals(publicRegistrationId(queueId, 7), moving.getString("registration_id"))
+        assertEquals(publicRegistrationId(queueId, 8), staying.getString("registration_id"))
+        val positionWait = third.getLong("estimated_wait_minutes")
+        assertTrue("A3 must still wait for the earlier rounds on A", positionWait >= 35L)
+        assertTrue(moving.getLong("own_estimated_wait_minutes") < positionWait)
+        assertTrue(staying.optLong("own_estimated_wait_minutes", positionWait) >= 35L)
+        // The dialog of its preview on B sets its wait if it stays on A beside its own
+        // (2026-11-28); a registration that cannot be arranged elsewhere has no such field.
+        val hereMinutes = moving.getLong("estimated_wait_here_minutes")
+        assertTrue(hereMinutes >= 35L)
+        assertTrue(hereMinutes > moving.getLong("own_estimated_wait_minutes"))
+        assertTrue(moving.has("estimated_wait_here_uncertain"))
+        assertFalse(staying.has("estimated_wait_here_minutes"))
+        assertFalse(staying.has("estimated_wait_here_uncertain"))
+    }
+
+    @Test
     fun registrationWithoutAnAnnouncementIsNotPreviewedAtTheOtherMachine() {
         val nowMillis = 1_000_000L
         fun machines(pairedArrangements: Map<Int, PairedArrangementRecord>) = buildPublicQueueSnapshot(
@@ -1177,17 +1227,23 @@ class QueueCloudSnapshotTest {
         assertFalse(registration.has("paired_arrangement_announced"))
 
         // The count is held: the preview is published, but no time is promised.
-        val held = machines(
+        val heldMachines = machines(
             mapOf(
                 3 to PairedArrangementRecord(
                     previewSinceMillis = nowMillis - 7 * 60_000L,
                     previewPausedAtMillis = nowMillis - 60_000L
                 )
             )
-        ).getJSONObject("A").getJSONArray("waiting_positions").getJSONObject(0)
+        )
+        val held = heldMachines.getJSONObject("A").getJSONArray("waiting_positions").getJSONObject(0)
             .getJSONArray("registrations").getJSONObject(0)
         assertTrue(held.getBoolean("paired_arrangement_announced"))
         assertFalse(held.has("paired_arrangement_not_before"))
+        // ...and machine B keeps showing it where it would go (maintainer, 2026-11-28, U4).
+        val heldPreview = heldMachines.getJSONObject("B").getJSONArray("paired_waiting_positions")
+            .getJSONObject(0).getJSONArray("registrations").getJSONObject(0)
+        assertEquals(held.getString("registration_id"), heldPreview.getString("registration_id"))
+        assertTrue(heldPreview.getBoolean("paired_place_preview"))
     }
 
     @Test

@@ -2888,8 +2888,9 @@ private class PairedMachinePublication(
     private val durations: Map<String, PairedMachineForecast.RoundDurations>,
     private val nowMillis: Long
 ) {
+    // As the terminal's screen: a preview whose count is paused stays shown.
     val forecast: PairedMachineForecast.Result =
-        PairedMachineForecast.forecast(state, policy, durations, nowMillis)
+        PairedMachineForecast.displayForecast(state, policy, durations, nowMillis)
 
     fun pairedMachineId(machineId: String): String? =
         PairedMachineForecast.pairedMachineId(state, policy, machineId)
@@ -2901,6 +2902,13 @@ private class PairedMachinePublication(
     fun waitingWithPreviews(machineId: String): Pair<MachineQueue, Set<Int>>? =
         PairedMachineForecast.displayQueue(state, policy, machineId, forecast)
             .takeIf { (_, previewKeys) -> previewKeys.isNotEmpty() }
+
+    /**
+     * Registrations of [machineId] that may be moved to the other machine at any moment: the
+     * waiting positions show each on its own, as the terminal does (1.0.0 list item 11).
+     */
+    fun standAloneKeys(machineId: String): Set<Int> =
+        PairedMachineForecast.displayQueue(state, policy, machineId, forecast).first.displayStandAloneKeys
 
     /** What the player of a waiting registration is told about a coming arrangement. */
     fun arrangementOutlook(registrationKey: Int): PairedArrangementOutlook? =
@@ -2973,18 +2981,24 @@ private fun buildPublicMachine(
     val includeCommonPlayPreview = showCommonPlayPreview &&
         status.isOperational &&
         configuration.capacity == 2
-    val waitingProjection = queue.waitingProjection(
+    // As the terminal shows it: a registration that may be moved to the other machine at any
+    // moment takes a waiting position of its own (1.0.0 list item 11, 2026-11-28).
+    val standAloneKeys = pairedMachines
+        ?.takeIf { status.isOperational }
+        ?.standAloneKeys(machineId)
+        .orEmpty()
+    val waitingProjection = queue.copy(displayStandAloneKeys = standAloneKeys).waitingProjection(
         includeCommonPlayPreview = includeCommonPlayPreview
     ).positions
     // Waits come from the estimate over all machines (docs/releases/wait-estimate-2026-11.md):
     // registered players are shown an early value, marked when a move between the machines of a
     // pair may make it wrong.
     val pairedMachineId = pairedMachines?.pairedMachineId(machineId)
-    fun positionWaits(positions: List<Set<Int>>): List<WaitEstimator.Estimate?> =
+    fun positionWaits(positions: List<Set<Int>>, arrivingHere: Set<Int> = emptySet()): List<WaitEstimator.Estimate?> =
         if (!status.isOperational) {
             positions.map { null }
         } else {
-            positions.map { keys -> waitEstimates.estimate(keys) }
+            positions.map { keys -> waitEstimates.positionEstimate(keys, arrivingHere) }
         }
     val waitingKeys = waitingProjection.map { position -> position.registrations.map { it.key }.toSet() }
     val waitingEstimates = positionWaits(waitingKeys)
@@ -3096,11 +3110,12 @@ private fun buildPublicMachine(
                             // An uncertain wait far from the wait if nobody is moved: the
                             // minutes if nobody is moved, which clients show on their own line
                             // with the condition 系统未在两台机台之间安排登记时. Absent otherwise.
-                            WaitEstimator.rangeUpperMinutes(
+                            val upperMinutes = WaitEstimator.rangeUpperMinutes(
                                 waitingMinutes[index],
                                 waitingEstimates[index]?.uncertain == true,
                                 waitEstimates.waitIfNobodyMoves(registrationKeys)
-                            )?.let { put("estimated_wait_upper_minutes", it) }
+                            )
+                            upperMinutes?.let { put("estimated_wait_upper_minutes", it) }
                             put(
                                 "registrations",
                                 JSONArray().apply {
@@ -3112,28 +3127,49 @@ private fun buildPublicMachine(
                                                 pairedMachines?.arrangementOutlook(registration.key),
                                                 passingOverKeys = projectedPasses[registration.key].orEmpty()
                                             ).apply {
-                                                // A position shows the earlier of its two; where
-                                                // that is the other one's, which may move to the
-                                                // other machine, this one's own wait as the
-                                                // terminal menu shows it (review 2026-11-27).
+                                                // A member of a shared position can have a different wait.
                                                 val own = if (status.isOperational && registrations.size == 2) {
                                                     shownPositionWait(waitEstimates, waitingKeys, setOf(registration.key))
                                                 } else {
                                                     null
                                                 }
-                                                val ownMinutes = own?.minutes?.takeIf { it != waitingMinutes[index] }
-                                                if (ownMinutes != null) {
-                                                    put("own_estimated_wait_minutes", ownMinutes)
+                                                if (own != null && (
+                                                        own.minutes != waitingMinutes[index] ||
+                                                            own.uncertain != waitingEstimates[index]?.uncertain ||
+                                                            own.upperMinutes != upperMinutes
+                                                    )
+                                                ) {
+                                                    put("own_estimated_wait_minutes", own.minutes)
                                                     put("own_estimated_wait_uncertain", own.uncertain)
                                                     own.upperMinutes?.let {
                                                         put("own_estimated_wait_upper_minutes", it)
+                                                    }
+                                                }
+                                                // The wait if it stays at this machine, which the
+                                                // dialog of its preview at the other machine sets
+                                                // beside its own (2026-11-28); sent only where the
+                                                // two differ. Older terminals leave both out.
+                                                if (status.isOperational && registration.alsoQueuesAtPairedMachine) {
+                                                    val ownWait = shownPositionWait(
+                                                        waitEstimates,
+                                                        waitingKeys,
+                                                        setOf(registration.key)
+                                                    )
+                                                    val here = shownWaitHere(waitEstimates, waitingKeys, registration.key)
+                                                    if (here != null && ownWait != null && (
+                                                            here.minutes != ownWait.minutes ||
+                                                                here.uncertain != ownWait.uncertain
+                                                        )
+                                                    ) {
+                                                        put("estimated_wait_here_minutes", here.minutes)
+                                                        put("estimated_wait_here_uncertain", here.uncertain)
                                                     }
                                                 }
                                                 // The earlier time for when the pending online
                                                 // registrations ahead do not check in.
                                                 onlineMissingWaitMinutes(
                                                     waitEstimates.earlierIfOnlineMissing[registration.key],
-                                                    ownMinutes ?: waitingMinutes[index]
+                                                    own?.minutes ?: waitingMinutes[index]
                                                 )?.let { put("wait_minutes_if_online_missing", it) }
                                             }
                                         )
@@ -3161,7 +3197,7 @@ private fun buildPublicMachine(
                         includeCommonPlayPreview = includeCommonPlayPreview
                     ).positions
                     val pairedKeys = pairedPositions.map { position -> position.registrations.map { it.key }.toSet() }
-                    val pairedEstimates = positionWaits(pairedKeys)
+                    val pairedEstimates = positionWaits(pairedKeys, previewKeys)
                     // Capped by the times at this machine, as waiting_positions is; a preview's
                     // time here is its own (review 2026-11-27).
                     val pairedMinutes = WaitEstimator.displayMinutesInOrder(

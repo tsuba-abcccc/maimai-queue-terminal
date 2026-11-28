@@ -4,13 +4,15 @@
 
 本文件只提出方案。编写时没有移动、重命名或删除任何文件；除本文件和交接文档中的记录外，仓库没有其他改动。文中的事实均于 2026-11-27 通过阅读文件或运行只读命令核对；标明“官方文档所述”的两处（GitHub 仓库改名、Docker Compose 项目名）取自当天抓取的官方文档。
 
+**更新（2026-11-27 北京时间晚，1.0.0 发布之后）**：1.0.0 已正式发布（标签 `v1.0.0` 位于提交 `8f3a889`），此后的改动都记为 1.0.1。本次按发布后的仓库重新核对，修改了实施时机、先决条件、`docs/releases/` 的文件数（新增 3 个）、引用数量、临时目录大小、`.claude/launch.json` 的现状和需要维护者决定的事项；方案本身和推荐不变。
+
 ## 一、结论
 
 - 建议采用**方案甲**：各部分的目录不动，只整理文档、忽略规则和说明；同时把 GitHub 仓库改名为 `maimai-q`。这两项可以解决“仓库只体现终端”和“文档混放”两个主要问题，不影响任何构建、部署和已安装的终端。
 - **方案乙**在方案甲的基础上，把安卓应用的 Gradle 工程（根目录的 Gradle 文件、`app/`、`queue-core/`）整体移入 `android/`，使根目录只剩各部分的文件夹。它能让根目录最整齐，代价是所有安卓构建命令都要先进入 `android/`，与安卓有关的文档要一并改写。服务端、网页端模板和 QQ 机器人的目录在两种方案中都不动。
 - 不建议把各部分都改为短名（`core/`、`server/`、`web/`、`bot/` 等）：收益只是名称更短，却会让已用 Docker 部署的服务端改用一个新的空数据卷（见第五节）。
-- 实施时机：1.0.0 提交、推送并发布之后；没有其他会话在修改仓库，工作区干净。仓库改名、方案甲、方案乙可以分开进行，每一步单独提交。
-- 例外：`.gitignore` 补充签名文件和 `.claude/launch.json` 的忽略规则风险很低，建议在提交 1.0.0 之前单独完成，避免这次提交误带入 `.claude/launch.json`。
+- 实施时机：1.0.0 已发布，“发布之后”这一条件已经满足；还需要没有其他会话在修改仓库，工作区干净。整理属于 1.0.1 期间的改动，在交接文档和开发日志中按 1.0.1 记录。仓库改名、方案甲、方案乙可以分开进行，每一步单独提交。
+- `.gitignore` 补充签名文件和 `.claude/launch.json` 的忽略规则风险很低，与整理无关，可以随时单独完成。1.0.0 的提交没有带入 `.claude/launch.json`（`git ls-files .claude` 没有结果）。
 
 ## 二、现状
 
@@ -27,8 +29,8 @@
 | `docs/` | 全部文档 | — | 见 2.3 |
 | `scripts/` | 仅有 `generate_user_manual_pdf.py` | 默认读取 `docs/user-manual.md`，写入 `output/pdf/maimai-Q-玩家使用手册.pdf`，均相对于当前目录，因此必须在仓库根目录运行 | — |
 | `output/` | 构建产物 | 整个目录被忽略，唯独 `output/pdf/*.pdf` 被跟踪 | `output/release-1.0.0/` 中有未签名候选包、网站与机器人压缩包、签名脚本 `sign-1.0.0.sh`（脚本同样被忽略） |
-| `tmp/claude-work/` | Claude 的临时工作文件 | 被忽略；约 81 MB、50 余项 | `old-0.13` 是登记过的 git 工作树（`6a04c24`）；演示脚本 `demo/serve.py` 按相对路径引用 `cloud-server` |
-| `.claude/launch.json` | Claude 应用启动演示服务的配置 | 未跟踪，也未被忽略 | 写有 `cloud-server/.venv`、`public-site`、`tmp/claude-work` 等本机路径 |
+| `tmp/claude-work/` | Claude 的临时工作文件 | 被忽略；约 103 MB、54 项（发布后复查） | `old-0.13` 是登记过的 git 工作树（`6a04c24`）；演示脚本 `demo/serve.py` 按相对路径引用 `cloud-server` |
+| `.claude/launch.json` | Claude 应用启动演示服务的配置 | 未跟踪，也未被忽略 | 写有 `cloud-server/.venv`、`public-site`、`tmp/claude-work` 等本机路径。1.0.0 发布后复查时 `.claude/` 文件夹已不存在，但在 Claude 应用中再次启动演示服务时会重新生成 |
 
 另外：
 
@@ -39,20 +41,20 @@
 
 - **代码之间**：没有跨目录读取文件。各测试和脚本中的相对路径都在本部分目录之内（例如 `PairedMachineQueueNoticesTest` 读取 `src/main/java/...`，`test_app.py` 读取同目录的 `app.py`，机器人测试读取 `../lib`）。因此把任何一个部分整体移动，它自身仍能构建和测试。
 - **Gradle**：模块名为 `:app`、`:queue-core`；`app/build.gradle.kts` 以 `project(":queue-core")` 引用排队核心，以 `rootProject.layout.projectDirectory.dir("output/apk")` 指定调试包位置（相对于 Gradle 根目录，共 3 处）。
-- **代码注释引用文档**：`docs/releases/` 中的设计与方案文档被代码注释引用 22 处，分布在 16 个文件中（终端、排队核心、网页端模板、机器人）；`QueueTerminalUi.kt` 另有 1 处引用 `tmp/claude-work/ui-review/` 中的示意图。
-- **文档之间**：交接文档以外，另有 10 个文档共 36 处提到 `docs/releases/` 中的设计、方案与审查文档；交接文档提到 29 处。
-- **文档引用临时目录**：`docs/ui-guide.md`（4 处）、`ui-redesign-2026-11.md`（8 处）、`dual-machine-queue-plan.md`（4 处）、`type-radius-review-2026-11.md`（2 处）、`solo-pass-plan-2026-11.md`（1 处）以 `tmp/claude-work/` 中的示意图或脚本作为依据。
+- **代码注释引用文档**：`docs/releases/` 中将要移动的设计、方案与审查文档被代码注释和测试引用 27 处，分布在 17 个文件中（终端、排队核心、服务端测试、网页端模板、机器人）；`QueueTerminalUi.kt` 另有 1 处引用 `tmp/claude-work/ui-review/` 中的示意图。（1.0.0 发布后复查的数字，下同。）
+- **文档之间**：交接文档和本文件以外，另有 12 个文档共约 46 处提到将要移动的文档（含被移动文档之间的相互提及）；交接文档提到 39 处。
+- **文档引用临时目录**：`docs/ui-guide.md`（4 处）、`ui-redesign-2026-11.md`（8 处）、`dual-machine-queue-plan.md`（4 处）、`type-radius-review-2026-11.md`（2 处）、`solo-pass-plan-2026-11.md`（1 处）、`usability-review-2026-11.md`（1 处）以 `tmp/claude-work/` 中的示意图或脚本作为依据。
 - **GitHub 链接**：`README.md` 4 处（版本徽章、Releases、克隆命令、进入目录），`docs/public-beta-deployment.md` 3 处（克隆、进入目录、Releases 与订阅地址），0.10.1、0.10.2 的发布说明中有带版本标签的链接。安卓应用、服务端、网页端模板和机器人的代码中都没有 GitHub 地址。
-- **GitHub Release 正文**：读取了全部 43 个 Release 的正文，其中指向仓库文件的链接都带版本标签（形如 `blob/v0.11.0/docs/update.md`），没有指向 `main` 分支的链接。
+- **GitHub Release 正文**：读取了全部 44 个 Release 的正文（1.0.0 发布后复查，含 v1.0.0），其中指向仓库文件的链接都带版本标签（形如 `blob/v0.11.0/docs/update.md`），没有指向 `main` 分支的链接。
 
 ### 2.3 问题
 
 1. **仓库名只体现“终端”**。仓库名为 `maimai-queue-terminal`，README 的项目结构图也以它为根，并且漏列了 `public-site/`、`scripts/` 和 `output/release-<版本>/`。实际上仓库包含五个部分：排队核心、安卓应用（三个变体）、服务端、网页端模板和 QQ 机器人。各部分的目录名（`app`、`queue-core`、`cloud-server`、`public-site`、`koishi-bot`）本身并没有“终端”字样。
 2. **根目录混放**。根目录被跟踪的 17 项中，有 6 项属于安卓的 Gradle 根工程，与其余各部分并列，不熟悉安卓开发的人难以分辨哪些只属于安卓。
-3. **`docs/releases/` 名不副实**。其中 28 个文件只有 13 个是版本发布说明，其余是 5 个版本开发计划、5 个功能设计与文字对照表、5 个审查与对照表；2026 年 11 月以来新增的大多属于后两类。
+3. **`docs/releases/` 名不副实**。其中 32 个文件只有 13 个是版本发布说明，其余是 5 个版本开发计划、7 个功能设计、方案与文字对照表（含本文件）、7 个审查与对照表；2026 年 11 月以来新增的大多属于后两类。
 4. **定稿示意图不在版本库中**。界面规范要求界面与定稿示意图一致，但示意图只存放在被忽略的 `tmp/claude-work/ui-review/` 中：清理临时目录就会丢失，在其他电脑上这些引用全部失效。
-5. **临时目录没有清理规则**。`tmp/claude-work/` 已有约 81 MB、50 余项，其中包含一个登记过的 git 工作树（删除时必须使用 `git worktree remove`）。它被忽略，不会误提交，但没有约定何时清理、哪些内容需要留存。
-6. **`.claude/launch.json` 未被忽略**。执行 `git add -A` 会把它提交，而其中的路径只在这台 Mac 上有效。
+5. **临时目录没有清理规则**。`tmp/claude-work/` 已有约 103 MB、54 项，其中包含一个登记过的 git 工作树（删除时必须使用 `git worktree remove`）。它被忽略，不会误提交，但没有约定何时清理、哪些内容需要留存。
+6. **`.claude/launch.json` 未被忽略**。它存在时，执行 `git add -A` 会把它提交，而其中的路径只在这台 Mac 上有效。1.0.0 发布后复查时该文件已不存在，但再次启动演示服务时会重新生成。
 7. **忽略规则不含签名相关文件**。`.gitignore` 只忽略 `*.jks`、`*.keystore` 和 `keystore.properties`。维护者的长期发布密钥库是 `maimai-q-release.p12`，旧电脑的签名设置文件名为 `release-signing.properties`，可能写有明文密码；`*.p12`、`*.pfx` 和这个文件名都不在忽略规则中。按约定这些文件只放在仓库之外的 `~/Developer/maimai-q-signing/`，2026-11-27 检查时仓库中也没有任何密钥库或签名设置文件，目前没有实际风险；但一旦有人把它们复制进仓库，就没有任何保护。
 8. **`output/` 的用途不单一**。它整体被忽略，却跟踪着玩家手册 PDF；每个版本的签名脚本放在被忽略的 `output/release-<版本>/` 中，没有版本记录，每次发布都要重新编写。
 9. **交接文档过长**。`docs/handoff/2026-11-17-project-review.md` 已超过 5,000 行，接手时难以通读。
@@ -67,8 +69,8 @@ maimai-queue-terminal/（改名后为 maimai-q/）
 ├─ docs/
 │  ├─ README.md              新增：文档索引，说明各子目录的用途
 │  ├─ releases/              只放版本发布说明（13 个，不动）
-│  ├─ plans/                 版本开发计划、功能设计与方案、文字对照表（11 个）
-│  ├─ reviews/               审查与对照表（5 个）
+│  ├─ plans/                 版本开发计划、功能设计与方案、文字对照表（12 个）
+│  ├─ reviews/               审查与对照表（7 个）
 │  ├─ mockups/               定稿示意图（自临时目录复制，约 0.6 MB）
 │  ├─ handoff/  images/  branding/  promo/   不动
 │  └─ 用户手册、文案规范、界面规范、同步协议等 9 个文档   不动
@@ -87,9 +89,9 @@ maimai-queue-terminal/（改名后为 maimai-q/）
 | 原路径 | 新路径 |
 | --- | --- |
 | `docs/releases/0.10.0-plan.md`、`0.10.1-plan.md`、`0.11.0-plan.md`、`0.12.0-plan.md`、`0.13.0-management-app-plan.md` | `docs/plans/` 下同名 |
-| `docs/releases/dual-machine-queue-plan.md`、`dual-machine-queue-copy.md`、`solo-pass-plan-2026-11.md`、`wait-estimate-2026-11.md`、`ui-redesign-2026-11.md`、`repo-layout-plan.md`（本文件） | `docs/plans/` 下同名 |
-| `docs/releases/copy-review-2026-11.md`、`type-radius-review-2026-11.md`、`usability-review-2026-11.md`、`website-review-2026-11.md`、`review-2026-11-27.md` | `docs/reviews/` 下同名 |
-| `tmp/claude-work/ui-review/` 中被文档引用的 8 个示意图（`home-mockup.html`、`home-mockup-b.html`、`join-flow-mockup.html`、`join-flow-mockup-2.html`、`join-flow-mockup-3.html`、`groups-mockup.html`、`preference-mockup.html`、`solo-pass-mockup.html`）及其引用的 `y2.png` | `docs/mockups/`（复制；临时目录中的原件留待清理时处理） |
+| `docs/releases/dual-machine-queue-plan.md`、`dual-machine-queue-copy.md`、`solo-pass-plan-2026-11.md`、`wait-estimate-2026-11.md`、`ui-redesign-2026-11.md`、`fixed-pair-pass-plan-2026-11.md`、`repo-layout-plan.md`（本文件） | `docs/plans/` 下同名 |
+| `docs/releases/copy-review-2026-11.md`、`type-radius-review-2026-11.md`、`usability-review-2026-11.md`、`website-review-2026-11.md`、`review-2026-11-27.md`、`copy-fixes-2026-11-28.md`、`web-terminal-alignment-2026-11.md` | `docs/reviews/` 下同名 |
+| `tmp/claude-work/ui-review/` 中被文档引用的 9 个示意图（`home-mockup.html`、`home-mockup-b.html`、`join-flow-mockup.html`、`join-flow-mockup-2.html`、`join-flow-mockup-3.html`、`groups-mockup.html`、`preference-mockup.html`、`solo-pass-mockup.html`、`bound-profile-mockup.html`）及其引用的 `y2.png` | `docs/mockups/`（复制；临时目录中的原件留待清理时处理） |
 | 可选：`output/pdf/maimai-Q-玩家使用手册.pdf` | `docs/user-manual.pdf` |
 | 可选：`output/release-1.0.0/sign-1.0.0.sh` | `scripts/release/sign-apks.sh`（改为以版本号为参数） |
 
@@ -97,14 +99,14 @@ maimai-queue-terminal/（改名后为 maimai-q/）
 
 ### 3.3 需要同步修改的引用
 
-- **代码注释**：22 处，16 个文件。只改注释中的路径，不改任何逻辑。
-- **文档**：`docs/automatic-machine-arrangement.md`、`docs/cloud-queue-sync.md`、`docs/copywriting-guide.md`、`docs/roadmap.md`、`docs/ui-guide.md`、`docs/releases/1.0.0-paired-machines-and-redesign.md`，以及被移动文档之间的相互链接，共约 36 处。文档由 `docs/releases/` 移到 `docs/plans/` 或 `docs/reviews/`，层级不变，因此 `../ui-guide.md` 这类链接不用修改；指向发布说明的链接要改为 `../releases/...`。
-- **示意图**：`docs/ui-guide.md`、`ui-redesign-2026-11.md`、`type-radius-review-2026-11.md`、`solo-pass-plan-2026-11.md` 中指向具体示意图的 14 处，以及 `QueueTerminalUi.kt` 中的 1 处，改为 `docs/mockups/`。其余几处指向临时目录中的截图、脚本和工作区快照，属于过程记录，保持原样。
+- **代码注释**：27 处，17 个文件。只改注释中的路径，不改任何逻辑。
+- **文档**：`docs/automatic-machine-arrangement.md`、`docs/cloud-queue-sync.md`、`docs/copywriting-guide.md`、`docs/roadmap.md`、`docs/ui-guide.md`、`docs/releases/1.0.0-paired-machines-and-redesign.md`，以及被移动文档之间的相互链接，共约 46 处。文档由 `docs/releases/` 移到 `docs/plans/` 或 `docs/reviews/`，层级不变，因此 `../ui-guide.md` 这类链接不用修改；指向发布说明的链接要改为 `../releases/...`。
+- **示意图**：`docs/ui-guide.md`、`ui-redesign-2026-11.md`、`type-radius-review-2026-11.md`、`solo-pass-plan-2026-11.md`、`usability-review-2026-11.md` 中指向具体示意图的 15 处，以及 `QueueTerminalUi.kt` 中的 1 处，改为 `docs/mockups/`。其余几处指向临时目录中的截图、脚本和工作区快照，属于过程记录，保持原样。
 - **`.gitignore`**：增加 `*.p12`、`*.pfx`、`release-signing.properties`、`/.claude/launch.json`、`/.claude/settings.local.json`；如移动 PDF，删除 `!/output/pdf/` 两行。
 - **`README.md`**：项目结构图改为五个部分齐全，并说明 `docs/` 各子目录的用途；如移动 PDF，修改“玩家使用手册 PDF”的链接。
 - **可选修改**：如移动 PDF，修改 `scripts/generate_user_manual_pdf.py` 的默认输出路径。
 - **新增 `docs/README.md`**：文档索引，附新旧路径对照表。
-- **交接文档**：不改写已有记录（它们记录的是当时的路径），只在新的一节中列出新旧路径对照。交接文档过长的问题，建议在 1.0.0 发布后以发布为界另起一份新的交接文档，原文件保留不动。
+- **交接文档**：不改写已有记录（它们记录的是当时的路径），只在新的一节中列出新旧路径对照。交接文档过长的问题，建议以 1.0.0 发布为界另起一份新的交接文档（1.0.0 现已发布），原文件保留不动。
 - **仓库之外**：Claude 记忆中有 9 个文件提到 `docs/releases/` 中的文档，需要同步更新。
 
 ### 3.4 影响
@@ -203,30 +205,30 @@ maimai-queue-terminal/（改名后为 maimai-q/）
 | Android Studio | 不变 | 改为打开 `android/` |
 | 服务端、网页端模板、机器人、主网站同步检查 | 不变 | 不变 |
 | 已安装的终端、已部署的服务 | 不受影响 | 不受影响 |
-| 需修改的文件 | 约 30 个，主要是注释和文档中的路径 | 在方案甲之外再改 3 个文件（`app/build.gradle.kts`、`docs/public-beta-deployment.md`、宣传视频脚本），README 等多改约 15 处 |
+| 需修改的文件 | 约 35 个，主要是注释和文档中的路径 | 在方案甲之外再改 3 个文件（`app/build.gradle.kts`、`docs/public-beta-deployment.md`、宣传视频脚本），README 等多改约 15 处 |
 | 风险 | 低 | 中（涉及构建配置） |
 
 ## 八、实施顺序与先决条件
 
 先决条件：
 
-1. 1.0.0 已提交、推送、签名并发布。目前工作区有大量未提交改动，1.0.0 也只在本地提交为 `29e1e65`。
+1. 1.0.0 已提交、推送、签名并发布。（已满足：2026-11-27 北京时间晚发布，标签 `v1.0.0` 位于 `8f3a889`，发布记录在 `cbcd830`。整理不得移动 `v1.0.0` 标签，也不得改动 Release v1.0.0 的附件和 `output/release-1.0.0/` 中的文件。）
 2. 没有其他会话在修改仓库，工作区干净（`git status` 没有输出）。
 3. 演示服务与模拟器上的调试已经结束；采用方案乙时，Gradle 守护进程已停止。
 
 实施顺序（每一步单独提交，任何一步之后都可以停下）：
 
-1. 在 `.gitignore` 中补充签名文件和 `.claude/launch.json` 的忽略规则。这一步与整理无关，可以在提交 1.0.0 之前单独完成。
+1. 在 `.gitignore` 中补充签名文件和 `.claude/launch.json` 的忽略规则。这一步与整理无关，可以随时单独完成。
 2. 仓库改名（如同意）：在 GitHub 改名，修改本机远程地址和两份文档中的链接。
 3. 方案甲：纯移动一次提交，修改引用一次提交，复制示意图一次提交。
 4. 方案乙（如同意）：纯移动一次提交，修改构建配置和文档一次提交。
 5. 更新 Claude 记忆；在交接文档中记录新旧路径对照。
-6. 1.0.0 发布后，经维护者同意清理 `tmp/claude-work/`（`old-0.13` 使用 `git worktree remove` 删除）。
+6. 经维护者同意清理 `tmp/claude-work/`（`old-0.13` 使用 `git worktree remove` 删除）。
 
 ## 九、实施后的检查
 
 - **检索残留的旧路径**（历史记录以外应当没有结果）：
-  - 方案甲：`git grep -n -E "docs/releases/(0\.1[0-3]\.[0-9]-(management-app-)?plan|dual-machine|solo-pass|wait-estimate|ui-redesign|copy-review|type-radius|usability-review|website-review|review-2026|repo-layout)" -- . ':!docs/handoff' ':!docs/README.md' ':!docs/plans/repo-layout-plan.md'`（交接文档、`docs/README.md` 的新旧路径对照表和本文件中的旧路径是有意保留的）；`git grep -n -E "tmp/claude-work/ui-review/[a-z0-9-]+\.html" -- . ':!docs/handoff'`。
+  - 方案甲：`git grep -n -E "docs/releases/(0\.1[0-3]\.[0-9]-(management-app-)?plan|dual-machine|solo-pass|wait-estimate|ui-redesign|fixed-pair-pass|copy-review|type-radius|usability-review|website-review|review-2026|copy-fixes|web-terminal-alignment|repo-layout)" -- . ':!docs/handoff' ':!docs/README.md' ':!docs/plans/repo-layout-plan.md'`（交接文档、`docs/README.md` 的新旧路径对照表和本文件中的旧路径是有意保留的）；`git grep -n -E "tmp/claude-work/ui-review/[a-z0-9-]+\.html" -- . ':!docs/handoff'`。
   - 方案乙：`git grep -n -E "(^|[^/])(app|queue-core)/(src|build)" -- README.md docs/*.md`；`git grep -n -F 'app\build' -- .`。
   - 仓库改名：`git grep -n "maimai-queue-terminal" -- README.md docs/public-beta-deployment.md`。
 - **构建与测试**（全部通过才算完成；方案乙在 `android/` 中运行 Gradle）：
@@ -240,12 +242,14 @@ maimai-queue-terminal/（改名后为 maimai-q/）
 
 1. 采用方案甲、方案乙，还是暂不整理。
 2. 是否把 GitHub 仓库改名为 `maimai-q`（或其他名称），本机文件夹是否同时改名。
-3. 是否同意先在 `.gitignore` 中补充签名文件和 `.claude/launch.json` 的忽略规则（可以在提交 1.0.0 之前单独完成）。
+3. 是否同意先在 `.gitignore` 中补充签名文件和 `.claude/launch.json` 的忽略规则（与整理无关，可以随时单独完成）。
 4. 定稿示意图是否移入 `docs/mockups/`，进入公开的版本库。
 5. 玩家手册 PDF 是否从 `output/pdf/` 移到 `docs/`。如果曾把它在 `main` 分支上的地址发给玩家，移动后旧地址会失效。
 6. 签名脚本是否改为受版本管理的 `scripts/release/sign-apks.sh`。
 
 ## 十一、顺带发现、与目录无关的问题（未处理）
+
+以下两项在 1.0.0 发布后复查时仍然存在；如需修改，按约定在 1.0.1 中处理。
 
 - `docs/promo/video/build-video.ps1` 按 `appVersionName` 匹配版本号，而 `app/build.gradle.kts` 现在写的是 `localAppVersionName`、`terminalAppVersionName` 等，大小写不同，匹配不到，视频文件名中的版本号会退回为 `current`。（推断：没有在 Windows 上实际运行该脚本。）
 - `README.md` 开头仍写“当前版本仍处于 `0.x` 阶段”，与 1.0.0 不符。

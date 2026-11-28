@@ -84,7 +84,14 @@ object RoundPlanner {
      */
     fun waitingProjection(
         queue: MachineQueue,
-        includeCommonPlayPreview: Boolean = true
+        includeCommonPlayPreview: Boolean = true,
+        /**
+         * Waiting registrations that the system may move to the other machine of their pair at
+         * any moment: they are left out of the projected turns, so the others are grouped as if
+         * they had gone, and each keeps a position of its own at its place, as a registration
+         * that is temporarily away does.
+         */
+        standAloneKeys: Set<Int> = emptySet()
     ): WaitingQueueProjection {
         if (queue.waiting.isEmpty()) return WaitingQueueProjection(emptyList())
 
@@ -92,7 +99,16 @@ object RoundPlanner {
         val waitingIndexByKey = queue.waiting.mapIndexed { index, registration ->
             registration.key to index
         }.toMap()
-        val schedule = projectedFirstPlayingTurns(queue)
+        val schedule = projectedFirstPlayingTurns(
+            if (standAloneKeys.isEmpty()) {
+                queue
+            } else {
+                queue.copy(
+                    waiting = queue.waiting.filterNot { it.key in standAloneKeys },
+                    displayStandAloneKeys = emptySet()
+                )
+            }
+        )
         val scheduledKeysInOrder = schedule.entries
             .sortedWith(
                 compareBy<Map.Entry<Int, ProjectedPlayingTurn>>(

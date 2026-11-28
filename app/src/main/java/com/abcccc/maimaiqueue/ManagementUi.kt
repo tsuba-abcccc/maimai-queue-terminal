@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +44,7 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,6 +68,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -87,7 +90,9 @@ private data class ManagementActionPrompt(
     val detail: String,
     val confirmLabel: String,
     val request: ManagementTerminalActionRequest,
-    val destructive: Boolean = false
+    val destructive: Boolean = false,
+    /** The operation's icon (OperationIcons.kt), on the title and the confirm button. */
+    val icon: OperationIcon? = null
 )
 
 private data class ManagementPositionTarget(
@@ -283,7 +288,9 @@ internal fun ManagementApp() {
                     Tab(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        text = { Text(label) }
+                        // 日志 carries the icon of 查看日志 (OperationIcons.kt), inline so the tab
+                        // keeps the height of the others.
+                        text = { ManagementOperationLabel(label, OperationIcon.LOG.takeIf { label == "日志" }) }
                     )
                 }
             }
@@ -1157,7 +1164,7 @@ private fun ManagementMachineCard(
                     enabled = queueEditAllowed && !busy && machine.operational,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 8.dp)
-                ) { Text("结束本轮") }
+                ) { ManagementOperationLabel("结束本轮", OperationIcon.END_ROUND) }
             } else if (machine.waiting.isNotEmpty()) {
                 Button(
                     onClick = {
@@ -1168,13 +1175,14 @@ private fun ManagementMachineCard(
                             request(
                                 ManagementQueueAction.ENTER_PLAYING_POSITION,
                                 reason = "管理后台开始下一轮"
-                            )
+                            ),
+                            icon = OperationIcon.ENTER_PLAYING
                         )
                     },
                     enabled = queueEditAllowed && !busy && machine.operational,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 8.dp)
-                ) { Text("开始下一轮") }
+                ) { ManagementOperationLabel("开始下一轮", OperationIcon.ENTER_PLAYING) }
             }
             if (machine.waitingPositions.size > 1) {
                 OutlinedButton(
@@ -1280,7 +1288,7 @@ private fun ManagementMachineCard(
     if (roundMenuOpen) {
         AlertDialog(
             onDismissRequest = { roundMenuOpen = false },
-            title = { Text("结束 ${machine.name} 本轮游玩") },
+            title = { ManagementOperationTitle("结束 ${machine.name} 本轮游玩", OperationIcon.END_ROUND) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -1324,12 +1332,13 @@ private fun ManagementMachineCard(
                                     ManagementQueueAction.REMOVE_CURRENT_ROUND_AND_START_NEXT,
                                     reason = "管理后台移除本轮登记并开始下一轮"
                                 ),
-                                destructive = true
+                                destructive = true,
+                                icon = OperationIcon.REMOVE_REGISTRATION
                             )
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Destructive),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("移除本轮玩家的登记并开始下一轮") }
+                    ) { ManagementOperationLabel("移除本轮玩家的登记并开始下一轮", OperationIcon.REMOVE_REGISTRATION) }
                 }
             },
             confirmButton = {},
@@ -1367,7 +1376,8 @@ private fun ManagementMachineCard(
                         noShowResolution = resolution,
                         startNext = !target.playing
                     ),
-                    destructive = resolution == "REMOVE"
+                    destructive = resolution == "REMOVE",
+                    icon = OperationIcon.NO_SHOW
                 )
             }
         )
@@ -1389,7 +1399,8 @@ private fun ManagementMachineCard(
                         registrations = target.registrations,
                         reason = "管理后台将等待位置转至其他机台",
                         targetMachine = destination
-                    )
+                    ),
+                    icon = OperationIcon.TRANSFER
                 )
             }
         )
@@ -1428,6 +1439,7 @@ private fun ManagementPositionMenu(
             if (target.playing) {
                 DropdownMenuItem(
                     text = { Text("撤回至等待顺序") },
+                    leadingIcon = managementMenuIcon(OperationIcon.RETURN_TO_WAITING),
                     onClick = {
                         expanded = false
                         onPrompt(
@@ -1452,7 +1464,8 @@ private fun ManagementPositionMenu(
                                 request(
                                     ManagementQueueAction.RETURN_PLAYING_TO_WAITING_FRONT,
                                     "管理后台将游玩登记退回队首"
-                                )
+                                ),
+                                icon = OperationIcon.RETURN_TO_WAITING
                             )
                         )
                     }
@@ -1460,6 +1473,7 @@ private fun ManagementPositionMenu(
             } else {
                 DropdownMenuItem(
                     text = { Text("推进至此位置") },
+                    leadingIcon = managementMenuIcon(OperationIcon.ADVANCE_TO_POSITION),
                     enabled = machine.playing.isNotEmpty() &&
                         (target.waitingPositionIndex ?: 0) > 0,
                     onClick = {
@@ -1472,26 +1486,29 @@ private fun ManagementPositionMenu(
                                 request(
                                     ManagementQueueAction.ADVANCE_TO_WAITING_POSITION,
                                     "管理后台推进至指定等待位置"
-                                )
+                                ),
+                                icon = OperationIcon.ADVANCE_TO_POSITION
                             )
                         )
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("补入当前游玩位置") },
+                    text = { Text("补入至游玩位置") },
+                    leadingIcon = managementMenuIcon(OperationIcon.MOVE_INTO_PLAYING),
                     enabled = machine.capacity > 1 && machine.playing.size == 1 &&
                         target.waitingPositionIndex == 0 && target.registrations.size == 1,
                     onClick = {
                         expanded = false
                         onPrompt(
                             ManagementActionPrompt(
-                                "补入当前游玩位置？",
+                                "补入至游玩位置？",
                                 "确认后，这份登记会进入游玩位置，与当前游玩的登记共同游玩；两份登记的游玩偏好会改为允许他人加入，原有的固定组合会解除。",
                                 "确认补入",
                                 request(
                                     ManagementQueueAction.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND,
-                                    "管理后台补入当前游玩位置"
-                                )
+                                    "管理后台补入至游玩位置"
+                                ),
+                                icon = OperationIcon.MOVE_INTO_PLAYING
                             )
                         )
                     }
@@ -1502,6 +1519,7 @@ private fun ManagementPositionMenu(
                 ) {
                     DropdownMenuItem(
                         text = { Text("解除固定组合") },
+                        leadingIcon = managementMenuIcon(OperationIcon.DISSOLVE_PAIR),
                         onClick = {
                             expanded = false
                             onPrompt(
@@ -1512,7 +1530,8 @@ private fun ManagementPositionMenu(
                                     request(
                                         ManagementQueueAction.RELEASE_FIXED_PAIR,
                                         "管理后台解除固定组合"
-                                    )
+                                    ),
+                                    icon = OperationIcon.DISSOLVE_PAIR
                                 )
                             )
                         }
@@ -1520,6 +1539,7 @@ private fun ManagementPositionMenu(
                 }
                 DropdownMenuItem(
                     text = { Text("将整个位置${managementTransferLabel(machines, machine.id)}") },
+                    leadingIcon = managementMenuIcon(OperationIcon.TRANSFER),
                     enabled = machines.any { it.operational && it.id != machine.id },
                     onClick = {
                         expanded = false
@@ -1529,6 +1549,7 @@ private fun ManagementPositionMenu(
             }
             DropdownMenuItem(
                 text = { Text("未到场处理") },
+                leadingIcon = managementMenuIcon(OperationIcon.NO_SHOW),
                 enabled = target.registrations.none { it.pendingCheckIn } &&
                     (allowDeferOneRound || target.registrations.isNotEmpty()),
                 onClick = {
@@ -1538,6 +1559,7 @@ private fun ManagementPositionMenu(
             )
             DropdownMenuItem(
                 text = { Text("移除整个位置", color = Destructive) },
+                leadingIcon = managementMenuIcon(OperationIcon.REMOVE_REGISTRATION, Destructive),
                 onClick = {
                     expanded = false
                     onPrompt(
@@ -1549,7 +1571,8 @@ private fun ManagementPositionMenu(
                                 ManagementQueueAction.REMOVE_REGISTRATIONS,
                                 "管理后台移除队列位置"
                             ),
-                            destructive = true
+                            destructive = true,
+                            icon = OperationIcon.REMOVE_REGISTRATION
                         )
                     )
                 }
@@ -1566,7 +1589,7 @@ private fun ManagementActionPromptDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(prompt.title) },
+        title = { ManagementOperationTitle(prompt.title, prompt.icon) },
         text = { Text(prompt.detail, color = SecondaryText) },
         confirmButton = {
             Button(
@@ -1576,10 +1599,67 @@ private fun ManagementActionPromptDialog(
                 } else {
                     ButtonDefaults.buttonColors()
                 }
-            ) { Text(prompt.confirmLabel) }
+            ) { ManagementOperationLabel(prompt.confirmLabel, prompt.icon) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
+}
+
+/**
+ * A dialog title with the operation's icon left of it in the title's colour, as on the terminal
+ * (OperationIcons.kt; maintainer, 2026-11-28: no circle, “像按钮在文字左边添加logo一样”). The
+ * icon moves down 2 to share the centre line of the Chinese characters, as on the terminal.
+ */
+@Composable
+private fun ManagementOperationTitle(title: String, icon: OperationIcon?) {
+    if (icon == null) {
+        Text(title)
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            icon.imageVector,
+            contentDescription = null,
+            tint = LocalContentColor.current,
+            modifier = Modifier.offset(y = 2.dp).size(24.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(title)
+    }
+}
+
+/** A button's words with the operation's icon left of them, in the button's colour. */
+@Composable
+private fun ManagementOperationLabel(text: String, icon: OperationIcon?, color: Color = Color.Unspecified) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            Icon(
+                icon.imageVector,
+                contentDescription = null,
+                tint = if (color == Color.Unspecified) LocalContentColor.current else color,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, color = color)
+    }
+}
+
+/**
+ * The leading icon of a menu entry. In a menu where some entries have an icon, an entry without
+ * one keeps the same room, so that the words of all entries line up.
+ */
+private fun managementMenuIcon(icon: OperationIcon?, color: Color = Color.Unspecified): @Composable () -> Unit = {
+    if (icon != null) {
+        Icon(
+            icon.imageVector,
+            contentDescription = null,
+            tint = if (color == Color.Unspecified) LocalContentColor.current else color,
+            modifier = Modifier.size(20.dp)
+        )
+    } else {
+        Spacer(Modifier.size(20.dp))
+    }
 }
 
 @Composable
@@ -1594,7 +1674,7 @@ private fun ManagementNoShowDialog(
     val removalOnly = target.registrations.any { it.onlineRegistrationNotPlayed }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("未到场处理") },
+        title = { ManagementOperationTitle("未到场处理", OperationIcon.NO_SHOW) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (removalOnly) {
@@ -1632,7 +1712,7 @@ private fun ManagementNoShowDialog(
                     onClick = { onSelect("REMOVE") },
                     colors = ButtonDefaults.buttonColors(containerColor = Destructive),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("移除登记") }
+                ) { ManagementOperationLabel("移除登记", OperationIcon.REMOVE_REGISTRATION) }
                 // The management app does not know which registrations the system arranged
                 // here, so the rule is stated in general for those that may be arranged.
                 if (target.registrations.any { it.alsoQueuesAtPairedMachine }) {
@@ -1666,7 +1746,7 @@ private fun ManagementTransferChooser(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("选择目标机台") },
+        title = { ManagementOperationTitle("选择目标机台", OperationIcon.TRANSFER) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 machines.filter { it.operational && it.id != sourceMachine.id }.forEach { machine ->
@@ -1964,6 +2044,7 @@ private fun ManagementRegistrationRow(
                             // once used, until the registration has played a round.
                             DropdownMenuItem(
                                 text = { Text("暂缓一次") },
+                                leadingIcon = managementMenuIcon(null),
                                 enabled = registration.position == "WAITING" &&
                                     !registration.deferOneRoundUsed,
                                 onClick = {
@@ -1978,6 +2059,7 @@ private fun ManagementRegistrationRow(
                             )
                             DropdownMenuItem(
                                 text = { Text("轮空一次") },
+                                leadingIcon = managementMenuIcon(null),
                                 enabled = registration.position == "WAITING",
                                 onClick = {
                                     actionMenuOpen = false
@@ -1991,6 +2073,7 @@ private fun ManagementRegistrationRow(
                             )
                             DropdownMenuItem(
                                 text = { Text("暂时离开") },
+                                leadingIcon = managementMenuIcon(null),
                                 enabled = registration.position == "WAITING",
                                 onClick = {
                                     actionMenuOpen = false
@@ -2006,6 +2089,7 @@ private fun ManagementRegistrationRow(
                         if (registration.deferredOnce) {
                             DropdownMenuItem(
                                 text = { Text("取消暂缓一次") },
+                                leadingIcon = managementMenuIcon(null),
                                 onClick = {
                                     actionMenuOpen = false
                                     onTerminalAction(
@@ -2020,6 +2104,7 @@ private fun ManagementRegistrationRow(
                         if (registration.skipsOneTurn) {
                             DropdownMenuItem(
                                 text = { Text("取消轮空一次") },
+                                leadingIcon = managementMenuIcon(null),
                                 onClick = {
                                     actionMenuOpen = false
                                     onTerminalAction(
@@ -2034,6 +2119,7 @@ private fun ManagementRegistrationRow(
                         if (registration.temporarilyAway) {
                             DropdownMenuItem(
                                 text = { Text("取消暂时离开") },
+                                leadingIcon = managementMenuIcon(null),
                                 onClick = {
                                     actionMenuOpen = false
                                     onTerminalAction(
@@ -2047,6 +2133,7 @@ private fun ManagementRegistrationRow(
                         }
                         DropdownMenuItem(
                             text = { Text("修改登记名称") },
+                            leadingIcon = managementMenuIcon(null),
                             enabled = !registration.pendingCheckIn,
                             onClick = {
                                 actionMenuOpen = false
@@ -2057,6 +2144,7 @@ private fun ManagementRegistrationRow(
                         if (registration.profileId == null) {
                             DropdownMenuItem(
                                 text = { Text("关联玩家资料") },
+                                leadingIcon = managementMenuIcon(null),
                                 enabled = !registration.pendingCheckIn && profiles.isNotEmpty(),
                                 onClick = {
                                     actionMenuOpen = false
@@ -2066,6 +2154,7 @@ private fun ManagementRegistrationRow(
                         }
                         DropdownMenuItem(
                             text = { Text("与朋友组成固定组合") },
+                            leadingIcon = managementMenuIcon(OperationIcon.FORM_PAIR),
                             // Not while it is postponed (maintainer, 2026-11-27); the terminal
                             // refuses it as well.
                             enabled = registrationOpen && machine.capacity > 1 &&
@@ -2079,6 +2168,7 @@ private fun ManagementRegistrationRow(
                         )
                         DropdownMenuItem(
                             text = { Text(managementTransferLabel(machines, machine.id)) },
+                            leadingIcon = managementMenuIcon(OperationIcon.TRANSFER),
                             enabled = registration.position == "WAITING" &&
                                 machines.any { it.operational && it.id != machine.id },
                             onClick = {
@@ -2091,6 +2181,7 @@ private fun ManagementRegistrationRow(
                         )
                         DropdownMenuItem(
                             text = { Text("更改本次游玩偏好") },
+                            leadingIcon = managementMenuIcon(OperationIcon.CHANGE_PREFERENCE),
                             enabled = machine.capacity > 1 && !registration.pendingCheckIn,
                             onClick = {
                                 actionMenuOpen = false
@@ -2110,6 +2201,7 @@ private fun ManagementRegistrationRow(
                                         }
                                     )
                                 },
+                                leadingIcon = managementMenuIcon(null),
                                 // Neither a fixed pair nor a registration without a player
                                 // profile can be arranged between two machines.
                                 enabled = !registration.pendingCheckIn &&
@@ -2135,6 +2227,7 @@ private fun ManagementRegistrationRow(
                         }
                         DropdownMenuItem(
                             text = { Text("移除登记", color = Destructive) },
+                            leadingIcon = managementMenuIcon(OperationIcon.REMOVE_REGISTRATION, Destructive),
                             onClick = {
                                 actionMenuOpen = false
                                 prompt = ManagementActionPrompt(
@@ -2145,7 +2238,8 @@ private fun ManagementRegistrationRow(
                                         ManagementQueueAction.REMOVE_REGISTRATIONS,
                                         reason = "管理后台移除登记"
                                     ),
-                                    destructive = true
+                                    destructive = true,
+                                    icon = OperationIcon.REMOVE_REGISTRATION
                                 )
                             }
                         )
@@ -2158,7 +2252,7 @@ private fun ManagementRegistrationRow(
     if (transferDialogOpen) {
         AlertDialog(
             onDismissRequest = { transferDialogOpen = false },
-            title = { Text(managementTransferLabel(machines, machine.id)) },
+            title = { ManagementOperationTitle(managementTransferLabel(machines, machine.id), OperationIcon.TRANSFER) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     machines.filter { it.operational && it.id != machine.id }.forEach { target ->
@@ -2193,12 +2287,13 @@ private fun ManagementRegistrationRow(
                                     ManagementQueueAction.TRANSFER_REGISTRATIONS,
                                     targetMachine = target,
                                     reason = "管理后台将登记转至其他机台"
-                                )
+                                ),
+                                icon = OperationIcon.TRANSFER
                             )
                         }
                     },
                     enabled = selectedTargetMachineId != null
-                ) { Text("确认${managementTransferLabel(machines, machine.id)}") }
+                ) { ManagementOperationLabel("确认${managementTransferLabel(machines, machine.id)}", OperationIcon.TRANSFER) }
             },
             dismissButton = {
                 TextButton(onClick = { transferDialogOpen = false }) { Text("取消") }
@@ -2212,7 +2307,7 @@ private fun ManagementRegistrationRow(
         )
         AlertDialog(
             onDismissRequest = { preferenceDialogOpen = false },
-            title = { Text("更改本次游玩偏好") },
+            title = { ManagementOperationTitle("更改本次游玩偏好", OperationIcon.CHANGE_PREFERENCE) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     preferenceOptions.forEach { (value, label) ->
@@ -2242,7 +2337,7 @@ private fun ManagementRegistrationRow(
                         )
                     },
                     enabled = selectedPreference.isNotBlank()
-                ) { Text("确认更改") }
+                ) { ManagementOperationLabel("确认更改", OperationIcon.CHANGE_PREFERENCE) }
             },
             dismissButton = {
                 TextButton(onClick = { preferenceDialogOpen = false }) { Text("取消") }
@@ -2333,7 +2428,8 @@ private fun ManagementRegistrationRow(
                             friend.registrationId
                         ),
                         reason = "管理后台组成固定组合"
-                    )
+                    ),
+                    icon = OperationIcon.FORM_PAIR
                 )
             },
             onCreateProfileFriend = { profile, preference ->
@@ -2347,7 +2443,8 @@ private fun ManagementRegistrationRow(
                         friendProfileId = profile.id,
                         preference = preference,
                         reason = "管理后台创建玩家登记并组成固定组合"
-                    )
+                    ),
+                    icon = OperationIcon.FORM_PAIR
                 )
             },
             onCreateTemporaryFriend = { displayId, preference ->
@@ -2361,7 +2458,8 @@ private fun ManagementRegistrationRow(
                         displayId = displayId,
                         preference = preference,
                         reason = "管理后台创建临时登记并组成固定组合"
-                    )
+                    ),
+                    icon = OperationIcon.FORM_PAIR
                 )
             }
         )
@@ -2446,7 +2544,7 @@ private fun ManagementFixedPairDialog(
     val selectedProfile = availableProfiles.firstOrNull { it.id == selectedProfileId }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("与朋友组成固定组合") },
+        title = { ManagementOperationTitle("与朋友组成固定组合", OperationIcon.FORM_PAIR) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2532,13 +2630,13 @@ private fun ManagementFixedPairDialog(
                         }
                     },
                     enabled = selectedProfile != null
-                ) { Text("创建并组成固定组合") }
+                ) { ManagementOperationLabel("创建并组成固定组合", OperationIcon.FORM_PAIR) }
                 "TEMPORARY" -> Button(
                     onClick = {
                         onCreateTemporaryFriend(temporaryName.trim(), preference)
                     },
                     enabled = temporaryName.isNotBlank()
-                ) { Text("创建并组成固定组合") }
+                ) { ManagementOperationLabel("创建并组成固定组合", OperationIcon.FORM_PAIR) }
                 else -> Unit
             }
         },

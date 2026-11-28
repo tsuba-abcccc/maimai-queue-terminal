@@ -147,7 +147,9 @@ internal fun pairedMachineArrangementAnnouncementSentence(
                 "这份登记可能自动转至$destination，请合理安排时间。"
         PairedMachineArrangementAnnouncement.AnyMoment ->
             "$previewShown，这份登记随时可能自动转至$destination，请合理安排时间。"
-        PairedMachineArrangementAnnouncement.Held -> "$previewShown。"
+        // Paused: the preview stays shown and says why nothing is arranged for now.
+        PairedMachineArrangementAnnouncement.Held ->
+            "$previewShown。$PAIRED_ARRANGEMENT_PAUSED_REASON，恢复后继续计时。"
     }
 }
 
@@ -207,31 +209,114 @@ internal fun pairedMachineArrangementTileNotice(pairedMachineName: String): Stri
     "可能转至 $pairedMachineName"
 
 /**
- * Whether the tile of a waiting registration says so. Not while the count of the announcement is
- * paused (a round has run over): the other machine shows no preview then, and nothing is
- * arranged before the count goes on.
+ * Whether the tile of a waiting registration says so. Also while the count of the announcement
+ * is paused (a round has run over): the other machine keeps showing the preview then, marked as
+ * paused, so the tile keeps naming its position (maintainer, 2026-11-28, U4: “按你的建议”).
  */
 internal fun announcesPairedArrangement(
     registration: Registration,
     record: PairedArrangementRecord?
-): Boolean = registration.alsoQueuesAtPairedMachine &&
-    record?.previewSinceMillis != null &&
-    record.previewPausedAtMillis == null
+): Boolean = registration.alsoQueuesAtPairedMachine && record?.previewSinceMillis != null
 
-/** What the grey entry that stands for a registration of the other machine explains. */
-internal const val PAIRED_MACHINE_PREVIEW_TITLE = "另一机台登记的预览"
+/** The small line of a grey preview whose count is paused, in place of its play preference. */
+internal const val PAIRED_PREVIEW_PAUSED_TILE_STATE = "暂停安排"
 
-/** One sentence per line, as the maintainer asked for this explanation. */
-internal fun pairedMachinePreviewExplanation(
-    homeMachineName: String,
-    previewMachineName: String,
+/**
+ * Why nothing is arranged for now, said where a paused preview is explained. The limit itself
+ * is internal and not named.
+ */
+internal const val PAIRED_ARRANGEMENT_PAUSED_REASON =
+    "其中一台机台本轮游玩时间较长，系统暂停在两台机台之间安排登记"
+
+/*
+ * The dialog that the grey entry standing for a registration of the other machine opens. It
+ * tells that registration's own case instead of the same sentences for every one (maintainer,
+ * 2026-11-28: “只是显示固定的文字太生硬了”; mockup approved as drawn, 甲 in
+ * tmp/claude-work/ui-review/arrival-preview-mockup.html). Its title is the nickname, as in the
+ * registration menu. [homeMachineName] is where the registration waits, [previewMachineName]
+ * the machine that shows the preview; positions are named as the screen numbers them (A3, B1).
+ */
+
+/** The line under the nickname: where it waits and why it is shown here. */
+internal fun pairedPreviewIntro(homeMachineName: String, previewMachineName: String): String =
+    "这份登记在 $homeMachineName 排队。$previewMachineName 能够更早安排这份登记游玩，因此在此显示预览。"
+
+/** The heading of the card for the place it holds now. */
+internal const val PAIRED_PREVIEW_HOME_LABEL = "目前排队"
+
+/** The heading of the card for the preview; the same words as on its own tile (可能转至 B1). */
+internal const val PAIRED_PREVIEW_DESTINATION_LABEL = "可能转至"
+
+/** The section about when the move may happen. */
+internal const val PAIRED_PREVIEW_MOVE_SECTION = "自动转至"
+
+/** Closes the dialog and opens the registration's own menu at its machine. */
+internal const val PAIRED_PREVIEW_OPEN_REGISTRATION = "查看这份登记"
+
+/** Under the preview card when a registration of that machine shares the position. */
+internal fun pairedPreviewPartnerLine(partnerDisplayId: String): String =
+    "预计与“$partnerDisplayId”共同游玩"
+
+/**
+ * The sentence in blue. Before the preview has been timed (its record follows within about
+ * 30 seconds) the rule is told without a time; while the count is held (paused), why.
+ */
+internal fun pairedPreviewMoveSentence(
+    previewPosition: String,
+    announcement: PairedMachineArrangementAnnouncement?,
     leadMinutes: Long = PAIRED_MACHINE_ARRANGEMENT_LEAD_MINUTES
-): String = listOf(
-    "这份登记在 $homeMachineName 排队，并已允许系统在 $homeMachineName 和 $previewMachineName 之间安排。",
-    "按当前等待顺序和预计游玩时间，$previewMachineName 能够更早安排这份登记游玩。",
-    "预览持续显示至少 $leadMinutes 分钟后，登记才会自动转至 $previewMachineName。",
-    "预览不会改变真实队列。"
-).joinToString("\n")
+): String = when (announcement) {
+    is PairedMachineArrangementAnnouncement.NotBefore ->
+        "最早 ${announcement.clockTime} 之后，这份登记可能自动转至位置 $previewPosition。"
+    PairedMachineArrangementAnnouncement.AnyMoment ->
+        "这份登记随时可能自动转至位置 $previewPosition。"
+    PairedMachineArrangementAnnouncement.Held ->
+        "$PAIRED_ARRANGEMENT_PAUSED_REASON；恢复后继续计时，满 $leadMinutes 分钟后这份登记才可能自动转至位置 $previewPosition。"
+    null ->
+        "预览持续显示至少 $leadMinutes 分钟后，这份登记才会自动转至位置 $previewPosition。"
+}
+
+/** The right end of the bar while the count is paused. */
+internal const val PAIRED_PREVIEW_PAUSED_END_LABEL = "已暂停计时"
+
+/** The left end of the progress bar; [clockTime] is null before the preview is timed. */
+internal fun pairedPreviewStartLabel(clockTime: String?): String =
+    clockTime?.let { "$it 开始显示预览" } ?: "刚刚开始显示预览"
+
+/** How far the preview has gone towards its earliest move, from 0 to 1. */
+internal fun pairedPreviewProgress(sinceMillis: Long, notBeforeMillis: Long, nowMillis: Long): Float {
+    val span = notBeforeMillis - sinceMillis
+    if (span <= 0L) return 1f
+    return ((nowMillis - sinceMillis).toFloat() / span).coerceIn(0f, 1f)
+}
+
+/**
+ * The small text at the bottom. The first sentence is the promise of the user manual, which is
+ * what players of [previewMachineName] want to know about a registration shown ahead of them.
+ */
+internal fun pairedPreviewFootnote(previewMachineName: String): String =
+    "这份登记不会排到 $previewMachineName 上比它更早开始等待的登记前面。" +
+        "预览不会改变真实的等待顺序；等待顺序变化后，预览可能移至其他位置或消失。"
+
+/** The waits written on the two cards; both null when they are left out. */
+internal data class PairedPreviewWaits(val home: String?, val destination: String?)
+
+/**
+ * The preview follows the machines' forecast; the minutes follow the wait estimates and are
+ * rounded. When the shown minutes do not make the other machine earlier the cards would
+ * contradict the line above them, so they only name the positions then. [home] is the wait if
+ * the registration stays at its machine, [destination] its own wait, which counts the move.
+ */
+internal fun pairedPreviewWaits(home: ShownWait?, destination: ShownWait?, pending: Boolean): PairedPreviewWaits =
+    when {
+        pending -> PairedPreviewWaits(WAIT_ESTIMATE_PENDING_LABEL, WAIT_ESTIMATE_PENDING_LABEL)
+        home == null || destination == null || destination.minutes >= home.minutes ->
+            PairedPreviewWaits(null, null)
+        else -> PairedPreviewWaits(
+            formatPositionWaitEstimate(home.minutes, home.uncertain),
+            formatPositionWaitEstimate(destination.minutes, destination.uncertain)
+        )
+    }
 
 /**
  * What the confirmation of a transfer by hand adds for registrations whose box is on. Within

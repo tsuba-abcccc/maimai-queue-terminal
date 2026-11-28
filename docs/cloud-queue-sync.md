@@ -65,7 +65,8 @@
 - 玩家资料字段 `recent_usage_at`：只要出现就会读取，每份资料最多 `16` 条。
 - 同时在两台机台排队的六个字段：登记字段 `also_queues_at_paired_machine`（布尔值，缺省为 `false`）、登记字段 `skips_paired_machine_this_round`（布尔值，缺省为 `false`，终端只在为 `true` 时发送）、登记字段 `paired_arrangement_announced`（布尔值，缺省为 `false`，终端只在为 `true` 时发送）、登记字段 `paired_arrangement_not_before`（毫秒时间戳，缺省为 `null`，只与前一项同时出现）、机台字段 `paired_machine_id`（缺省为 `null`）和机台字段 `paired_waiting_positions`（缺省为 `null`）。六者都缺省时与没有这项功能的终端完全相同。含义和校验规则见“当前队列”。
 - 登记字段 `wait_minutes_if_online_missing`（非负整数，缺省为 `null`，2026-11-26 加入）：等待中的登记在前方待签到的线上登记都未按时签到时的等待分钟数。等待时间本身按线上登记都会签到计算；终端只在这个时间显示得比所在位置的 `estimated_wait_minutes` 更早时发送。含义和校验规则见“当前队列”。
-- 登记字段 `own_estimated_wait_minutes`（非负整数）和 `own_estimated_wait_uncertain`（布尔值），均可缺省（2026-11-27 加入）：两份登记共用一个等待位置时，位置显示两者中较早的时间；较早的那份可能被安排到一对机台中的另一台时，另一份自己的等待时间可能更晚。终端只在它与位置的 `estimated_wait_minutes` 不同时发送。含义见“当前队列”。
+- 登记字段 `own_estimated_wait_minutes`（非负整数）和 `own_estimated_wait_uncertain`（布尔值），均可缺省（2026-11-27 加入）：两份登记共用一个等待位置时，位置显示在所在机台的预计等待时间。终端在一份登记自己的估时与位置不同时发送这两个字段。含义见“当前队列”。
+- 登记字段 `estimated_wait_here_minutes`（非负整数）和 `estimated_wait_here_uncertain`（布尔值），均可缺省（1.0.1，2026-11-28 加入）：这份登记留在所在机台时的等待时间。含义见“当前队列”。
 - 等待位置字段 `estimated_wait_uncertain`（布尔值，缺省为 `false`）：`waiting_positions` 和 `paired_waiting_positions` 的每个位置都可以带有，表示这个位置的等待时间可能不准确。含义和校验规则见“当前队列”。
 - 单人游玩的登记允许后方的登记越过（2026-11-26 加入）的三个字段：登记字段 `allows_passing`（布尔值，缺省为 `false`，终端只在为 `true` 时发送）、登记字段 `passing_over`（登记编号的数组，缺省为空数组）和顶层字段 `supported_queue_operations`（操作名称的数组，缺省为空数组，旧版终端不发送）。含义和校验规则见“当前队列”和“单人游玩的登记允许后方的登记越过”。
 - 轮空一次与延后登记的限制（2026-11 加入）的三个登记字段：`skips_one_turn`（将轮空一次）、`defer_one_round_used`（暂缓一次已经使用、此后尚未游玩一轮）和 `online_registration_not_played`（已签到的线上登记尚未游玩一轮），都是布尔值，缺省为 `false`。`skips_one_turn` 为 `true` 时 `temporary_away_skipped_turns` 也可以不为 `0`。含义和校验规则见“当前队列”。
@@ -923,7 +924,9 @@ Vary: Origin
 
 登记的 `wait_minutes_if_online_missing` 是前方待签到的线上登记都未按时签到时，这份登记的等待分钟数（按显示规则向下取整）。终端估算等待时间时把待签到的线上登记都算作会签到，与画面的分组一致；另外按都不签到推演一遍，只有某份登记因此提前至少 5 分钟、并且显示的分钟数小于所在位置的 `estimated_wait_minutes` 时才发送。服务端的校验：必须是 0 至 100000 的整数，否则拒绝整份上传；缺省按 `null` 保存。它随公开快照、`GET /api/player-account/queue` 的 `registrations` 和 Bot 的玩家列表原样提供，网站和 QQ Bot 据此写出“前方的线上登记未按时签到时，这份登记最快约 N 分钟后可以游玩。”。它只用于显示。
 
-登记的 `own_estimated_wait_minutes` 是这份登记自己的等待分钟数，与终端登记菜单显示的一致；`own_estimated_wait_uncertain` 表示它是否可能不准确。等待位置显示的是位置中最早游玩的那份登记的时间；两份登记共用一个位置、其中一份可能被安排到一对机台中的另一台时，另一份并不会因此提前，终端就为它另外发送这两个字段（2026-11-27 审查发现：网站“我的登记”和 QQ Bot 曾把搭档在另一机台的时间当作这份登记的时间）。终端只在分钟数与位置的 `estimated_wait_minutes` 不同时发送。服务端的校验：必须是 0 至 100000 的整数，否则拒绝整份上传；缺少分钟数时不保留 `own_estimated_wait_uncertain`。`GET /api/player-account/queue` 的 `registrations` 和 Bot 的玩家列表在有这个字段时，用它作为这份登记的 `estimated_wait_minutes` 和 `estimated_wait_uncertain`；公开快照里位置的等待时间不变。`GET /api/player-account/queue` 的登记另有布尔值 `estimated_wait_is_own`，表示这个时间是登记自己的：网站账户对话框平时按队列页（含另一机台预览的编号）显示位置的时间，遇到它为 `true` 时保留登记自己的时间。较早版本的服务端忽略这两个字段。
+登记的 `own_estimated_wait_minutes` 是这份登记自己的等待分钟数，与终端登记菜单显示的一致；`own_estimated_wait_uncertain` 表示它是否可能不准确。从 1.0.1 起，两份登记共用一个等待位置时，位置按所在机台估时。单份登记可在另一机台更早游玩时，个人估时继续计入这一情况。终端在个人的分钟数、不确定标记或另一个条件下的时间与位置不同时发送个人估时。服务端的校验：必须是 0 至 100000 的整数，否则拒绝整份上传；缺少分钟数时不保留 `own_estimated_wait_uncertain`。`GET /api/player-account/queue` 的 `registrations` 和 Bot 的玩家列表在有这个字段时，用它作为这份登记的 `estimated_wait_minutes` 和 `estimated_wait_uncertain`；公开快照里位置的等待时间不变。`GET /api/player-account/queue` 的登记另有布尔值 `estimated_wait_is_own`，表示这个时间是登记自己的：网站账户对话框平时按队列页（含另一机台预览的编号）显示位置的时间，遇到它为 `true` 时保留登记自己的时间。较早版本的服务端忽略这两个字段。
+
+登记的 `estimated_wait_here_minutes` 是这份登记留在所在机台时的等待分钟数（终端 `WaitEstimator.Result.hereEstimate`，按所在机台的位置取整并限制，与终端预览弹窗“目前排队”卡片的时间一致），`estimated_wait_here_uncertain` 表示它是否可能不准确（1.0.1）。只有允许系统在两台机台之间安排的登记（`also_queues_at_paired_machine` 为 `true`）、且所在机台正常使用时才会有；终端只在它与这份登记自己的时间（分钟数或不确定标记）不同时发送。网页端点击另一机台的预览时，把它与这份登记自己的时间并排显示；两者取整后看不出另一机台更早，或缺少其中一个时，只写位置，不写时间。服务端的校验：必须是 0 至 100000 的整数，否则拒绝整份上传；`also_queues_at_paired_machine` 不为 `true` 或缺少分钟数时，两个字段都不保留（返回 `null` 和 `false`）。较早版本的终端不发送，较早版本的服务端和网页端忽略这两个字段。
 
 登记的 `allows_passing` 为 `true` 表示这份单人游玩的登记允许后方的登记越过它，与前方的登记共同游玩：前方一份允许他人加入的登记本来要独自占用一个等待位置时，它后方第一份允许他人加入的登记可以越过它，与前方那一份组成一个等待位置。真实的等待顺序不变，只是位置的分组不同。终端只对单人游玩、不属于固定组合的登记在为 `true` 时发送。登记的 `passing_over` 是这份登记越过的登记编号，按真实顺序排列：等待中的登记是终端推演出的、画面上已经排定的越过；游玩位置里的登记是这一轮实际发生的越过，本轮结束后不再发送。被越过的一方由此反查：出现在某份等待中登记的 `passing_over` 里，就是“将越过”；出现在游玩位置里某份登记的 `passing_over` 里，就是“正在”。服务端的校验：`allows_passing` 必须是布尔值；`passing_over` 必须是最多 `20` 项、不重复的登记编号数组，不能包含这份登记本身，否则拒绝整份上传。不在同一份快照中的登记编号会被服务端丢弃而不是拒绝（2026-11-27 起：被越过的登记在那一轮期间退出时，旧做法会让整份上传被拒绝直到该轮结束）。两者都可以省略，省略或为 `null` 时分别按 `false` 和空数组处理，旧版终端不发送。`preference` 不是 `SOLO` 或属于固定组合的登记，服务端把 `allows_passing` 保存为 `false`。保存后的快照中每份登记都带有这两个键；它们随公开快照、`GET /api/player-account/queue` 的 `registrations`、私有 Bot 接口“查询玩家”和管理总览中的每份登记原样提供。它们只用于显示，不参与任何操作的确认。
 
@@ -1003,9 +1006,11 @@ Vary: Origin
 
 ### 公开日志
 
-`GET /api/queue-logs?queue_id=<UUID>&limit=<条数>&before=<游标>&source=<操作来源>`
+`GET /api/queue-logs?queue_id=<UUID>&limit=<条数>&before=<游标>&source=<操作来源>&registration_id=<登记编号>`
 
-按游标从新到旧分页返回一个队列批次的公开事件。只返回白名单内的队列事件，不包含 QQ、性别、资料 UUID 或私有资料编辑日志。四个查询参数都可以省略：
+按游标从新到旧分页返回一个队列批次的公开事件。只返回白名单内的队列事件，不包含 QQ、性别、资料 UUID 或私有资料编辑日志。五个查询参数都可以省略：
+
+- `registration_id`（1.0.1，2026-11-28）：24 位十六进制的公开登记编号（不区分大小写），只返回 `registration_ids` 中含有它的事件，供网页端登记详情的“查看日志”使用；格式不对时返回 400。较早版本的服务端忽略这个参数、返回全部事件，网页端因此在本地再按 `registration_ids` 筛选一次。
 
 - `queue_id`：队列批次 UUID，省略时使用当前快照的批次。
 - `limit`：`1` 至 `100` 的整数，默认 `50`。
@@ -2589,7 +2594,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 指定恰好一份登记：
 
-- `MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND`：把一份等待登记补入当前游玩位置。
+- `MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND`：把一份等待登记补入至游玩位置。
 - `DEFER_ONE_ROUND`、`CANCEL_DEFER_ONE_ROUND`：暂缓一次及取消。
 - `SKIP_ONE_TURN`、`CANCEL_SKIP_ONE_TURN`：轮空一次及取消。
 - `TEMPORARILY_LEAVE`、`CANCEL_TEMPORARY_LEAVE`：暂时离开及取消。暂缓一次、轮空一次和暂时离开只用于等待中的登记；处于游玩位置的登记需要先撤回至等待顺序。管理后台不受 `defer_one_round_used` 和 `online_registration_not_played` 的限制。

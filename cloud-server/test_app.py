@@ -2437,6 +2437,44 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertIs(False, published["also_queues_at_paired_machine"])
         self.assertIs(True, published["skips_paired_machine_this_round"])
 
+    def test_wait_if_staying_is_public_for_a_registration_that_may_move(self):
+        # 2026-11-28: the dialog of a preview at the other machine sets the registration's wait
+        # if it stays at its machine beside its own.
+        def published(revision, minutes, also_queues=True, uncertain=True):
+            snapshot = self.paired_snapshot(revision=revision)
+            waiting = snapshot["machines"]["A"]["waiting_positions"][0]["registrations"][0]
+            waiting["also_queues_at_paired_machine"] = also_queues
+            if not also_queues:
+                snapshot["machines"]["B"]["paired_waiting_positions"] = None
+            if minutes is not None:
+                waiting["estimated_wait_here_minutes"] = minutes
+                waiting["estimated_wait_here_uncertain"] = uncertain
+            response = self.client.post(
+                "/api/queue-status", json=snapshot, headers=self.headers
+            )
+            machine = self.client.get("/api/queue-status").get_json()["machines"]["A"]
+            return response, machine["waiting_positions"][0]["registrations"][0]
+
+        response, registration = published(45, 28)
+        self.assertEqual(204, response.status_code, response.get_json())
+        self.assertEqual(28, registration["estimated_wait_here_minutes"])
+        self.assertIs(True, registration["estimated_wait_here_uncertain"])
+
+        # Older terminals leave it out.
+        response, registration = published(46, None)
+        self.assertEqual(204, response.status_code, response.get_json())
+        self.assertIsNone(registration["estimated_wait_here_minutes"])
+        self.assertIs(False, registration["estimated_wait_here_uncertain"])
+
+        # Only a registration that may be arranged elsewhere keeps it.
+        response, registration = published(47, 28, also_queues=False)
+        self.assertEqual(204, response.status_code, response.get_json())
+        self.assertIsNone(registration["estimated_wait_here_minutes"])
+        self.assertIs(False, registration["estimated_wait_here_uncertain"])
+
+        response, _ = published(48, -1)
+        self.assertEqual(400, response.status_code)
+
     def test_announced_arrangement_is_public_with_its_earliest_moment(self):
         snapshot = self.paired_snapshot(revision=45)
         waiting = snapshot["machines"]["A"]["waiting_positions"][0]["registrations"][0]
@@ -4826,6 +4864,36 @@ class QueueStatusApiTest(unittest.TestCase):
         finally:
             connection.close()
         self.assertEqual(2, event_count)
+
+    def test_queue_logs_can_list_one_registration(self):
+        # 查看日志 in a registration's details on the website (2026-11-28).
+        snapshot = self.snapshot(revision=6)
+        snapshot["schema_version"] = 2
+        mine = self.event("00000000-0000-0000-0000-000000000111", "REGISTRATION_ADDED", 1_000_100)
+        mine["registration_ids"] = ["a" * 24]
+        shared = self.event("00000000-0000-0000-0000-000000000112", "PLAYING_CHANGED", 1_000_200)
+        shared["registration_ids"] = ["b" * 24, "a" * 24]
+        other = self.event("00000000-0000-0000-0000-000000000113", "REGISTRATION_ADDED", 1_000_300)
+        other["registration_ids"] = ["b" * 24]
+        snapshot["recent_events"] = [other, shared, mine]
+        self.assertEqual(
+            204,
+            self.client.post("/api/queue-status", json=snapshot, headers=self.headers).status_code,
+        )
+
+        page = self.client.get(f"/api/queue-logs?registration_id={'a' * 24}&limit=1").get_json()
+        self.assertEqual(["PLAYING_CHANGED"], [log["type"] for log in page["logs"]])
+        older = self.client.get(
+            f"/api/queue-logs?registration_id={'A' * 24}&limit=1&before={page['next_cursor']}"
+        ).get_json()
+        self.assertEqual(["REGISTRATION_ADDED"], [log["type"] for log in older["logs"]])
+        self.assertEqual(["a" * 24], older["logs"][0]["registration_ids"])
+        self.assertIsNone(older["next_cursor"])
+        # Without the parameter every entry is listed, as before.
+        self.assertEqual(3, len(self.client.get("/api/queue-logs").get_json()["logs"]))
+        self.assertEqual(
+            400, self.client.get("/api/queue-logs?registration_id=not-an-id").status_code
+        )
 
     def test_public_events_drop_unknown_private_fields(self):
         snapshot = self.snapshot()
@@ -11736,7 +11804,7 @@ class QueueStatusApiTest(unittest.TestCase):
             {
                 "name": "现场终端",
                 "current_version": "0.10.0",
-                "latest_version": "1.0.0",
+                "latest_version": "1.0.1",
                 "status": "UPDATE_AVAILABLE",
                 "updated_at": 1_234_000,
             },

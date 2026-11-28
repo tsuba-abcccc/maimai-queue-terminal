@@ -23,12 +23,8 @@ private const val MIN_TERMINAL_SCALE = 0.5f
 private const val TERMINAL_MIN_REDUCED_WIDTH_DP = 1100
 private const val MAX_TERMINAL_SCALE = 3f
 
-/**
- * The sizes the terminal can be set to on top of fitting the screen's height, chosen in 应用详情
- * on each terminal (maintainer, 2026-11-27: “以81为100%，最大到90%那么大就好……四个档位左右吧”):
- * on that terminal 100 % is the height fit (81 %), and 111 % is about 90 %.
- */
-internal val TERMINAL_SIZE_LEVELS = listOf(1.00f, 1.04f, 1.07f, 1.11f)
+/** Preferences store the index, so append new levels after existing ones. */
+internal val TERMINAL_SIZE_LEVELS = listOf(1.00f, 1.04f, 1.07f, 1.11f, 1.14f, 1.18f, 1.21f)
 
 /** The level a terminal starts with: the layout exactly fills the screen's height. */
 internal const val DEFAULT_TERMINAL_SIZE_LEVEL = 0

@@ -29,6 +29,29 @@ class RoundPlannerTest {
     }
 
     @Test
+    fun aRegistrationThatMayMoveAtAnyMomentTakesAPositionOfItsOwnOnScreen() {
+        // 1.0.0 list item 11 (2026-11-28): 9 may be moved to the other machine at any moment.
+        val queue = MachineQueue(
+            playing = listOf(registration(8)),
+            waiting = listOf(registration(2), registration(9), registration(3)),
+            playingStartedAtMillis = 100L
+        )
+        assertEquals(
+            listOf(listOf(2, 9), listOf(3)),
+            queue.waitingProjection().positions.map { position -> position.registrations.map { it.key } }
+        )
+
+        val shown = queue.copy(displayStandAloneKeys = setOf(9))
+        assertEquals(
+            listOf(listOf(2, 3), listOf(9)),
+            shown.waitingProjection().positions.map { position -> position.registrations.map { it.key } }
+        )
+        // Nothing real changes: the waiting order and who enters next are as before.
+        assertEquals(listOf(2, 9, 3), shown.waiting.map { it.key })
+        assertEquals(queue.nextWaitingGroup().map { it.key }, shown.nextWaitingGroup().map { it.key })
+    }
+
+    @Test
     fun deferredOpenRegistrationUsesReturningPlayerAsPreviewInsteadOfRealGroupMember() {
         val deferred = registration(1).copy(
             absenceStatus = QueueAbsenceStatus.DEFER_ONE_ROUND

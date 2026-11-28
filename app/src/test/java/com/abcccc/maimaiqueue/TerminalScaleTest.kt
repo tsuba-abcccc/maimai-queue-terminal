@@ -31,10 +31,14 @@ class TerminalScaleTest {
 
     @Test
     fun theSizeLevelsEnlargeTheHeightFit() {
-        // On the maintainer's terminal: 100 % is 81 %, the largest about 90 %.
+        // On the maintainer's terminal: 100 % is 81 %, 111 % is about 90 %.
         assertEquals(0.811f, terminalScaleFactor(960, 584, 0), 0.001f)
         assertEquals(0.900f, terminalScaleFactor(960, 584, 3), 0.002f)
-        assertEquals(4, TERMINAL_SIZE_LEVELS.size)
+        val expected = listOf(1f, 1.04f, 1.07f, 1.11f, 1.14f, 1.18f, 1.21f)
+        assertEquals(expected, TERMINAL_SIZE_LEVELS)
+        expected.forEachIndexed { index, multiplier ->
+            assertEquals(multiplier, terminalScaleFactor(1280, 720, index), 0.001f)
+        }
         // An unknown level counts as 100 %.
         assertEquals(0.811f, terminalScaleFactor(960, 584, 9), 0.001f)
     }

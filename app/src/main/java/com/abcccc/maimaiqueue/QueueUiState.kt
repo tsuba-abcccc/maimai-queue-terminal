@@ -83,7 +83,7 @@ internal data class MachineDisplayState(
         get() = machineName(machineId, remark)
 }
 
-internal enum class RegistrationActionMode { ACTIONS, PREFERENCE, RENAME }
+internal enum class RegistrationActionMode { ACTIONS, PREFERENCE, RENAME, LOG }
 internal enum class QueueAbsenceChoice { DEFER_ONE_ROUND, SKIP_ONE_TURN, TEMPORARILY_AWAY }
 /** Why the player library is open. BROWSE: from the More menu, to look at and edit profiles (2026-11-28). */
 internal enum class PlayerProfileContext { JOIN_QUEUE, CLAIM_REGISTRATION, FRIEND_PAIR, BROWSE }
@@ -402,7 +402,8 @@ internal data class JoinClosingWarningRequest(
     val requestedMachineId: MachineId?,
     val lateMachineIds: List<MachineId>,
     val joinableMachineIds: List<MachineId>,
-    val continueFromMachineSelection: Boolean = false
+    val continueFromMachineSelection: Boolean = false,
+    val libraryProfileId: String? = null
 )
 
 /**
@@ -444,7 +445,9 @@ internal data class MenuAction(
      * must be read before choosing (docs/ui-guide.md). Otherwise the title says enough, and the
      * entry is an ordinary button; [description] then only explains why it is unavailable.
      */
-    val explained: Boolean = false
+    val explained: Boolean = false,
+    /** The operation's icon, for the few key operations that have one (OperationIcons.kt). */
+    val icon: OperationIcon? = null
 )
 
 /**

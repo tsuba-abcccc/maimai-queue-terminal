@@ -97,8 +97,15 @@ export function pairedQueueAnnouncementSentence({
   if (hasMoment) {
     return `${previewShown}，这份登记随时可能自动转至${destination}，请合理安排时间。`
   }
-  return `${previewShown}。`
+  // Held: the preview stays shown and says why nothing is arranged for now (2026-11-28).
+  return `${previewShown}。${PAIRED_QUEUE_PAUSED_REASON}，恢复后继续计时。`
 }
+
+// While a round has run over, the terminal holds the count: the registration is still announced
+// but without its earliest moment. The other machine keeps showing its preview, marked so, and
+// the texts say why, without naming the internal limit (maintainer, 2026-11-28, U4).
+export const PAIRED_QUEUE_PAUSED_REASON = '其中一台机台本轮游玩时间较长，系统暂停在两台机台之间安排登记'
+export const PAIRED_QUEUE_PREVIEW_PAUSED_TILE_STATE = '暂停安排'
 
 // One small line on a registration whose box is on: what is on, what to expect, and where to
 // clear it, in three parts so that the sentence about a running announcement can be set in
@@ -158,17 +165,74 @@ export function pairedQueueTransferNotice({
     : `${allowed}转至 ${destinationMachineName} 后，将取消系统在 ${sourceMachineName} 和 ${pairedMachineName} 之间的安排。`
 }
 
-// The grey entry that stands for a registration of the other machine.
-export const PAIRED_QUEUE_PREVIEW_TITLE = '另一机台登记的预览'
+// The details that the grey entry standing for a registration of the other machine opens, worded
+// as the terminal's dialog (pairedPreviewIntro and the rest in PairedMachineQueueNotices.kt): that
+// registration's own case instead of the same sentences for every one (maintainer, 2026-11-28:
+// “只是显示固定的文字太生硬了”; approved mockup arrival-preview-mockup.html, 甲). The title is the
+// nickname. Positions are named as the page numbers them (A3, B1).
+export function pairedQueuePreviewIntro({ homeMachineName, previewMachineName }) {
+  return `这份登记在 ${homeMachineName} 排队。${previewMachineName} 能够更早安排这份登记游玩，因此在此显示预览。`
+}
 
-// One sentence per line: the page shows this text with its line breaks.
-export function pairedQueuePreviewExplanation({ homeMachineName, previewMachineName }) {
-  return [
-    `这份登记在 ${homeMachineName} 排队，并已允许系统在 ${homeMachineName} 和 ${previewMachineName} 之间安排。`,
-    `按当前等待顺序和预计游玩时间，${previewMachineName} 能够更早安排这份登记游玩。`,
-    `预览持续显示至少 ${PAIRED_QUEUE_LEAD_MINUTES} 分钟后，登记才会自动转至 ${previewMachineName}。`,
-    '预览不会改变真实队列。'
-  ].join('\n')
+export const PAIRED_QUEUE_PREVIEW_HOME_LABEL = '目前排队'
+export const PAIRED_QUEUE_PREVIEW_DESTINATION_LABEL = '可能转至'
+export const PAIRED_QUEUE_PREVIEW_MOVE_SECTION = '自动转至'
+// Opens the details of the registration itself.
+export const PAIRED_QUEUE_PREVIEW_OPEN_REGISTRATION = '查看这份登记'
+
+export function pairedQueuePreviewPartnerLine(displayId) {
+  return `预计与“${displayId}”共同游玩`
+}
+
+// The sentence in blue. [notBeforeMillis] is the earliest moment of the move; absent before the
+// terminal has timed the preview, when the rule is told instead, and while it holds the count
+// ([paused]), when the reason is.
+export function pairedQueuePreviewMoveSentence({ previewPosition, notBeforeMillis = null, nowMillis = Date.now(), paused = false }) {
+  if (paused) {
+    return `${PAIRED_QUEUE_PAUSED_REASON}；恢复后继续计时，满 ${PAIRED_QUEUE_LEAD_MINUTES} 分钟后这份登记才可能自动转至位置 ${previewPosition}。`
+  }
+  const hasMoment = typeof notBeforeMillis === 'number' && Number.isFinite(notBeforeMillis)
+  if (hasMoment && notBeforeMillis > nowMillis) {
+    return `最早 ${pairedQueueClockTime(notBeforeMillis)} 之后，这份登记可能自动转至位置 ${previewPosition}。`
+  }
+  if (hasMoment) return `这份登记随时可能自动转至位置 ${previewPosition}。`
+  return `预览持续显示至少 ${PAIRED_QUEUE_LEAD_MINUTES} 分钟后，这份登记才会自动转至位置 ${previewPosition}。`
+}
+
+// The left end of the bar; [startMillis] is null before the preview is timed.
+export function pairedQueuePreviewStartLabel(startMillis) {
+  return typeof startMillis === 'number' && Number.isFinite(startMillis)
+    ? `${pairedQueueClockTime(startMillis)} 开始显示预览`
+    : '刚刚开始显示预览'
+}
+
+// How far the preview has gone towards its earliest move, from 0 to 1.
+export function pairedQueuePreviewProgress(startMillis, notBeforeMillis, nowMillis) {
+  const span = notBeforeMillis - startMillis
+  if (!(span > 0)) return 1
+  return Math.min(1, Math.max(0, (nowMillis - startMillis) / span))
+}
+
+// The small text at the bottom: the promise of the user manual, then what a preview is.
+export function pairedQueuePreviewFootnote(previewMachineName) {
+  return `这份登记不会排到 ${previewMachineName} 上比它更早开始等待的登记前面。` +
+    '预览不会改变真实的等待顺序；等待顺序变化后，预览可能移至其他位置或消失。'
+}
+
+// The waits on the two cards, as the terminal writes a waiting position's. [home] is the wait if
+// the registration stays at its machine (`estimated_wait_here_minutes`), [destination] its own,
+// which counts the move; each { minutes, uncertain }. When the shown minutes do not make the
+// other machine earlier, both are left out so as not to contradict the line above them.
+export function pairedQueuePreviewWaits(home, destination) {
+  const known = (wait) => wait && typeof wait.minutes === 'number' && Number.isFinite(wait.minutes)
+  if (!known(home) || !known(destination) || destination.minutes >= home.minutes) {
+    return { home: null, destination: null }
+  }
+  const text = ({ minutes, uncertain }) => {
+    if (minutes <= 0) return uncertain ? '可能很快可以游玩' : '预计很快可以游玩'
+    return `${formatWaitAmount(minutes, uncertain === true)}后可以游玩`
+  }
+  return { home: text(home), destination: text(destination) }
 }
 
 // The pill in a registration's details.

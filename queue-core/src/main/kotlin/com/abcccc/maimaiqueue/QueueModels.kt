@@ -216,7 +216,15 @@ data class WaitingQueueProjection(
 data class MachineQueue(
     val playing: List<Registration> = emptyList(),
     val waiting: List<Registration> = emptyList(),
-    val playingStartedAtMillis: Long? = null
+    val playingStartedAtMillis: Long? = null,
+    /**
+     * Display only, never set on a queue the engine keeps or plays from: waiting registrations
+     * that the system may move to the other machine of their pair at any moment. On the screen
+     * each takes a waiting position of its own at its place, and the others are grouped as if it
+     * had gone (maintainer, 1.0.0 list item 11, 2026-11-28). See
+     * PairedMachineForecast.displayQueue.
+     */
+    val displayStandAloneKeys: Set<Int> = emptySet()
 ) {
     val registrationCount: Int
         get() = playing.size + waiting.size
@@ -242,7 +250,8 @@ data class MachineQueue(
         includeCommonPlayPreview: Boolean = true
     ): WaitingQueueProjection = RoundPlanner.waitingProjection(
         queue = this,
-        includeCommonPlayPreview = includeCommonPlayPreview
+        includeCommonPlayPreview = includeCommonPlayPreview,
+        standAloneKeys = displayStandAloneKeys
     )
 
     fun firstAvailableWaitingPositionIndex(): Int? = waitingPositions().indexOfFirst { position ->

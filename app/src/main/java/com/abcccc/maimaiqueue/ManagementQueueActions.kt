@@ -572,7 +572,7 @@ internal fun managementQueueActionDetail(action: ManagementQueueAction, machineI
         ManagementQueueAction.RESTART_PENDING_CHECK_IN_TIMERS -> "已重新开始待签到计时。"
         ManagementQueueAction.RESTART_MACHINE_TIMERS -> "已重新开始机台全部计时。"
         ManagementQueueAction.RETURN_PLAYING_TO_WAITING_FRONT -> "游玩登记已撤回至等待顺序。"
-        ManagementQueueAction.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND -> "等待登记已补入当前游玩位置。"
+        ManagementQueueAction.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND -> "等待登记已补入至游玩位置。"
         ManagementQueueAction.ADVANCE_TO_WAITING_POSITION -> "指定等待位置已进入游玩位置。"
         ManagementQueueAction.DEFER_ONE_ROUND -> "登记将暂缓一次。"
         ManagementQueueAction.CANCEL_DEFER_ONE_ROUND -> "已取消暂缓一次。"

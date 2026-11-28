@@ -120,6 +120,14 @@ object WaitEstimator {
             return earliest.copy(uncertain = estimates.any(Estimate::uncertain))
         }
 
+        /** A shared position uses its own machine's time. A single registration shows its own wait. */
+        fun positionEstimate(registrationKeys: Collection<Int>, arrivingHere: Set<Int> = emptySet()): Estimate? =
+            if (registrationKeys.size == 1) {
+                registrations[registrationKeys.single()]
+            } else {
+                hereEstimate(registrationKeys, arrivingHere)
+            }
+
         /** The estimate of the first of [registrationKeys] to play; uncertain if any of them is. */
         fun estimate(registrationKeys: Collection<Int>): Estimate? {
             val estimates = registrationKeys.mapNotNull { registrations[it] }

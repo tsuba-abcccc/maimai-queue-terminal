@@ -2,6 +2,10 @@
 import { Bell, Camera, ChevronDown, ChevronRight, CircleCheck, LogIn, LogOut, Pencil, Save, ShieldCheck, UserRound, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FriendPairFlow from './FriendPairFlow.vue'
+import OperationCircleButton from './OperationCircleButton.vue'
+import OperationCircleRow from './OperationCircleRow.vue'
+import OperationIcon from './OperationIcon.vue'
+import OperationTitle from './OperationTitle.vue'
 import PairedQueueTickBox from './PairedQueueTickBox.vue'
 import PostponeChoiceCards from './PostponeChoiceCards.vue'
 import PreferenceOptions from './PreferenceOptions.vue'
@@ -1168,7 +1172,7 @@ onBeforeUnmount(() => {
                 <!-- One row per machine, as on the terminal: what waits there and the wait after
                   moving; a machine that cannot take the registration is grey and says why. -->
                 <template v-if="otherMachinesFor(registration).length > 1">
-                <strong>{{ TRANSFER_CHOOSER_TITLE }}</strong>
+                <OperationTitle icon="transfer" :text="TRANSFER_CHOOSER_TITLE" />
                 <div class="account-transfer-rows">
                   <button v-for="row in queueTransferRows(registration)" :key="row.id" type="button"
                     :disabled="queueActionSubmitting" :aria-disabled="row.reason ? 'true' : 'false'"
@@ -1188,7 +1192,7 @@ onBeforeUnmount(() => {
                   class="account-action-note">{{ TRANSFER_FIXED_PAIR_NOTE }}</p>
                 </template>
                 <template v-if="transferPrompt(registration)">
-                  <strong>{{ transferPrompt(registration).title }}</strong>
+                  <OperationTitle icon="transfer" :text="transferPrompt(registration).title" />
                   <p class="account-action-detail">{{ transferPrompt(registration).details[0] }}</p>
                   <p class="account-action-warning">{{ transferPrompt(registration).warning }}</p>
                   <p v-for="line in transferPrompt(registration).details.slice(1)" :key="line" class="account-action-detail">{{ line }}</p>
@@ -1196,15 +1200,16 @@ onBeforeUnmount(() => {
                 <p v-if="queueTransferTargetReason(registration)" class="account-action-note">{{ queueTransferTargetReason(registration) }}</p>
                 <div class="account-confirm-actions">
                   <button type="button" @click="queueActionMode = null">取消</button>
-                  <button class="primary" type="button" :disabled="!queueTargetMachineId || queueActionSubmitting || Boolean(queueTransferTargetReason(registration))"
+                  <button class="primary has-icon" type="button" :disabled="!queueTargetMachineId || queueActionSubmitting || Boolean(queueTransferTargetReason(registration))"
                     @click="submitQueueTransfer(registration)">
+                    <OperationIcon name="transfer" :size="14" />
                     {{ transferPrompt(registration)?.confirm || '确认转至其他机台' }}
                   </button>
                 </div>
               </div>
 
               <div v-else-if="queueActionMode === 'preference'" class="account-inline-action">
-                <strong>{{ preferenceChooserText(registration).title }}</strong>
+                <OperationTitle icon="change-preference" :text="preferenceChooserText(registration).title" />
                 <p class="account-action-detail">{{ preferenceChooserText(registration).intro }}</p>
                 <p v-if="preferenceChooserText(registration).fixedPairNote" class="account-action-note">{{ preferenceChooserText(registration).fixedPairNote }}</p>
                 <!-- The pair's own tick box, while the pair is kept: a chosen preference releases it. -->
@@ -1240,9 +1245,10 @@ onBeforeUnmount(() => {
                 </template>
                 <div class="account-confirm-actions">
                   <button type="button" @click="queueActionMode = null">取消</button>
-                  <button class="primary" type="button"
+                  <button class="primary has-icon" type="button"
                     :disabled="queueActionSubmitting || queuePreferenceChangeIsEmpty(registration)"
                     @click="confirmQueuePreferenceChange(registration)">
+                    <OperationIcon name="change-preference" :size="14" />
                     确认更改游玩偏好
                   </button>
                 </div>
@@ -1269,13 +1275,14 @@ onBeforeUnmount(() => {
               <!-- The second question of a fixed-pair member that chose a preference, as on the
                 terminal; 返回 goes back to 更改游玩偏好 with the choices kept. -->
               <div v-else-if="queueActionMode === 'release_pair'" class="account-inline-action">
-                <strong>{{ releasePairPrompt(registration).title }}</strong>
+                <OperationTitle icon="dissolve-pair" :text="releasePairPrompt(registration).title" />
                 <p class="account-action-detail">{{ releasePairPrompt(registration).detail }}</p>
                 <div class="account-confirm-actions">
                   <button type="button" @click="queueActionMode = 'preference'">返回</button>
-                  <button class="primary" type="button"
+                  <button class="primary has-icon" type="button"
                     :disabled="queueActionSubmitting || !preferenceChangeReleasesFixedPair(registration, queuePreference)"
                     @click="submitQueuePreferenceChange(registration)">
+                    <OperationIcon name="dissolve-pair" :size="14" />
                     {{ releasePairPrompt(registration).confirm }}
                   </button>
                 </div>
@@ -1293,7 +1300,10 @@ onBeforeUnmount(() => {
               <div v-else-if="[...POSTPONE_CONFIRMATION_MODES, 'leave'].includes(queueActionMode)"
                 class="account-inline-action">
                 <template v-if="queueActionPrompt(registration, queueActionMode)">
-                  <strong>{{ queueActionPrompt(registration, queueActionMode).title }}</strong>
+                  <!-- 退出排队 has an icon; 暂缓一次, 轮空一次 and 暂时离开 stay text only. -->
+                  <OperationTitle v-if="queueActionMode === 'leave'" icon="leave-queue"
+                    :text="queueActionPrompt(registration, queueActionMode).title" />
+                  <strong v-else>{{ queueActionPrompt(registration, queueActionMode).title }}</strong>
                   <p class="account-action-detail">{{ queueActionPrompt(registration, queueActionMode).detail }}</p>
                   <!-- The turns already missed, told before confirming as on the terminal. -->
                   <p v-if="queueActionPrompt(registration, queueActionMode).limitNotice" class="account-action-limit">
@@ -1308,61 +1318,52 @@ onBeforeUnmount(() => {
                   <button v-else type="button" @click="queueActionMode = null">取消</button>
                   <button
                     class="primary"
-                    :class="{ 'is-danger': queueActionMode === 'leave' }"
+                    :class="{ 'is-danger has-icon': queueActionMode === 'leave' }"
                     type="button"
                     :disabled="queueActionSubmitting || !queueActionPrompt(registration, queueActionMode)"
                     @click="submitQueueAction(registration, queueActionPrompt(registration, queueActionMode).operation)"
                   >
+                    <OperationIcon v-if="queueActionMode === 'leave'" name="leave-queue" :size="14" />
                     {{ queueActionPrompt(registration, queueActionMode)?.confirm }}
                   </button>
                 </div>
               </div>
 
-              <!-- Grouped as on the terminal's registration menu (docs/ui-guide.md, 菜单的分组).
-                An action that cannot be used is grey and says why under its name, as on the
-                terminal; the entry for moving machines is always there outside the playing
-                position. -->
-              <div v-else class="account-queue-action-groups">
-                <template v-if="!registration.online_registration_pending_check_in &&
-                  (registration.machine_capacity > 1 || pairedMachineNameFor(registration) || registration.position !== 'PLAYING')">
-                  <p class="account-action-group">游玩方式</p>
-                  <div class="account-queue-actions">
-                    <button v-if="registration.machine_capacity > 1 || pairedMachineNameFor(registration)" type="button" :disabled="queueActionSubmitting" :class="{ 'is-unavailable': queueActionUnavailableReason(registration, 'preference') }" @click="requestQueuePreference(registration)">
-                      <span>更改游玩偏好</span>
-                      <small v-if="queueActionUnavailableReason(registration, 'preference')">{{ queueActionUnavailableReason(registration, 'preference') }}</small>
-                    </button>
-                    <button v-if="registration.position !== 'PLAYING'" type="button" :disabled="queueActionSubmitting" :class="{ 'is-unavailable': queueTransferUnavailableReason(registration) }" @click="requestQueueTransfer(registration)">
-                      <span>{{ transferEntryLabel(otherMachinesFor(registration)) }}</span>
-                      <small v-if="queueTransferUnavailableReason(registration)">{{ queueTransferUnavailableReason(registration) }}</small>
-                    </button>
-                  </div>
+              <!-- One row of round buttons with no headings, as on the terminal's registration
+                menu (menu-circles-mockup.html, 2026-11-28). An action that cannot be used is grey
+                and says why when tapped, as on the terminal; the entry for moving machines is
+                always there outside the playing position. -->
+              <OperationCircleRow v-else>
+                <template v-if="!registration.online_registration_pending_check_in">
+                  <OperationCircleButton v-if="registration.machine_capacity > 1 || pairedMachineNameFor(registration)"
+                    icon="change-preference" label="更改游玩偏好" :disabled="queueActionSubmitting"
+                    :unavailable="Boolean(queueActionUnavailableReason(registration, 'preference'))"
+                    @click="requestQueuePreference(registration)" />
+                  <OperationCircleButton v-if="registration.position !== 'PLAYING'"
+                    icon="transfer" :label="transferEntryLabel(otherMachinesFor(registration))" :disabled="queueActionSubmitting"
+                    :unavailable="Boolean(queueTransferUnavailableReason(registration))"
+                    @click="requestQueueTransfer(registration)" />
+                  <OperationCircleButton v-if="registration.deferred_once"
+                    icon="postpone" label="取消暂缓一次" :disabled="queueActionSubmitting"
+                    :unavailable="Boolean(queueActionUnavailableReason(registration, 'cancel_defer'))"
+                    @click="cancelPostponement(registration, 'cancel_defer')" />
+                  <OperationCircleButton v-else-if="registration.skips_one_turn"
+                    icon="postpone" label="取消轮空一次" :disabled="queueActionSubmitting"
+                    :unavailable="Boolean(queueActionUnavailableReason(registration, 'cancel_skip_one_turn'))"
+                    @click="cancelPostponement(registration, 'cancel_skip_one_turn')" />
+                  <OperationCircleButton v-else-if="registration.temporarily_away"
+                    icon="postpone" label="取消暂时离开" :disabled="queueActionSubmitting"
+                    :unavailable="Boolean(queueActionUnavailableReason(registration, 'cancel_temporary_leave'))"
+                    @click="cancelPostponement(registration, 'cancel_temporary_leave')" />
+                  <OperationCircleButton v-else-if="registration.position !== 'PLAYING'"
+                    icon="postpone" label="延后这份登记" :disabled="queueActionSubmitting"
+                    :unavailable="Boolean(queueActionUnavailableReason(registration, 'postpone'))"
+                    @click="requestQueueAction(registration, 'postpone')" />
                 </template>
-                <p class="account-action-group">这份登记</p>
-                <div class="account-queue-actions">
-                  <template v-if="!registration.online_registration_pending_check_in">
-                    <button v-if="registration.deferred_once" type="button" :disabled="queueActionSubmitting" :class="{ 'is-unavailable': queueActionUnavailableReason(registration, 'cancel_defer') }" @click="cancelPostponement(registration, 'cancel_defer')">
-                      <span>取消暂缓一次</span>
-                      <small v-if="queueActionUnavailableReason(registration, 'cancel_defer')">{{ queueActionUnavailableReason(registration, 'cancel_defer') }}</small>
-                    </button>
-                    <button v-else-if="registration.skips_one_turn" type="button" :disabled="queueActionSubmitting" :class="{ 'is-unavailable': queueActionUnavailableReason(registration, 'cancel_skip_one_turn') }" @click="cancelPostponement(registration, 'cancel_skip_one_turn')">
-                      <span>取消轮空一次</span>
-                      <small v-if="queueActionUnavailableReason(registration, 'cancel_skip_one_turn')">{{ queueActionUnavailableReason(registration, 'cancel_skip_one_turn') }}</small>
-                    </button>
-                    <button v-else-if="registration.temporarily_away" type="button" :disabled="queueActionSubmitting" :class="{ 'is-unavailable': queueActionUnavailableReason(registration, 'cancel_temporary_leave') }" @click="cancelPostponement(registration, 'cancel_temporary_leave')">
-                      <span>取消暂时离开</span>
-                      <small v-if="queueActionUnavailableReason(registration, 'cancel_temporary_leave')">{{ queueActionUnavailableReason(registration, 'cancel_temporary_leave') }}</small>
-                    </button>
-                    <button v-else-if="registration.position !== 'PLAYING'" type="button" :disabled="queueActionSubmitting" :class="{ 'is-unavailable': queueActionUnavailableReason(registration, 'postpone') }" @click="requestQueueAction(registration, 'postpone')">
-                      <span>延后这份登记</span>
-                      <small v-if="queueActionUnavailableReason(registration, 'postpone')">{{ queueActionUnavailableReason(registration, 'postpone') }}</small>
-                    </button>
-                  </template>
-                  <button class="is-danger" type="button" :disabled="queueActionSubmitting" :class="{ 'is-unavailable': queueActionUnavailableReason(registration, 'leave') }" @click="requestQueueAction(registration, 'leave')">
-                    <span>退出排队</span>
-                    <small v-if="queueActionUnavailableReason(registration, 'leave')">{{ queueActionUnavailableReason(registration, 'leave') }}</small>
-                  </button>
-                </div>
-              </div>
+                <OperationCircleButton icon="leave-queue" label="退出排队" danger :disabled="queueActionSubmitting"
+                  :unavailable="Boolean(queueActionUnavailableReason(registration, 'leave'))"
+                  @click="requestQueueAction(registration, 'leave')" />
+              </OperationCircleRow>
             </template>
           </article>
           <p v-if="queueError" class="account-error" role="alert">{{ queueError }}</p>
@@ -1624,11 +1625,8 @@ onBeforeUnmount(() => {
 .account-queue-summary strong { font-size: 12px; }
 .account-queue-summary span { margin-top: 3px; color: var(--queue-secondary, #6e6e73); font-size: 10px; }
 .account-queue-warning { margin: 11px 0 0; padding: 9px 10px; border-left: 3px solid #ff9500; color: var(--queue-secondary, #6e6e73); background: #fff7e9; font-size: 10px; line-height: 1.55; }
-.account-queue-actions { display: grid; margin-top: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.account-queue-actions button, .account-confirm-actions button { min-height: 42px; padding: 0 9px; border: 0; border-radius: 7px; color: var(--queue-text); background: var(--queue-soft); cursor: pointer; font-size: 10px; font-weight: 620; }
-.account-queue-actions button:disabled, .account-confirm-actions button:disabled { color: var(--queue-tertiary, #8e8e93); cursor: default; }
-.account-queue-actions button.is-unavailable { display: grid; align-content: center; gap: 3px; padding: 8px 10px; color: var(--queue-tertiary, #8e8e93); background: var(--queue-disabled); text-align: left; }
-.account-queue-actions button small { display: block; color: var(--queue-tertiary, #8e8e93); font-size: 10px; font-weight: 400; line-height: 1.5; }
+.account-confirm-actions button { min-height: 42px; padding: 0 9px; border: 0; border-radius: 7px; color: var(--queue-text); background: var(--queue-soft); cursor: pointer; font-size: 10px; font-weight: 620; }
+.account-confirm-actions button:disabled { color: var(--queue-tertiary, #8e8e93); cursor: default; }
 .account-transfer-rows { display: grid; gap: 6px; }
 .account-transfer-rows button { display: flex; min-height: 52px; padding: 9px 11px; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--queue-separator); border-radius: 7px; color: var(--queue-text); background: var(--queue-card); cursor: pointer; text-align: left; font: inherit; }
 .account-transfer-rows button.active { border-color: var(--queue-blue); background: var(--queue-soft-blue); }
@@ -1642,7 +1640,7 @@ onBeforeUnmount(() => {
 .account-transfer-row-main { display: grid; min-width: 0; gap: 2px; }
 .account-transfer-row-wait { display: grid; flex: none; gap: 2px; text-align: right; }
 .account-transfer-row-wait small { color: var(--queue-tertiary, #8e8e93); }
-.account-queue-actions button.is-danger, .account-confirm-actions button.is-danger { color: var(--queue-red); }
+.account-confirm-actions button.is-danger { color: var(--queue-red); }
 .account-queue-paired-status { margin: 11px 0 0; color: var(--queue-secondary, #6e6e73); font-size: 10px; line-height: 1.55; }
 .account-queue-estimate-note { margin: 11px 0 0; color: var(--queue-secondary, #6e6e73); font-size: 10px; line-height: 1.55; }
 .account-queue-skip-limit { margin: 11px 0 0; color: var(--queue-orange); font-size: 10px; font-weight: 570; line-height: 1.55; }
@@ -1665,11 +1663,11 @@ onBeforeUnmount(() => {
 .account-confirm-actions { display: grid; grid-template-columns: .8fr 1.2fr; gap: 6px; }
 .account-confirm-actions.is-single { grid-template-columns: 1fr; }
 .account-inline-action > .account-action-warning { margin: 0; padding: 9px 10px; border-left: 3px solid var(--queue-red); color: var(--queue-red); background: var(--queue-soft-red); font-size: 10px; line-height: 1.6; }
-.account-queue-action-groups { margin-top: 4px; }
-.account-queue-action-groups .account-queue-actions { margin-top: 6px; }
 .account-action-group { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--queue-secondary); font-size: 10px; font-weight: 620; }
 .account-action-group::after { content: ''; flex: 1; height: 1px; background: var(--queue-separator); }
 .account-confirm-actions button.primary { color: #fff; background: var(--queue-blue); }
+/* A confirmation of an operation with an icon carries it left of the words (OperationIcon.vue). */
+.account-confirm-actions button.has-icon { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .account-confirm-actions button.primary.is-danger { background: var(--queue-red); }
 .account-choice-grid-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .account-settings-form { display: grid; margin-top: 17px; gap: 14px; }

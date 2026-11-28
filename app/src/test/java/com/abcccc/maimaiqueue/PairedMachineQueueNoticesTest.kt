@@ -79,9 +79,11 @@ class PairedMachineQueueNoticesTest {
                 announcement = PairedMachineArrangementAnnouncement.AnyMoment
             )
         )
-        // While a round runs unusually long nothing is arranged, so no time is promised.
+        // While a round runs unusually long nothing is arranged, so no time is promised; the
+        // preview stays shown and says why (maintainer, 2026-11-28).
         assertEquals(
-            allowed + "机台 B 的等待顺序中已显示这份登记的预览。" + cancel,
+            allowed + "机台 B 的等待顺序中已显示这份登记的预览。" +
+                "其中一台机台本轮游玩时间较长，系统暂停在两台机台之间安排登记，恢复后继续计时。" + cancel,
             pairedMachineArrangementStatus(
                 "机台 B",
                 waitsForNextRound = false,
@@ -179,15 +181,81 @@ class PairedMachineQueueNoticesTest {
     }
 
     @Test
-    fun previewExplanationHasOneSentencePerLine() {
+    fun previewDialogTellsThisRegistrationsCase() {
+        // Approved mockup, 2026-11-28 (arrival-preview-mockup.html, 甲).
         assertEquals(
-            listOf(
-                "这份登记在 机台 A 排队，并已允许系统在 机台 A 和 机台 B 之间安排。",
-                "按当前等待顺序和预计游玩时间，机台 B 能够更早安排这份登记游玩。",
-                "预览持续显示至少 12 分钟后，登记才会自动转至 机台 B。",
-                "预览不会改变真实队列。"
-            ),
-            pairedMachinePreviewExplanation("机台 A", "机台 B").split("\n")
+            "这份登记在 左侧·机台 A 排队。右侧·机台 B 能够更早安排这份登记游玩，因此在此显示预览。",
+            pairedPreviewIntro("左侧·机台 A", "右侧·机台 B")
+        )
+        assertEquals("目前排队", PAIRED_PREVIEW_HOME_LABEL)
+        assertEquals("可能转至", PAIRED_PREVIEW_DESTINATION_LABEL)
+        assertEquals("自动转至", PAIRED_PREVIEW_MOVE_SECTION)
+        assertEquals("查看这份登记", PAIRED_PREVIEW_OPEN_REGISTRATION)
+        assertEquals("预计与“幸运的星星”共同游玩", pairedPreviewPartnerLine("幸运的星星"))
+        assertEquals(
+            "最早 15:19 之后，这份登记可能自动转至位置 B1。",
+            pairedPreviewMoveSentence("B1", PairedMachineArrangementAnnouncement.NotBefore("15:19"))
+        )
+        assertEquals(
+            "这份登记随时可能自动转至位置 B1。",
+            pairedPreviewMoveSentence("B1", PairedMachineArrangementAnnouncement.AnyMoment)
+        )
+        // Not timed yet: the rule without a time.
+        assertEquals(
+            "预览持续显示至少 12 分钟后，这份登记才会自动转至位置 B1。",
+            pairedPreviewMoveSentence("B1", null)
+        )
+        // Paused: why nothing is arranged for now; the bar ends in 已暂停计时.
+        assertEquals(
+            "其中一台机台本轮游玩时间较长，系统暂停在两台机台之间安排登记；" +
+                "恢复后继续计时，满 12 分钟后这份登记才可能自动转至位置 B1。",
+            pairedPreviewMoveSentence("B1", PairedMachineArrangementAnnouncement.Held)
+        )
+        assertEquals("已暂停计时", PAIRED_PREVIEW_PAUSED_END_LABEL)
+        assertEquals("15:07 开始显示预览", pairedPreviewStartLabel("15:07"))
+        assertEquals("刚刚开始显示预览", pairedPreviewStartLabel(null))
+        assertEquals(
+            "这份登记不会排到 右侧·机台 B 上比它更早开始等待的登记前面。" +
+                "预览不会改变真实的等待顺序；等待顺序变化后，预览可能移至其他位置或消失。",
+            pairedPreviewFootnote("右侧·机台 B")
+        )
+        // The old fixed sentences are gone.
+        val everything = pairedPreviewIntro("机台 A", "机台 B") + pairedPreviewFootnote("机台 B")
+        assertFalse(everything.contains("预览不会改变真实队列"))
+        assertFalse(everything.contains("你") || everything.contains("您"))
+    }
+
+    @Test
+    fun previewProgressRunsFromTheStartToTheEarliestMove() {
+        val minute = 60_000L
+        assertEquals(0f, pairedPreviewProgress(0L, 12 * minute, 0L), 0.0001f)
+        assertEquals(4f / 12f, pairedPreviewProgress(0L, 12 * minute, 4 * minute), 0.0001f)
+        assertEquals(1f, pairedPreviewProgress(0L, 12 * minute, 20 * minute), 0.0001f)
+        assertEquals(0f, pairedPreviewProgress(5 * minute, 17 * minute, 0L), 0.0001f)
+    }
+
+    @Test
+    fun previewCardsShowTheirWaitsOnlyWhenTheyAgreeWithThePreview() {
+        assertEquals(
+            PairedPreviewWaits("约 28 分钟后可以游玩", "约 8 分钟后可以游玩"),
+            pairedPreviewWaits(ShownWait(28L, false), ShownWait(8L, false), pending = false)
+        )
+        assertEquals(
+            PairedPreviewWaits("约 20 分钟后可以游玩", "预计很快可以游玩"),
+            pairedPreviewWaits(ShownWait(20L, false), ShownWait(0L, false), pending = false)
+        )
+        assertEquals(
+            PairedPreviewWaits("最快约 25 分钟后可以游玩", "最快约 9 分钟后可以游玩"),
+            pairedPreviewWaits(ShownWait(25L, true), ShownWait(9L, true), pending = false)
+        )
+        // Rounded to the same minutes, the other machine later, or unknown: positions only.
+        assertEquals(PairedPreviewWaits(null, null), pairedPreviewWaits(ShownWait(12L, false), ShownWait(12L, false), false))
+        assertEquals(PairedPreviewWaits(null, null), pairedPreviewWaits(ShownWait(10L, false), ShownWait(14L, false), false))
+        assertEquals(PairedPreviewWaits(null, null), pairedPreviewWaits(null, ShownWait(8L, false), false))
+        // Being worked out: 正在估算 on both, never an old value.
+        assertEquals(
+            PairedPreviewWaits("正在估算", "正在估算"),
+            pairedPreviewWaits(ShownWait(28L, false), ShownWait(8L, false), pending = true)
         )
     }
 
@@ -262,7 +330,7 @@ class PairedMachineQueueNoticesTest {
     }
 
     @Test
-    fun aPausedAnnouncementIsNotShownOnTheTile() {
+    fun aPausedAnnouncementStaysOnTheTile() {
         val allowed = Registration(
             key = 1,
             displayId = "小明",
@@ -270,12 +338,15 @@ class PairedMachineQueueNoticesTest {
             alsoQueuesAtPairedMachine = true
         )
         assertTrue(announcesPairedArrangement(allowed, PairedArrangementRecord(previewSinceMillis = 1_000L)))
-        assertFalse(
+        // The other machine keeps showing the preview while the count is paused, so the tile
+        // keeps naming its position (maintainer, 2026-11-28, U4).
+        assertTrue(
             announcesPairedArrangement(
                 allowed,
                 PairedArrangementRecord(previewSinceMillis = 1_000L, previewPausedAtMillis = 2_000L)
             )
         )
+        assertEquals("暂停安排", PAIRED_PREVIEW_PAUSED_TILE_STATE)
         assertFalse(announcesPairedArrangement(allowed, PairedArrangementRecord()))
         assertFalse(announcesPairedArrangement(allowed, null))
         assertFalse(

@@ -45,10 +45,10 @@ val managementBuildEnabled = providers.gradleProperty("ENABLE_MANAGEMENT_BUILD")
 val managementApiUrl = if (managementBuildEnabled.get()) queueManagementUrl.get() else ""
 val managementApiToken = if (managementBuildEnabled.get()) queueManagementToken.get() else ""
 val localAppVersionName = "1.0.0"
-val terminalAppVersionName = "1.0.0"
+val terminalAppVersionName = "1.0.1"
 val managementAppVersionName = "1.0.0"
 val localVersionCode = 73
-val terminalVersionCode = 73
+val terminalVersionCode = 75
 val managementVersionCode = 69
 
 android {

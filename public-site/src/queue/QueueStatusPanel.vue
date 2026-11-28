@@ -2,7 +2,6 @@
 import {
   ChevronRight,
   CircleCheck,
-  History,
   Info,
   MapPin,
   Pencil,
@@ -20,17 +19,32 @@ import MobileRegistrationFlow from './MobileRegistrationFlow.vue'
 import MobileProfileCreationFlow from './MobileProfileCreationFlow.vue'
 import PlayerAccountDialog from './PlayerAccountDialog.vue'
 import FriendPairFlow from './FriendPairFlow.vue'
+import OperationCircleButton from './OperationCircleButton.vue'
+import OperationCircleRow from './OperationCircleRow.vue'
+import OperationIcon from './OperationIcon.vue'
+import OperationTitle from './OperationTitle.vue'
 import PairedQueueTickBox from './PairedQueueTickBox.vue'
 import PostponeChoiceCards from './PostponeChoiceCards.vue'
 import PreferenceOptions from './PreferenceOptions.vue'
 import RegistrationRenameForm from './RegistrationRenameForm.vue'
 import SoloPassTickBox from './SoloPassTickBox.vue'
 import {
+  PAIRED_QUEUE_LEAD_MINUTES,
   PAIRED_QUEUE_PILL,
-  PAIRED_QUEUE_PREVIEW_TITLE,
+  PAIRED_QUEUE_PREVIEW_DESTINATION_LABEL,
+  PAIRED_QUEUE_PREVIEW_HOME_LABEL,
+  PAIRED_QUEUE_PREVIEW_MOVE_SECTION,
+  PAIRED_QUEUE_PREVIEW_OPEN_REGISTRATION,
+  PAIRED_QUEUE_PREVIEW_PAUSED_TILE_STATE,
   PAIRED_QUEUE_UNCERTAIN_ESTIMATE_NOTE,
   pairedQueueClockTime,
-  pairedQueuePreviewExplanation,
+  pairedQueuePreviewFootnote,
+  pairedQueuePreviewIntro,
+  pairedQueuePreviewMoveSentence,
+  pairedQueuePreviewPartnerLine,
+  pairedQueuePreviewProgress,
+  pairedQueuePreviewStartLabel,
+  pairedQueuePreviewWaits,
   pairedQueueUncertainEstimateText,
   pairedQueueAnnouncementSentence,
   pairedQueueEntryNotice,
@@ -222,6 +236,14 @@ const currentLogsNextCursor = ref(null)
 const logsLoading = ref(false)
 const logsLoadingMore = ref(false)
 const logsError = ref(false)
+// 查看日志 in a registration's details: that registration's public log (2026-11-28, as the
+// terminal's registration menu; registration-log-mockup.html).
+const REGISTRATION_LOG_ACTION = '查看日志'
+const REGISTRATION_LOG_INTRO = '这份登记从创建到现在的日志，最新的在前。仅显示与公开排队状态有关的变动。'
+const registrationLogs = ref([])
+const registrationLogsCursor = ref(null)
+const registrationLogsLoading = ref(false)
+const registrationLogsError = ref(false)
 const logFilter = ref('ALL')
 const logSourceFilter = ref('ALL')
 const markedSelfLogs = ref([])
@@ -1014,6 +1036,14 @@ function normalizeRegistration(source, index) {
       (source?.own_estimated_wait_uncertain ?? source?.ownEstimatedWaitUncertain) === true
         ? toNonNegativeInteger(source?.own_estimated_wait_upper_minutes ?? source?.ownEstimatedWaitUpperMinutes)
         : null,
+    // The wait if it stays at its machine, for the details of its preview at the other machine
+    // of a pair (2026-11-28); sent only where it differs from its own wait. Older terminals
+    // leave both out.
+    estimatedWaitHereMinutes: toNonNegativeInteger(
+      source?.estimated_wait_here_minutes ?? source?.estimatedWaitHereMinutes
+    ),
+    estimatedWaitHereUncertain:
+      (source?.estimated_wait_here_uncertain ?? source?.estimatedWaitHereUncertain) === true,
     // A registration that plays alone and lets others pass over it, and the registrations this
     // one passes over (2026-11-26). Older terminals leave both out.
     allowsPassing: source?.allows_passing === true || source?.allowsPassing === true,
@@ -1594,11 +1624,12 @@ function normalizeLogEvent(source) {
   }
 }
 
-async function fetchLogs(targetQueueId, before = null, limit = 50) {
+async function fetchLogs(targetQueueId, before = null, limit = 50, registrationId = null) {
   const url = new URL(QUEUE_LOG_API_URL, window.location.href)
   if (targetQueueId) url.searchParams.set('queue_id', targetQueueId)
   url.searchParams.set('limit', String(limit))
   if (before) url.searchParams.set('before', String(before))
+  if (registrationId) url.searchParams.set('registration_id', registrationId)
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 5000)
   try {
@@ -1644,6 +1675,80 @@ async function loadCurrentLogs(reset = true) {
     logsLoading.value = false
     logsLoadingMore.value = false
   }
+}
+
+// Opens the log of the registration whose details are open, in the same details.
+function openRegistrationLog() {
+  const detail = selectedDetail.value
+  if (detail?.kind !== 'registration' || !detail.registration.registrationId) return
+  resetDetailAction()
+  selectedDetail.value = {
+    kind: 'registrationLog',
+    title: detail.registration.displayId,
+    machine: detail.machine,
+    registration: detail.registration
+  }
+  registrationLogs.value = []
+  registrationLogsCursor.value = null
+  loadRegistrationLogs(true)
+}
+
+async function loadRegistrationLogs(reset = true) {
+  const detail = selectedDetail.value
+  if (detail?.kind !== 'registrationLog' || registrationLogsLoading.value) return
+  const registrationId = detail.registration.registrationId
+  registrationLogsLoading.value = true
+  registrationLogsError.value = false
+  try {
+    const result = await fetchLogs(
+      queueId.value,
+      reset ? null : registrationLogsCursor.value,
+      50,
+      registrationId
+    )
+    const current = selectedDetail.value
+    if (current?.kind !== 'registrationLog' || current.registration.registrationId !== registrationId) return
+    // A server without the filter lists everything: keep this registration's entries only. The
+    // restore of the whole queue at each start of the terminal names every registration but says
+    // nothing about this one, and is left out as on the terminal.
+    const own = result.logs.filter((event) => (
+      event.registrationIds.includes(registrationId) &&
+      !(event.type === 'QUEUE_RESTORED' && !event.machineId)
+    ))
+    registrationLogs.value = reset
+      ? own
+      : [...registrationLogs.value, ...own.filter((event) => (
+        !registrationLogs.value.some((existing) => existing.eventId === event.eventId)
+      ))]
+    registrationLogsCursor.value = result.nextCursor
+  } catch {
+    registrationLogsError.value = true
+  } finally {
+    registrationLogsLoading.value = false
+  }
+}
+
+// 返回: back to the details of the registration, as the terminal goes back to its menu.
+function closeRegistrationLog() {
+  const detail = selectedDetail.value
+  if (detail?.kind !== 'registrationLog') return
+  const location = registrationLocations.value.find(({ registration }) => (
+    registration.registrationId === detail.registration.registrationId
+  ))
+  if (!location) {
+    selectedDetail.value = null
+    return
+  }
+  openRegistration(
+    location.machine,
+    location.registration,
+    location.label,
+    location.kind === 'PLAYING' ? null : location.estimate,
+    location.kind !== 'PLAYING' && location.estimateUncertain,
+    location.registrations,
+    location.commonPlayPreview,
+    location.kind === 'PLAYING'
+  )
 }
 
 async function refreshMarkedSelfLogs() {
@@ -1804,6 +1909,8 @@ function normalizePlayerNickname(value) {
 function reconcileSelectedDetail() {
   const detail = selectedDetail.value
   if (!detail) return
+  // The log stays as loaded; 返回 finds the registration again.
+  if (detail.kind === 'registrationLog') return
 
   if (detail.kind === 'pairedPreview') {
     // The explanation stays open only while the entry it explains is still shown.
@@ -2004,6 +2111,17 @@ function absenceLabel(registration, includeSkippedTurns = true) {
 
 // For a registration that waits at [machine]: whether a preview at the other machine of the
 // pair announces that it may be moved there.
+// A preview whose count the terminal holds (a round has run over): announced, but without its
+// earliest moment. Its grey entry says 暂停安排 (2026-11-28).
+function previewIsPaused(preview) {
+  return preview?.pairedArrangementAnnounced === true &&
+    !(typeof preview.pairedArrangementNotBefore === 'number' && Number.isFinite(preview.pairedArrangementNotBefore))
+}
+
+function pairedPreviewTileState(preview) {
+  return previewIsPaused(preview) ? PAIRED_QUEUE_PREVIEW_PAUSED_TILE_STATE : preferenceLabel(preview)
+}
+
 function registrationIsAnnounced(registration, machine) {
   return Boolean(
     machine?.pairedMachineId &&
@@ -2248,10 +2366,10 @@ function uncertainEstimateNote(subject, upper) {
 }
 
 // Why a position plays earlier than one ahead of it, as the terminal says it (earlierThanAheadNote):
-// a registration ahead is sure to be arranged to the other machine, and this one can then pass
-// and play with an earlier registration, while the page still shows the order as it stands. The
-// terminal also requires a registration ahead that may be arranged away; the page uses those
-// that allow it (review X-B1, 2026-11-28).
+// a registration ahead is sure to be arranged to the other machine, or one of the other machine is
+// about to arrive here, while the page still shows the order as it stands (review X-B1,
+// 2026-11-28). Every such case is told (maintainer, 2026-11-28: “只要非寻常情况都按格式标明”):
+// only moves between the two machines of a pair can put a later position ahead in time.
 function earlierThanAheadNote(detail) {
   if (!detail || detail.isPlaying) return null
   const machine = detail.machine
@@ -2269,10 +2387,6 @@ function earlierThanAheadNote(detail) {
   ))
   if (index <= 0) return null
   const ahead = positions.slice(0, index)
-  const moveAhead = ahead.some((position) => position.registrations.some((registration) => (
-    registration.alsoQueuesAtPairedMachine && !registration.skipsPairedMachineThisRound
-  )))
-  if (!moveAhead) return null
   if (!ahead.some((position) => (position.estimatedWaitMinutes ?? -1) > minutes)) return null
   return detail.kind === 'position'
     ? '受系统在两台机台之间安排登记的影响，这个位置预计早于前方的部分位置游玩。'
@@ -2401,7 +2515,8 @@ function openPairedPreview(machine, preview) {
   if (!preview) return
   selectedDetail.value = {
     kind: 'pairedPreview',
-    title: PAIRED_QUEUE_PREVIEW_TITLE,
+    // The nickname, as the details of any registration (approved mockup, 2026-11-28).
+    title: preview.displayId,
     machine,
     registration: preview
   }
@@ -2413,11 +2528,84 @@ function machineNameById(machineId) {
   return machines.value.find((machine) => machine.id === machineId)?.name || `机台 ${machineId}`
 }
 
-function pairedPreviewExplanation(detail) {
-  return pairedQueuePreviewExplanation({
-    homeMachineName: machineNameById(detail.registration.homeMachineId),
-    previewMachineName: detail.machine.name
-  })
+// What the details of a preview tell, as the terminal's dialog does: the position the
+// registration holds at its machine and the one it may go to, with their waits where they agree
+// with the preview, when the move may happen, and the bar up to that moment.
+function pairedPreviewDetail(detail) {
+  const registration = detail.registration
+  const previewMachineName = detail.machine.name
+  const previewPosition = pairedPreviewPosition(registration.registrationId)
+  const location = registrationLocations.value.find((entry) => (
+    entry.kind === 'WAITING' && entry.registration.registrationId === registration.registrationId
+  )) ?? null
+  const shownAt = detail.machine.waitingPositions.find((position) => (
+    (position.pairedPreviews || []).some((preview) => preview.registrationId === registration.registrationId)
+  ))
+  const partner = shownAt?.registrations?.[0] ?? null
+  const waits = pairedQueuePreviewWaits(
+    registration.estimatedWaitHereMinutes === null || registration.estimatedWaitHereMinutes === undefined
+      ? null
+      : { minutes: registration.estimatedWaitHereMinutes, uncertain: registration.estimatedWaitHereUncertain },
+    location && location.estimate !== null && location.estimate !== undefined
+      ? { minutes: location.estimate, uncertain: location.estimateUncertain }
+      : null
+  )
+  // The terminal sends the earliest moment once it has timed the preview, and none while it
+  // holds the count; the preview started the lead time before that moment.
+  const announced = registration.pairedArrangementAnnounced === true
+  const notBefore = announced ? registration.pairedArrangementNotBefore : null
+  const timed = typeof notBefore === 'number' && Number.isFinite(notBefore)
+  const startedAt = timed ? notBefore - PAIRED_QUEUE_LEAD_MINUTES * 60000 : null
+  return {
+    intro: pairedQueuePreviewIntro({
+      homeMachineName: machineNameById(registration.homeMachineId),
+      previewMachineName
+    }),
+    location,
+    homePosition: location?.label ?? null,
+    homeLines: [machineNameById(registration.homeMachineId), waits.home].filter(Boolean),
+    destinationPosition: previewPosition ? `位置 ${previewPosition}` : null,
+    destinationLines: [
+      previewMachineName,
+      waits.destination,
+      partner ? pairedQueuePreviewPartnerLine(partner.displayId) : null
+    ].filter(Boolean),
+    moveSentence: pairedQueuePreviewMoveSentence({
+      previewPosition: previewPosition ?? '',
+      notBeforeMillis: timed ? notBefore : null,
+      nowMillis: currentTime.value,
+      paused: announced && !timed
+    }),
+    // No bar while the count is held (the page does not know where it stopped; the terminal
+    // shows it standing still); empty before the preview is timed.
+    progress: timed
+      ? pairedQueuePreviewProgress(startedAt, notBefore, currentTime.value)
+      : (announced ? null : 0),
+    startLabel: pairedQueuePreviewStartLabel(startedAt),
+    endLabel: timed ? pairedQueueClockTime(notBefore) : null,
+    footnote: pairedQueuePreviewFootnote(previewMachineName)
+  }
+}
+
+const selectedPairedPreview = computed(() => (
+  selectedDetail.value?.kind === 'pairedPreview' ? pairedPreviewDetail(selectedDetail.value) : null
+))
+
+// 查看这份登记: the details of the registration itself, at its own machine.
+function openPairedPreviewRegistration() {
+  const location = selectedPairedPreview.value?.location
+  if (!location) return
+  showMachineGroup(location.machine)
+  openRegistration(
+    location.machine,
+    location.registration,
+    location.label,
+    location.estimate,
+    location.estimateUncertain,
+    location.registrations,
+    location.commonPlayPreview,
+    false
+  )
 }
 
 // What the detail of a registration says while a preview at the other machine announces a
@@ -3848,7 +4036,8 @@ onBeforeUnmount(() => {
             排队状态
           </button>
           <button :class="{ active: activeView === 'logs' }" type="button" @click="switchView('logs')">
-            <History :size="15" aria-hidden="true" />
+            <!-- The icon of 查看日志, a page of records; a clock would read as 延后 (maintainer, 2026-11-28). -->
+            <OperationIcon name="log" :size="15" />
             日志
           </button>
         </div>
@@ -4126,12 +4315,12 @@ onBeforeUnmount(() => {
                     v-for="preview in position.pairedPreviews || []"
                     :key="`paired-${preview.registrationId}`"
                     class="queue-registration is-preview is-paired-preview"
-                    :style="{ '--tile-width': registrationTileWidth(preview.displayId, preferenceLabel(preview)) }"
+                    :style="{ '--tile-width': registrationTileWidth(preview.displayId, pairedPreviewTileState(preview)) }"
                     type="button"
                     @click.stop="openPairedPreview(machine, preview)"
                   >
                     <strong>{{ preview.displayId }}</strong>
-                    <span>{{ preferenceLabel(preview) }}</span>
+                    <span>{{ pairedPreviewTileState(preview) }}</span>
                     <ChevronRight :size="15" aria-hidden="true" />
                   </button>
                   <div v-if="position.commonPlayPreview" class="queue-registration is-preview"
@@ -4181,7 +4370,7 @@ onBeforeUnmount(() => {
         <button type="button" @click="loadCurrentLogs(true)">重新读取</button>
       </div>
       <div v-else-if="filteredLogs.length === 0" class="queue-logs-empty">
-        <History :size="20" aria-hidden="true" />
+        <OperationIcon name="log" :size="20" />
         <strong>{{ currentLogs.length ? '这个筛选范围内没有日志' : '还没有可显示的队列日志' }}</strong>
         <span>现场终端同步后发生的队列变动会显示在这里。</span>
       </div>
@@ -4603,7 +4792,8 @@ onBeforeUnmount(() => {
                 </div>
                 <h2 v-else>{{ selectedDetail.title }}</h2>
                 <p v-if="selectedDetail.kind === 'registration'">{{ selectedDetail.locationLabel }}</p>
-                <p v-else-if="selectedDetail.kind === 'pairedPreview'">{{ selectedDetail.registration.displayId }}</p>
+                <p v-else-if="selectedDetail.kind === 'pairedPreview'" class="queue-preview-intro">{{ selectedPairedPreview?.intro }}</p>
+                <p v-else-if="selectedDetail.kind === 'registrationLog'" class="queue-preview-intro">{{ REGISTRATION_LOG_INTRO }}</p>
                 <p v-else-if="selectedDetail.kind === 'position'">{{ selectedDetail.isPlaying ? selectedDetail.playingText : positionEstimateText(selectedDetail.estimate, selectedDetail.registrations, selectedDetail.machine, selectedDetail.estimateUncertain) }}</p>
                 <p v-else>机台 {{ selectedDetail.machine.id }}·{{ machineGroupName(selectedDetail.machine) }}</p>
               </div>
@@ -4612,8 +4802,74 @@ onBeforeUnmount(() => {
               </button>
             </header>
 
-            <template v-if="selectedDetail.kind === 'pairedPreview'">
-              <p class="queue-detail-explanation">{{ pairedPreviewExplanation(selectedDetail) }}</p>
+            <template v-if="selectedDetail.kind === 'pairedPreview' && selectedPairedPreview">
+              <div v-if="selectedPairedPreview.homePosition && selectedPairedPreview.destinationPosition" class="queue-preview-places">
+                <div class="queue-preview-place">
+                  <span>{{ PAIRED_QUEUE_PREVIEW_HOME_LABEL }}</span>
+                  <strong>{{ selectedPairedPreview.homePosition }}</strong>
+                  <small v-for="line in selectedPairedPreview.homeLines" :key="line">{{ line }}</small>
+                </div>
+                <div class="queue-preview-place is-destination">
+                  <span>{{ PAIRED_QUEUE_PREVIEW_DESTINATION_LABEL }}</span>
+                  <strong>{{ selectedPairedPreview.destinationPosition }}</strong>
+                  <small v-for="line in selectedPairedPreview.destinationLines" :key="line">{{ line }}</small>
+                </div>
+              </div>
+              <div class="queue-preview-section">{{ PAIRED_QUEUE_PREVIEW_MOVE_SECTION }}</div>
+              <p class="queue-preview-when">{{ selectedPairedPreview.moveSentence }}</p>
+              <template v-if="selectedPairedPreview.progress !== null">
+                <div class="queue-preview-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                  :aria-valuenow="Math.round(selectedPairedPreview.progress * 100)"
+                  :aria-label="selectedPairedPreview.moveSentence">
+                  <i :style="{ width: `${selectedPairedPreview.progress * 100}%` }"></i>
+                </div>
+                <div class="queue-preview-ends">
+                  <span>{{ selectedPairedPreview.startLabel }}</span>
+                  <span v-if="selectedPairedPreview.endLabel">{{ selectedPairedPreview.endLabel }}</span>
+                </div>
+              </template>
+              <p class="queue-preview-foot">{{ selectedPairedPreview.footnote }}</p>
+              <button v-if="selectedPairedPreview.location" class="queue-detail-secondary" type="button"
+                @click="openPairedPreviewRegistration">
+                {{ PAIRED_QUEUE_PREVIEW_OPEN_REGISTRATION }}
+              </button>
+            </template>
+
+            <template v-else-if="selectedDetail.kind === 'registrationLog'">
+              <div v-if="registrationLogsLoading && !registrationLogs.length" class="queue-logs-empty">
+                <RefreshCw class="spinning" :size="20" aria-hidden="true" />
+                <span>正在读取日志</span>
+              </div>
+              <div v-else-if="registrationLogsError && !registrationLogs.length" class="queue-logs-empty is-error">
+                <TriangleAlert :size="20" aria-hidden="true" />
+                <strong>暂时无法读取日志</strong>
+                <button type="button" @click="loadRegistrationLogs(true)">重新读取</button>
+              </div>
+              <div v-else-if="!registrationLogs.length" class="queue-logs-empty">
+                <OperationIcon name="log" :size="20" />
+                <strong>这份登记还没有日志</strong>
+              </div>
+              <ol v-else class="queue-log-list queue-registration-log-list">
+                <li v-for="event in registrationLogs" :key="event.eventId">
+                  <div class="queue-log-time">
+                    <time :datetime="event.occurredAt || undefined">{{ fullTimeText(event.occurredAt) }}</time>
+                    <span>{{ logMachineLabel(event) }}</span>
+                  </div>
+                  <div class="queue-log-body">
+                    <div class="queue-log-title">
+                      <strong>{{ event.title }}</strong>
+                      <span>{{ eventTypeLabel(event.type) }}</span>
+                      <span>{{ operationSourceLabel(event.operationSource) }}</span>
+                    </div>
+                    <p>{{ event.detail }}</p>
+                  </div>
+                </li>
+              </ol>
+              <button v-if="registrationLogsCursor && registrationLogs.length" class="queue-load-more" type="button"
+                :disabled="registrationLogsLoading" @click="loadRegistrationLogs(false)">
+                {{ registrationLogsLoading ? '正在读取' : '查看更早的日志' }}
+              </button>
+              <button class="queue-detail-secondary" type="button" @click="closeRegistrationLog">返回</button>
             </template>
 
             <template v-else-if="selectedDetail.kind === 'machine'">
@@ -4787,6 +5043,14 @@ onBeforeUnmount(() => {
                   <dd>{{ registrationTimeText(selectedDetail.registration.lastPlayedAt, '尚未游玩') }}</dd>
                 </div>
               </dl>
+              <!-- Right under the times, as the terminal puts it at the end of the line of times
+                (menu-titles-mockup.html, 2026-11-28). -->
+              <div v-if="selectedDetail.registration.registrationId" class="queue-detail-log-row">
+                <button class="queue-detail-log-link" type="button" @click="openRegistrationLog">
+                  <OperationIcon name="log" :size="14" />
+                  {{ REGISTRATION_LOG_ACTION }}
+                </button>
+              </div>
               <p v-if="positionEstimateUncertain(selectedDetail.estimatedWaitMinutes, selectedDetail.locationRegistrations, selectedDetail.machine, selectedDetail.estimateUncertain)" class="queue-detail-estimate-note">
                 {{ uncertainEstimateNote('这份登记', selectedDetail.estimateUpper) }}
               </p>
@@ -4820,7 +5084,7 @@ onBeforeUnmount(() => {
                     <!-- One row per machine, as on the terminal: what waits there and the wait after
                       moving; a machine that cannot take the registration is grey and says why. -->
                     <template v-if="detailOtherMachines(accountQueueRegistrationFor(selectedDetail.registration)).length > 1">
-                    <strong class="queue-detail-action-title">{{ TRANSFER_CHOOSER_TITLE }}</strong>
+                    <OperationTitle class="queue-detail-action-title" icon="transfer" :text="TRANSFER_CHOOSER_TITLE" />
                     <div class="queue-detail-transfer-rows">
                       <button v-for="row in detailTransferRows(accountQueueRegistrationFor(selectedDetail.registration))" :key="row.id" type="button"
                         :disabled="detailActionSubmitting" :aria-disabled="row.reason ? 'true' : 'false'"
@@ -4840,7 +5104,7 @@ onBeforeUnmount(() => {
                       class="queue-detail-action-note">{{ TRANSFER_FIXED_PAIR_NOTE }}</p>
                     </template>
                     <template v-if="detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration))">
-                      <strong class="queue-detail-action-title">{{ detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).title }}</strong>
+                      <OperationTitle class="queue-detail-action-title" icon="transfer" :text="detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).title" />
                       <p class="queue-detail-action-detail">{{ detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).details[0] }}</p>
                       <p class="queue-detail-action-warning-red">{{ detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).warning }}</p>
                       <p v-for="line in detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).details.slice(1)" :key="line" class="queue-detail-action-detail">{{ line }}</p>
@@ -4850,15 +5114,16 @@ onBeforeUnmount(() => {
                     </p>
                     <div class="queue-detail-action-confirm">
                       <button type="button" :disabled="detailActionSubmitting" @click="detailActionMode = null">取消</button>
-                      <button class="primary" type="button"
+                      <button class="primary has-icon" type="button"
                         :disabled="!detailActionTargetMachineId || detailActionSubmitting || Boolean(detailTransferTargetReason(accountQueueRegistrationFor(selectedDetail.registration)))"
                         @click="submitDetailTransfer(accountQueueRegistrationFor(selectedDetail.registration))">
+                        <OperationIcon name="transfer" :size="14" />
                         {{ detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration))?.confirm || '确认转至其他机台' }}
                       </button>
                     </div>
                   </template>
                   <template v-else-if="detailActionMode === 'preference'">
-                    <strong class="queue-detail-action-title">{{ preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).title }}</strong>
+                    <OperationTitle class="queue-detail-action-title" icon="change-preference" :text="preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).title" />
                     <p class="queue-detail-action-detail">{{ preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).intro }}</p>
                     <p v-if="preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).fixedPairNote" class="queue-detail-action-note">{{ preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).fixedPairNote }}</p>
                     <!-- The pair's own tick box, while the pair is kept: a chosen preference releases it. -->
@@ -4896,9 +5161,10 @@ onBeforeUnmount(() => {
                     </template>
                     <div class="queue-detail-action-confirm">
                       <button type="button" :disabled="detailActionSubmitting" @click="detailActionMode = null">取消</button>
-                      <button class="primary" type="button"
+                      <button class="primary has-icon" type="button"
                         :disabled="detailActionSubmitting || detailPreferenceChangeIsEmpty(accountQueueRegistrationFor(selectedDetail.registration))"
                         @click="confirmDetailPreferenceChange(accountQueueRegistrationFor(selectedDetail.registration))">
+                        <OperationIcon name="change-preference" :size="14" />
                         确认更改游玩偏好
                       </button>
                     </div>
@@ -4906,13 +5172,14 @@ onBeforeUnmount(() => {
                   <!-- The second question of a fixed-pair member that chose a preference, as on the
                     terminal; 返回 goes back to 更改游玩偏好 with the choices kept. -->
                   <template v-else-if="detailActionMode === 'release_pair'">
-                    <strong class="queue-detail-action-title">{{ detailReleasePairPrompt(accountQueueRegistrationFor(selectedDetail.registration)).title }}</strong>
+                    <OperationTitle class="queue-detail-action-title" icon="dissolve-pair" :text="detailReleasePairPrompt(accountQueueRegistrationFor(selectedDetail.registration)).title" />
                     <p class="queue-detail-action-detail">{{ detailReleasePairPrompt(accountQueueRegistrationFor(selectedDetail.registration)).detail }}</p>
                     <div class="queue-detail-action-confirm">
                       <button type="button" :disabled="detailActionSubmitting" @click="detailActionMode = 'preference'">返回</button>
-                      <button class="primary" type="button"
+                      <button class="primary has-icon" type="button"
                         :disabled="detailActionSubmitting || !preferenceChangeReleasesFixedPair(accountQueueRegistrationFor(selectedDetail.registration), detailActionPreference)"
                         @click="submitDetailPreferenceChange(accountQueueRegistrationFor(selectedDetail.registration))">
+                        <OperationIcon name="dissolve-pair" :size="14" />
                         {{ detailReleasePairPrompt(accountQueueRegistrationFor(selectedDetail.registration)).confirm }}
                       </button>
                     </div>
@@ -4942,7 +5209,10 @@ onBeforeUnmount(() => {
                   </template>
                   <template v-else-if="[...POSTPONE_CONFIRMATION_MODES, 'leave'].includes(detailActionMode)">
                     <template v-if="detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode)">
-                      <strong class="queue-detail-action-title">{{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).title }}</strong>
+                      <!-- 退出排队 has an icon; 暂缓一次, 轮空一次 and 暂时离开 stay text only. -->
+                      <OperationTitle v-if="detailActionMode === 'leave'" class="queue-detail-action-title" icon="leave-queue"
+                        :text="detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).title" />
+                      <strong v-else class="queue-detail-action-title">{{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).title }}</strong>
                       <p class="queue-detail-action-detail">{{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).detail }}</p>
                       <!-- The turns already missed, told before confirming as on the terminal. -->
                       <p v-if="detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).limitNotice" class="queue-detail-action-limit">
@@ -4955,71 +5225,49 @@ onBeforeUnmount(() => {
                     <div class="queue-detail-action-confirm">
                       <button v-if="POSTPONE_CONFIRMATION_MODES.includes(detailActionMode)" type="button" :disabled="detailActionSubmitting" @click="detailActionMode = 'postpone'">返回</button>
                       <button v-else type="button" :disabled="detailActionSubmitting" @click="detailActionMode = null">取消</button>
-                      <button class="primary" :class="{ 'is-danger': detailActionMode === 'leave' }" type="button"
+                      <button class="primary" :class="{ 'is-danger has-icon': detailActionMode === 'leave' }" type="button"
                         :disabled="detailActionSubmitting || !detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode)"
                         @click="submitDetailQueueAction(accountQueueRegistrationFor(selectedDetail.registration), detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).operation, detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).extra || {})">
+                        <OperationIcon v-if="detailActionMode === 'leave'" name="leave-queue" :size="14" />
                         {{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode)?.confirm }}
                       </button>
                     </div>
                   </template>
-                  <!-- Grouped as on the terminal's registration menu (docs/ui-guide.md, 菜单的分组).
-                    An action that cannot be used is grey and says why under its name, as on the
-                    terminal; the entry for moving machines is always there outside the playing
-                    position. -->
-                  <div v-else class="queue-detail-action-groups">
-                    <template v-if="!accountQueueRegistrationFor(selectedDetail.registration).online_registration_pending_check_in &&
-                      (accountQueueRegistrationFor(selectedDetail.registration).machine_capacity > 1 || accountPairedMachineName(accountQueueRegistrationFor(selectedDetail.registration)) || accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING')">
-                      <p class="queue-detail-action-group">游玩方式</p>
-                      <div class="queue-detail-action-buttons">
-                        <button v-if="accountQueueRegistrationFor(selectedDetail.registration).machine_capacity > 1 || accountPairedMachineName(accountQueueRegistrationFor(selectedDetail.registration))" type="button"
-                          :disabled="detailActionSubmitting"
-                          :class="{ 'is-unavailable': detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'preference') }" @click="openDetailPreferenceAction(accountQueueRegistrationFor(selectedDetail.registration))">
-                          <span>更改游玩偏好</span>
-                          <small v-if="detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'preference')">{{ detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'preference') }}</small>
-                        </button>
-                        <button v-if="accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING'" type="button"
-                          :disabled="detailActionSubmitting"
-                          :class="{ 'is-unavailable': detailTransferUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration)) }" @click="requestDetailTransfer(accountQueueRegistrationFor(selectedDetail.registration))">
-                          <span>{{ transferEntryLabel(detailOtherMachines(accountQueueRegistrationFor(selectedDetail.registration))) }}</span>
-                          <small v-if="detailTransferUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration))">{{ detailTransferUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration)) }}</small>
-                        </button>
-                      </div>
+                  <!-- One row of round buttons with no headings, as on the terminal's registration
+                    menu (menu-circles-mockup.html, 2026-11-28). An action that cannot be used is
+                    grey and says why when tapped, as on the terminal; the entry for moving
+                    machines is always there outside the playing position. -->
+                  <OperationCircleRow v-else>
+                    <template v-if="!accountQueueRegistrationFor(selectedDetail.registration).online_registration_pending_check_in">
+                      <OperationCircleButton v-if="accountQueueRegistrationFor(selectedDetail.registration).machine_capacity > 1 || accountPairedMachineName(accountQueueRegistrationFor(selectedDetail.registration))"
+                        icon="change-preference" label="更改游玩偏好" :disabled="detailActionSubmitting"
+                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'preference'))"
+                        @click="openDetailPreferenceAction(accountQueueRegistrationFor(selectedDetail.registration))" />
+                      <OperationCircleButton v-if="accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING'"
+                        icon="transfer" :label="transferEntryLabel(detailOtherMachines(accountQueueRegistrationFor(selectedDetail.registration)))" :disabled="detailActionSubmitting"
+                        :unavailable="Boolean(detailTransferUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration)))"
+                        @click="requestDetailTransfer(accountQueueRegistrationFor(selectedDetail.registration))" />
+                      <OperationCircleButton v-if="accountQueueRegistrationFor(selectedDetail.registration).deferred_once"
+                        icon="postpone" label="取消暂缓一次" :disabled="detailActionSubmitting"
+                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_defer'))"
+                        @click="cancelDetailPostponement('cancel_defer')" />
+                      <OperationCircleButton v-else-if="accountQueueRegistrationFor(selectedDetail.registration).skips_one_turn"
+                        icon="postpone" label="取消轮空一次" :disabled="detailActionSubmitting"
+                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_skip_one_turn'))"
+                        @click="cancelDetailPostponement('cancel_skip_one_turn')" />
+                      <OperationCircleButton v-else-if="accountQueueRegistrationFor(selectedDetail.registration).temporarily_away"
+                        icon="postpone" label="取消暂时离开" :disabled="detailActionSubmitting"
+                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_temporary_leave'))"
+                        @click="cancelDetailPostponement('cancel_temporary_leave')" />
+                      <OperationCircleButton v-else-if="accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING'"
+                        icon="postpone" label="延后这份登记" :disabled="detailActionSubmitting"
+                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'postpone'))"
+                        @click="requestDetailAction('postpone')" />
                     </template>
-                    <p class="queue-detail-action-group">这份登记</p>
-                    <div class="queue-detail-action-buttons">
-                      <template v-if="!accountQueueRegistrationFor(selectedDetail.registration).online_registration_pending_check_in">
-                        <button v-if="accountQueueRegistrationFor(selectedDetail.registration).deferred_once" type="button"
-                          :disabled="detailActionSubmitting"
-                          :class="{ 'is-unavailable': detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_defer') }" @click="cancelDetailPostponement('cancel_defer')">
-                          <span>取消暂缓一次</span>
-                          <small v-if="detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_defer')">{{ detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_defer') }}</small>
-                        </button>
-                        <button v-else-if="accountQueueRegistrationFor(selectedDetail.registration).skips_one_turn" type="button"
-                          :disabled="detailActionSubmitting"
-                          :class="{ 'is-unavailable': detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_skip_one_turn') }" @click="cancelDetailPostponement('cancel_skip_one_turn')">
-                          <span>取消轮空一次</span>
-                          <small v-if="detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_skip_one_turn')">{{ detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_skip_one_turn') }}</small>
-                        </button>
-                        <button v-else-if="accountQueueRegistrationFor(selectedDetail.registration).temporarily_away" type="button"
-                          :disabled="detailActionSubmitting"
-                          :class="{ 'is-unavailable': detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_temporary_leave') }" @click="cancelDetailPostponement('cancel_temporary_leave')">
-                          <span>取消暂时离开</span>
-                          <small v-if="detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_temporary_leave')">{{ detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_temporary_leave') }}</small>
-                        </button>
-                        <button v-else-if="accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING'" type="button"
-                          :disabled="detailActionSubmitting"
-                          :class="{ 'is-unavailable': detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'postpone') }" @click="requestDetailAction('postpone')">
-                          <span>延后这份登记</span>
-                          <small v-if="detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'postpone')">{{ detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'postpone') }}</small>
-                        </button>
-                      </template>
-                      <button class="is-danger" :class="{ 'is-unavailable': detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'leave') }" type="button"
-                        :disabled="detailActionSubmitting" @click="requestDetailAction('leave')">
-                        <span>退出排队</span>
-                        <small v-if="detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'leave')">{{ detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'leave') }}</small>
-                      </button>
-                    </div>
-                  </div>
+                    <OperationCircleButton icon="leave-queue" label="退出排队" danger :disabled="detailActionSubmitting"
+                      :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'leave'))"
+                      @click="requestDetailAction('leave')" />
+                  </OperationCircleRow>
                   <p v-if="detailActionError" class="queue-detail-action-error" role="alert">{{ detailActionError }}</p>
                   <p v-if="detailActionNoticeText" class="queue-detail-action-notice" role="status">{{ detailActionNoticeText }}</p>
                 </section>
@@ -5275,7 +5523,25 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
 .queue-registration.is-preview:active { transform: none; }
 .queue-registration.is-preview span { color: var(--queue-tertiary); }
 .queue-registration.is-paired-preview { padding-right: 28px; cursor: pointer; }
-.queue-detail-explanation { margin: 16px 0 0; color: var(--queue-secondary); font-size: 13px; line-height: 1.75; white-space: pre-line; }
+.queue-registration-log-list { margin-top: 14px; }
+.queue-registration-log-list li { grid-template-columns: 92px minmax(0, 1fr); gap: 14px; padding: 12px 2px; }
+
+/* The details of a preview of the other machine's registration (approved mockup, 2026-11-28). */
+.queue-detail-header p.queue-preview-intro { line-height: 1.6; }
+.queue-preview-places { display: grid; margin-top: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.queue-preview-place { display: grid; min-width: 0; align-content: start; gap: 2px; padding: 10px 11px; border: 1px solid var(--queue-separator); border-radius: 9px; background: var(--queue-position); }
+.queue-preview-place span { color: var(--queue-secondary); font-size: 10px; font-weight: 650; line-height: 1.4; }
+.queue-preview-place strong { margin-top: 2px; font-size: 14px; font-weight: 600; line-height: 1.35; }
+.queue-preview-place small { color: var(--queue-secondary); font-size: 10px; line-height: 1.5; }
+.queue-preview-place.is-destination { border-color: color-mix(in srgb, var(--queue-blue) 45%, transparent); background: var(--queue-soft-blue); }
+.queue-preview-place.is-destination span { color: var(--queue-blue); }
+.queue-preview-section { display: flex; margin-top: 16px; align-items: center; gap: 8px; color: var(--queue-secondary); font-size: 10px; font-weight: 650; line-height: 1.4; }
+.queue-preview-section::after { flex: 1; height: 1px; background: var(--queue-separator); content: ""; }
+.queue-preview-when { margin: 8px 0 0; color: var(--queue-blue); font-size: 12px; font-weight: 570; line-height: 1.6; }
+.queue-preview-bar { height: 5px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: var(--queue-separator); }
+.queue-preview-bar i { display: block; height: 100%; border-radius: 3px; background: var(--queue-blue); }
+.queue-preview-ends { display: flex; margin-top: 5px; justify-content: space-between; gap: 8px; color: var(--queue-secondary); font-size: 10px; line-height: 1.4; }
+.queue-preview-foot { margin: 12px 0 0; color: var(--queue-secondary); font-size: 10px; line-height: 1.6; }
 .queue-registration.is-self { border-color: color-mix(in srgb, var(--queue-blue) 54%, var(--queue-separator)); }
 .queue-registration > svg { position: absolute; top: 50%; right: 8px; color: var(--queue-tertiary); transform: translateY(-50%); }
 .queue-registration.is-self > svg { color: var(--queue-blue); }
@@ -5366,18 +5632,18 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
 .queue-detail-action-heading strong { font-size: 13px; font-weight: 620; }
 .queue-detail-action-heading span { margin-top: 3px; color: var(--queue-secondary); font-size: 10px; line-height: 1.45; }
 .queue-detail-action-warning { margin: 12px 0 0; padding: 9px 10px; border-left: 3px solid var(--queue-orange); color: var(--queue-secondary); background: var(--queue-soft-orange); font-size: 10px; line-height: 1.5; }
-.queue-detail-action-buttons { display: grid; margin-top: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-.queue-detail-action-groups .queue-detail-action-buttons { margin-top: 6px; }
 .queue-detail-action-group { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--queue-secondary); font-size: 10px; font-weight: 620; }
 .queue-detail-action-group::after { content: ''; flex: 1; height: 1px; background: var(--queue-separator); }
 .queue-detail-action-confirm.is-single { grid-template-columns: 1fr; }
 .queue-detail-action-warning-red { margin: 8px 0 0; padding: 9px 10px; border-left: 3px solid var(--queue-red); color: var(--queue-red); background: var(--queue-soft-red); font-size: 10px; line-height: 1.6; }
-.queue-detail-action-buttons button, .queue-detail-action-confirm button { min-height: 40px; padding: 7px 9px; border: 1px solid var(--queue-separator); border-radius: 8px; color: var(--queue-text); background: var(--queue-position); cursor: pointer; font-size: 11px; line-height: 1.35; }
-.queue-detail-action-buttons button.is-danger:not(:disabled), .queue-detail-action-confirm button.is-danger:not(:disabled) { color: var(--queue-red) !important; }
-.queue-detail-action-buttons button.is-unavailable { display: grid; align-content: center; gap: 3px; color: var(--queue-tertiary); background: var(--queue-disabled); text-align: left; }
-.queue-detail-action-buttons button small { display: block; color: var(--queue-tertiary); font-size: 10px; font-weight: 400; line-height: 1.5; }
-.queue-detail-action-buttons button:disabled, .queue-detail-action-confirm button:disabled { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
+.queue-detail-action-confirm button { min-height: 40px; padding: 7px 9px; border: 1px solid var(--queue-separator); border-radius: 8px; color: var(--queue-text); background: var(--queue-position); cursor: pointer; font-size: 11px; line-height: 1.35; }
+/* A confirmation of an operation with an icon carries it left of the words (OperationIcon.vue). */
+.queue-detail-action-confirm button.has-icon { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.queue-detail-action-confirm button.is-danger:not(:disabled) { color: var(--queue-red) !important; }
+.queue-detail-action-confirm button:disabled { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
 .queue-detail-action-title { display: block; margin-top: 13px; font-size: 12px; font-weight: 620; }
+.queue-detail-log-row { display: flex; justify-content: flex-end; }
+.queue-detail-log-link { display: flex; min-height: 44px; padding: 0 2px; align-items: center; gap: 5px; border: 0; color: var(--queue-blue); background: none; cursor: pointer; font: inherit; font-size: 11px; font-weight: 570; }
 .queue-detail-action-detail, .queue-detail-action-note { margin: 7px 0 0; color: var(--queue-secondary); font-size: 10px; line-height: 1.6; }
 .queue-detail-action-note { color: var(--queue-orange); }
 .queue-detail-pair-passing { margin: 7px 0 6px; }

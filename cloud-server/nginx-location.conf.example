@@ -138,3 +138,10 @@ location = /queue-api-healthz {
     proxy_pass http://127.0.0.1:8081/healthz;
     proxy_set_header Host $host;
 }
+
+# Keep signed APKs outside the public-site dist deployment.
+location ^~ /terminal-updates/ {
+    root /var/www/queue-site;
+    try_files $uri =404;
+    add_header Cache-Control "no-store" always;
+}

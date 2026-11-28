@@ -379,6 +379,41 @@ class PairedArrangementAnnouncementTest {
     }
 
     @Test
+    fun aPausedPreviewIsStillShownWhereItWouldGo() {
+        var state = scenario(elapsedOnA = 6, elapsedOnB = 21)
+        state = refresh(state, atMinute = 0).state
+        assertEquals(start, state.pairedArrangements[9]?.previewPausedAtMillis)
+
+        // Nothing is arranged while the count is paused, so the plain forecast keeps 9 at A...
+        assertEquals("A", PairedMachineForecast.forecast(state, policy, durations, start).firstTurns[9]?.machineId)
+        // ...but the screens keep its preview at B, marked as paused (maintainer, 2026-11-28).
+        val shown = PairedMachineForecast.displayForecast(state, policy, durations, start)
+        assertEquals("B", shown.firstTurns[9]?.machineId)
+        assertEquals(setOf(9), PairedMachineForecast.displayQueue(state, policy, "B", shown).second)
+        // The record, and so the rules, are untouched.
+        assertEquals(start, state.pairedArrangements[9]?.previewPausedAtMillis)
+        assertEquals(start, state.previewSince(9))
+    }
+
+    @Test
+    fun aRegistrationThatMayMoveAtAnyMomentStandsAloneOnItsOwnMachine() {
+        // 1.0.0 list item 11 (2026-11-28): only once the rules allow the move.
+        var state = scenario(elapsedOnA = 6, elapsedOnB = 0)
+        state = refresh(state, atMinute = 0).state
+        assertEquals(start, state.previewSince(9))
+
+        val early = PairedMachineForecast.displayForecast(state, policy, durations, start + 11 * minute)
+        assertTrue(early.standAloneKeys.isEmpty())
+
+        val due = PairedMachineForecast.displayForecast(state, policy, durations, start + 12 * minute)
+        assertEquals(setOf(9), due.standAloneKeys)
+        assertEquals(setOf(9), PairedMachineForecast.displayQueue(state, policy, "A", due).first.displayStandAloneKeys)
+        assertTrue(PairedMachineForecast.displayQueue(state, policy, "B", due).first.displayStandAloneKeys.isEmpty())
+        // The queue the engine keeps is untouched.
+        assertTrue(state.queue("A")!!.displayStandAloneKeys.isEmpty())
+    }
+
+    @Test
     fun emptyMachineAlsoWaitsForTheAnnouncementEvenForANewRegistration() {
         var state = QueueEngine.settlePairedMachines(
             QueueEngineState(

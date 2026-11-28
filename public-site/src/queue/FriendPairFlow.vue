@@ -1,6 +1,7 @@
 <script setup>
 import { ChevronRight } from '@lucide/vue'
 import { computed, ref } from 'vue'
+import OperationIcon from './OperationIcon.vue'
 import SoloPassTickBox from './SoloPassTickBox.vue'
 import { FRIEND_PAIR_TEXT } from './queueActionAvailability.js'
 
@@ -106,6 +107,7 @@ function confirm() {
         <button type="button" :disabled="disabled" @click="backToList">返回</button>
         <button v-if="!selectionChanged" type="button" class="primary" :class="{ 'is-unavailable': !consent }"
           :aria-disabled="consent ? 'false' : 'true'" :disabled="disabled" @click="confirm">
+          <OperationIcon name="form-pair" :size="14" />
           {{ FRIEND_PAIR_TEXT.confirm }}
         </button>
       </div>
@@ -154,7 +156,7 @@ button.friend-pair-row:disabled, .friend-pair-row.is-unavailable { cursor: defau
   min-height: 42px; padding: 0 9px; border: 0; border-radius: 7px; cursor: pointer; font-size: 10px; font-weight: 620;
   color: var(--queue-text, #1d1d1f); background: var(--queue-position, var(--queue-soft, #f5f5f7));
 }
-.friend-pair-actions button.primary { color: #fff; background: var(--queue-blue, #007aff); }
+.friend-pair-actions button.primary { display: flex; align-items: center; justify-content: center; gap: 6px; color: #fff; background: var(--queue-blue, #007aff); }
 .friend-pair-actions button.primary.is-unavailable, .friend-pair-actions button:disabled {
   color: var(--queue-tertiary, #8e8e93); background: var(--queue-disabled, #e8e8ed);
 }

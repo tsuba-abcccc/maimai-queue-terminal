@@ -407,10 +407,14 @@ internal fun RegistrationApp() {
             token = initialQueueRuleSettings.queueSyncToken
         )
     }
-    var cloudSyncStatus by remember(
-        queueStatePublisher.isConfigured,
-        initialQueueRuleSettings.websiteSyncEnabled
-    ) {
+    // One holder for the whole run: [cloudSyncController] below is created once and keeps
+    // writing into the holder it was given. This used to be keyed on whether the publisher was
+    // configured; connecting a new terminal flipped that key, the screen read a fresh holder that
+    // stayed at 同步已关闭 while the controller reported into the old one, and only a restart
+    // showed the sync (maintainer's P2: “新终端接入机厅要重启一次App才能正常同步”). Every
+    // change after the start goes through the controller (setEnabled reports 同步已关闭,
+    // 未配置 or connected).
+    var cloudSyncStatus by remember {
         mutableStateOf(
             QueueCloudSyncStatus(
                 phase = when {
@@ -513,6 +517,7 @@ internal fun RegistrationApp() {
     var playerProfileSearch by remember { mutableStateOf("") }
     var playerProfileSort by remember { mutableStateOf(ProfileSortMode.RECOMMENDED) }
     var selectedPlayerProfileId by remember { mutableStateOf<String?>(null) }
+    var joiningFromProfileLibrary by remember { mutableStateOf(false) }
     var editingPlayerProfileId by remember { mutableStateOf<String?>(null) }
     var profileNicknameDraft by remember { mutableStateOf("") }
     var profileGenderDraft by remember { mutableStateOf(PlayerGender.UNDISCLOSED) }
@@ -563,8 +568,8 @@ internal fun RegistrationApp() {
     var passingExplanationShownProfileIds by remember { mutableStateOf(emptySet<String>()) }
     // The answer given while a fixed pair is being formed; never ticked in advance.
     var friendPairAllowsPassing by remember { mutableStateOf(false) }
-    // Machine labels (the registration's machine, the machine showing the preview).
-    var pairedPreviewExplanation by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // The grey preview whose dialog is open: the machine showing it, and the registration's key.
+    var pairedPreviewTarget by remember { mutableStateOf<Pair<MachineId, Int>?>(null) }
     var playerProfileContext by remember { mutableStateOf(PlayerProfileContext.JOIN_QUEUE) }
     var playerProfileEditorReturnScreen by remember { mutableStateOf(Screen.PLAYER_LIBRARY) }
     var claimPreferenceMismatchProfileId by remember { mutableStateOf<String?>(null) }
@@ -1364,12 +1369,16 @@ internal fun RegistrationApp() {
             )
         }
 
-    /** Where and when each registration of a paired machine is expected to play first. */
+    /**
+     * Where and when each registration of a paired machine is expected to play first, as the
+     * screen shows it: a preview whose count is paused stays where it would go
+     * (PairedMachineForecast.displayForecast).
+     */
     fun pairedMachineForecast(nowMillis: Long): PairedMachineForecast.Result =
         if (queueRuleSettings.activeMachinePairs.isEmpty()) {
             PairedMachineForecast.EMPTY
         } else {
-            PairedMachineForecast.forecast(
+            PairedMachineForecast.displayForecast(
                 state = currentQueueEngineState(),
                 policy = currentQueueEnginePolicy(),
                 durations = pairedForecastDurations(),
@@ -2722,7 +2731,7 @@ internal fun RegistrationApp() {
                 state = state,
                 policy = policy,
                 machineId = machineId.name,
-                forecast = PairedMachineForecast.forecast(state, policy, pairedForecastDurations(), System.currentTimeMillis())
+                forecast = PairedMachineForecast.displayForecast(state, policy, pairedForecastDurations(), System.currentTimeMillis())
             ).first
         } else {
             queue
@@ -3276,11 +3285,38 @@ internal fun RegistrationApp() {
 
     fun openPlayerLibrary(context: PlayerProfileContext) {
         playerProfileContext = context
+        joiningFromProfileLibrary = false
         temporarySelected = false
         playerProfileSearch = ""
         selectedPlayerProfileId = null
         coroutineScope.launch { playerProfileListState.scrollToItem(0) }
         screen = Screen.PLAYER_LIBRARY
+    }
+
+    fun onRemotePlayerProfileDeleted(profile: PlayerProfile) {
+        playerProfiles = playerProfiles.filterNot { it.id == profile.id }
+        appendAuditLog(createPlayerProfileDeletionAuditLog(profile))
+        if (selectedPlayerProfileId != profile.id && editingPlayerProfileId != profile.id) return
+
+        selectedPlayerProfileId = null
+        editingPlayerProfileId = null
+        if (
+            screen == Screen.PLAYER_PROFILE_DETAIL ||
+            screen == Screen.PLAYER_PROFILE_EDITOR ||
+            (screen == Screen.MACHINE && joiningFromProfileLibrary)
+        ) {
+            if (joiningFromProfileLibrary) {
+                selectedMachine = null
+                openPlayerLibrary(PlayerProfileContext.BROWSE)
+            } else {
+                screen = Screen.PLAYER_LIBRARY
+            }
+            Toast.makeText(
+                context,
+                panguSpacing("这份玩家资料已被管理后台删除。"),
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     fun removeStagedFriendPairRegistration(
@@ -4014,7 +4050,13 @@ internal fun RegistrationApp() {
         )
     }
 
-    fun continueRegistrationStart(batch: Boolean) {
+    fun continueRegistrationStart(batch: Boolean, libraryProfileId: String? = null) {
+        if (libraryProfileId != null) {
+            val profile = playerProfiles.firstOrNull { it.id == libraryProfileId } ?: return
+            if (playerProfileAlreadyRegistered(profile)) return
+        }
+        joiningFromProfileLibrary = libraryProfileId != null
+        selectedPlayerProfileId = libraryProfileId
         isBatchFlow = batch
         batchFromJoinFlow = false
         selectedMachine = null
@@ -4026,6 +4068,7 @@ internal fun RegistrationApp() {
     }
 
     fun continueRegistrationForMachine(machineId: MachineId) {
+        joiningFromProfileLibrary = false
         isBatchFlow = false
         batchFromJoinFlow = false
         selectedMachine = machineId
@@ -4129,6 +4172,17 @@ internal fun RegistrationApp() {
 
     fun continueSelectedRegistrationMachine(machineId: MachineId) {
         selectedMachine = machineId
+        if (joiningFromProfileLibrary) {
+            val profile = playerProfiles.firstOrNull { it.id == selectedPlayerProfileId }
+            if (profile == null) {
+                selectedMachine = null
+                openPlayerLibrary(PlayerProfileContext.BROWSE)
+            } else {
+                playerProfileContext = PlayerProfileContext.JOIN_QUEUE
+                openPlayerProfile(profile)
+            }
+            return
+        }
         joinAlsoQueuesAtPairedMachine = false
         joinAllowsPassing = false
         selectedPreference = if (
@@ -4150,9 +4204,10 @@ internal fun RegistrationApp() {
         val machine = machineId?.let { id -> configuredMachines.firstOrNull { it.machineId == id } }
         val singlePlayer = machineId?.let { queueRuleSettings.machineConfiguration(it).capacity == 1 } == true
         val profilePath = page == JoinFlowPage.PROFILE || page == JoinFlowPage.CONFIRM
+        val currentStep = if (joiningFromProfileLibrary && page == JoinFlowPage.CONFIRM) 1 else page.index
         fun state(index: Int) = when {
-            index < page.index -> FlowStepState.DONE
-            index == page.index -> FlowStepState.CURRENT
+            index < currentStep -> FlowStepState.DONE
+            index == currentStep -> FlowStepState.CURRENT
             else -> FlowStepState.PENDING
         }
         fun preferenceLabel(preference: PlayPreference?) = when (preference) {
@@ -4169,6 +4224,17 @@ internal fun RegistrationApp() {
                     onEdit = { screen = Screen.MACHINE }
                 )
             )
+            if (joiningFromProfileLibrary) {
+                add(
+                    FlowStep(
+                        "确认加入",
+                        playerProfiles.firstOrNull { it.id == selectedPlayerProfileId }?.nickname,
+                        state(1),
+                        placeholder = "请核对"
+                    )
+                )
+                return@buildList
+            }
             add(
                 FlowStep(
                     "登记方式",
@@ -4369,7 +4435,7 @@ internal fun RegistrationApp() {
         )
     }
 
-    fun beginRegistration(batch: Boolean) {
+    fun beginRegistration(batch: Boolean, libraryProfileId: String? = null) {
         if (
             reorderSession != null ||
             !acceptingNewRegistrations
@@ -4386,11 +4452,12 @@ internal fun RegistrationApp() {
             joinClosingWarningRequest = JoinClosingWarningRequest(
                 requestedMachineId = null,
                 lateMachineIds = lateMachines,
-                joinableMachineIds = joinableMachines
+                joinableMachineIds = joinableMachines,
+                libraryProfileId = libraryProfileId
             )
             return
         }
-        continueRegistrationStart(batch)
+        continueRegistrationStart(batch, libraryProfileId)
     }
 
     fun beginRegistrationForMachine(machineId: MachineId) {
@@ -4687,6 +4754,7 @@ internal fun RegistrationApp() {
                 Screen.PLAYER_PROFILE_EDITOR
             )
         if (ordinaryJoinFlow || profileJoinFlow) {
+            joiningFromProfileLibrary = false
             selectedMachine = null
             selectedPlayerProfileId = null
             screen = Screen.HOME
@@ -4874,6 +4942,121 @@ internal fun RegistrationApp() {
             detail = detail,
             resultRegistrationId = resultRegistrationId
         )
+
+        suspend fun applyRemotePlayerProfileUpdate(command: PlayerProfileUpdateCommand) {
+            if (
+                command.source != RemoteQueueOperationSource.MANAGEMENT_APP &&
+                !queueRuleSettings.oneBotSyncEnabled
+            ) {
+                val detail = "现场终端已关闭 QQ Bot 联动。"
+                if (!persistTerminalCommandReceipt(
+                        TerminalCommandReceipt(
+                            commandId = command.commandId,
+                            applied = false,
+                            detail = detail
+                        )
+                    )
+                ) {
+                    localWriteFailureDetail =
+                        "远程命令结果暂时无法写入本机，应用将继续重试。"
+                    localWriteFailureAtMillis = System.currentTimeMillis()
+                    return
+                }
+                completeRemoteCommand(
+                    command.commandId,
+                    applied = false,
+                    detail = detail
+                )
+                return
+            }
+            when (val result = playerProfilePersistence.processCommand(
+                command = command,
+                currentProfiles = { playerProfiles },
+                nicknameConflictsWithQueue =
+                    ::playerProfileNicknameConflictsWithQueue,
+                onPersisted = { profile ->
+                    applyPlayerProfileToState(
+                        profile,
+                        source = command.source.auditLogSource
+                    )
+                }
+            )) {
+                is PlayerProfileCommandPersistenceResult.Applied -> {
+                    val detail = "玩家资料已由终端更新。"
+                    if (!persistTerminalCommandReceipt(
+                            TerminalCommandReceipt(
+                                commandId = command.commandId,
+                                applied = true,
+                                detail = detail
+                            )
+                        )
+                    ) {
+                        localWriteFailureDetail =
+                            "玩家资料命令的执行结果暂时无法写入本机，应用将继续重试。"
+                        localWriteFailureAtMillis = System.currentTimeMillis()
+                        return
+                    }
+                    localWriteFailureDetail = null
+                    completeRemoteCommand(
+                        command.commandId,
+                        applied = true,
+                        detail = detail
+                    )
+                }
+
+                PlayerProfileCommandPersistenceResult.AlreadyApplied -> {
+                    val detail = "玩家资料已与提交的内容一致，无需修改。"
+                    if (!persistTerminalCommandReceipt(
+                            TerminalCommandReceipt(
+                                commandId = command.commandId,
+                                applied = true,
+                                detail = detail
+                            )
+                        )
+                    ) {
+                        localWriteFailureDetail =
+                            "玩家资料命令的执行结果暂时无法写入本机，应用将继续重试。"
+                        localWriteFailureAtMillis = System.currentTimeMillis()
+                        return
+                    }
+                    localWriteFailureDetail = null
+                    completeRemoteCommand(
+                        command.commandId,
+                        applied = true,
+                        detail = detail
+                    )
+                }
+
+                is PlayerProfileCommandPersistenceResult.Rejected -> {
+                    if (!persistTerminalCommandReceipt(
+                            TerminalCommandReceipt(
+                                commandId = command.commandId,
+                                applied = false,
+                                detail = result.detail
+                            )
+                        )
+                    ) {
+                        localWriteFailureDetail =
+                            "玩家资料命令的处理结果暂时无法写入本机，应用将继续重试。"
+                        localWriteFailureAtMillis = System.currentTimeMillis()
+                        return
+                    }
+                    localWriteFailureDetail = null
+                    completeRemoteCommand(
+                        command.commandId,
+                        applied = false,
+                        detail = result.detail
+                    )
+                }
+
+                PlayerProfileCommandPersistenceResult.PersistenceFailed -> {
+                    localWriteFailureDetail =
+                        "玩家资料暂时无法写入本机，应用将继续重试。"
+                    localWriteFailureAtMillis = System.currentTimeMillis()
+                }
+            }
+        }
+
         while (true) {
             if (
                 playerProfilesLoaded &&
@@ -5165,119 +5348,7 @@ internal fun RegistrationApp() {
                                 )
                             }
 
-                            is PlayerProfileUpdateCommand -> {
-                                if (
-                                    command.source != RemoteQueueOperationSource.MANAGEMENT_APP &&
-                                    !queueRuleSettings.oneBotSyncEnabled
-                                ) {
-                                    val detail = "现场终端已关闭 QQ Bot 联动。"
-                                    if (!persistTerminalCommandReceipt(
-                                            TerminalCommandReceipt(
-                                                commandId = command.commandId,
-                                                applied = false,
-                                                detail = detail
-                                            )
-                                        )
-                                    ) {
-                                        localWriteFailureDetail =
-                                            "远程命令结果暂时无法写入本机，应用将继续重试。"
-                                        localWriteFailureAtMillis = System.currentTimeMillis()
-                                        continue
-                                    }
-                                    completeRemoteCommand(
-                                        command.commandId,
-                                        applied = false,
-                                        detail = detail
-                                    )
-                                    continue
-                                }
-                                when (val result = playerProfilePersistence.processCommand(
-                                    command = command,
-                                    currentProfiles = { playerProfiles },
-                                    nicknameConflictsWithQueue =
-                                        ::playerProfileNicknameConflictsWithQueue,
-                                    onPersisted = { profile ->
-                                        applyPlayerProfileToState(
-                                            profile,
-                                            source = command.source.auditLogSource
-                                        )
-                                    }
-                                )) {
-                                    is PlayerProfileCommandPersistenceResult.Applied -> {
-                                        val detail = "玩家资料已由终端更新。"
-                                        if (!persistTerminalCommandReceipt(
-                                                TerminalCommandReceipt(
-                                                    commandId = command.commandId,
-                                                    applied = true,
-                                                    detail = detail
-                                                )
-                                            )
-                                        ) {
-                                            localWriteFailureDetail =
-                                                "玩家资料命令的执行结果暂时无法写入本机，应用将继续重试。"
-                                            localWriteFailureAtMillis = System.currentTimeMillis()
-                                            continue
-                                        }
-                                        localWriteFailureDetail = null
-                                        completeRemoteCommand(
-                                            command.commandId,
-                                            applied = true,
-                                            detail = detail
-                                        )
-                                    }
-
-                                    PlayerProfileCommandPersistenceResult.AlreadyApplied -> {
-                                        val detail = "玩家资料已与提交的内容一致，无需修改。"
-                                        if (!persistTerminalCommandReceipt(
-                                                TerminalCommandReceipt(
-                                                    commandId = command.commandId,
-                                                    applied = true,
-                                                    detail = detail
-                                                )
-                                            )
-                                        ) {
-                                            localWriteFailureDetail =
-                                                "玩家资料命令的执行结果暂时无法写入本机，应用将继续重试。"
-                                            localWriteFailureAtMillis = System.currentTimeMillis()
-                                            continue
-                                        }
-                                        localWriteFailureDetail = null
-                                        completeRemoteCommand(
-                                            command.commandId,
-                                            applied = true,
-                                            detail = detail
-                                        )
-                                    }
-
-                                    is PlayerProfileCommandPersistenceResult.Rejected -> {
-                                        if (!persistTerminalCommandReceipt(
-                                                TerminalCommandReceipt(
-                                                    commandId = command.commandId,
-                                                    applied = false,
-                                                    detail = result.detail
-                                                )
-                                            )
-                                        ) {
-                                            localWriteFailureDetail =
-                                                "玩家资料命令的处理结果暂时无法写入本机，应用将继续重试。"
-                                            localWriteFailureAtMillis = System.currentTimeMillis()
-                                            continue
-                                        }
-                                        localWriteFailureDetail = null
-                                        completeRemoteCommand(
-                                            command.commandId,
-                                            applied = false,
-                                            detail = result.detail
-                                        )
-                                    }
-
-                                    PlayerProfileCommandPersistenceResult.PersistenceFailed -> {
-                                        localWriteFailureDetail =
-                                            "玩家资料暂时无法写入本机，应用将继续重试。"
-                                        localWriteFailureAtMillis = System.currentTimeMillis()
-                                    }
-                                }
-                            }
+                            is PlayerProfileUpdateCommand -> applyRemotePlayerProfileUpdate(command)
 
                             is PlayerProfileDeleteCommand -> {
                                 val outcome = processPlayerProfileDeleteCommand(
@@ -5291,31 +5362,7 @@ internal fun RegistrationApp() {
                                         completeRemoteCommand(id, applied, detail)
                                     }
                                 )
-                                outcome.deletedProfile?.let { deletedProfile ->
-                                    playerProfiles = playerProfiles.filterNot {
-                                        it.id == command.profileId
-                                    }
-                                    appendAuditLog(createPlayerProfileDeletionAuditLog(deletedProfile))
-                                    // Only what shows the deleted profile. Resetting whatever
-                                    // was open turned another player's editor into "create",
-                                    // which then refused their own nickname and QQ as taken
-                                    // (review 2026-11-27).
-                                    val showsDeletedProfile =
-                                        selectedPlayerProfileId == command.profileId ||
-                                            editingPlayerProfileId == command.profileId
-                                    if (showsDeletedProfile) {
-                                        selectedPlayerProfileId = null
-                                        editingPlayerProfileId = null
-                                        if (screen == Screen.PLAYER_PROFILE_DETAIL || screen == Screen.PLAYER_PROFILE_EDITOR) {
-                                            screen = Screen.PLAYER_LIBRARY
-                                            Toast.makeText(
-                                                context,
-                                                panguSpacing("这份玩家资料已被管理后台删除。"),
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        }
-                                    }
-                                }
+                                outcome.deletedProfile?.let(::onRemotePlayerProfileDeleted)
                                 if (outcome.persistenceFailed) {
                                     localWriteFailureDetail = outcome.detail
                                     localWriteFailureAtMillis = System.currentTimeMillis()
@@ -5996,9 +6043,10 @@ internal fun RegistrationApp() {
         playerAccountBindingProfileId = null
         pairedMachineQueueIntroduction = null
         passingIntroduction = null
-        pairedPreviewExplanation = null
+        pairedPreviewTarget = null
         cloudSyncInfoVisible = false
         selectedPlayerProfileId = null
+        joiningFromProfileLibrary = false
         playerProfileContext = PlayerProfileContext.JOIN_QUEUE
         editingPlayerProfileId = null
         profileJoinPreference = null
@@ -6103,7 +6151,7 @@ internal fun RegistrationApp() {
         playerAccountBindingFailureDetail != null ||
         pairedMachineQueueIntroduction != null ||
         passingIntroduction != null ||
-        pairedPreviewExplanation != null ||
+        pairedPreviewTarget != null ||
         cloudSyncInfoVisible ||
         botFriendPromptQq != null ||
         incompleteCheckInProfileId != null ||
@@ -6305,7 +6353,10 @@ internal fun RegistrationApp() {
         Box(Modifier.fillMaxSize()) {
             CompositionLocalProvider(
                 LocalGlobalDragOverlayController provides globalDragOverlayController,
-                LocalWaitEstimatesPending provides waitEstimatesPending
+                LocalWaitEstimatesPending provides waitEstimatesPending,
+                LocalPausedPairedPreviewKeys provides pairedArrangements
+                    .filterValues { it.previewSinceMillis != null && it.previewPausedAtMillis != null }
+                    .keys
             ) {
                 val activeReorder = reorderSession
                 if (activeReorder?.explicitEditMode == true) {
@@ -6403,10 +6454,9 @@ internal fun RegistrationApp() {
                                     )
                                 }
                             },
-                            onPairedPreviewClick = { machineId, _ ->
-                                queueRuleSettings.pairedMachine(machineId)?.let { homeMachineId ->
-                                    pairedPreviewExplanation = configuredMachineName(homeMachineId) to
-                                        configuredMachineName(machineId)
+                            onPairedPreviewClick = { machineId, registration ->
+                                if (queueRuleSettings.pairedMachine(machineId) != null) {
+                                    pairedPreviewTarget = machineId to registration.key
                                 }
                             },
                             machines = configuredMachines,
@@ -6602,7 +6652,16 @@ internal fun RegistrationApp() {
                             batch = isBatchFlow,
                             summary = if (isBatchFlow) batchFlowSummary(0) else joinFlowSummary(JoinFlowPage.MACHINE),
                             newRegistrationWaits = homeNewRegistrationWaits,
-                            onBack = { screen = Screen.HOME },
+                            onBack = {
+                                if (joiningFromProfileLibrary) {
+                                    joiningFromProfileLibrary = false
+                                    selectedMachine = null
+                                    playerProfileContext = PlayerProfileContext.BROWSE
+                                    screen = Screen.PLAYER_PROFILE_DETAIL
+                                } else {
+                                    screen = Screen.HOME
+                                }
+                            },
                             onSelect = ::selectRegistrationMachine
                         )
 
@@ -6866,6 +6925,17 @@ internal fun RegistrationApp() {
                                         } else {
                                             "当前没有登记"
                                         },
+                                        joinDisabledReason = when {
+                                            registration != null ->
+                                                "这名玩家已经有一份有效登记，不能重复加入。"
+                                            !registrationOpen ->
+                                                "当前未使用登记排队，请按照现场顺序排队。"
+                                            !acceptingNewRegistrations ->
+                                                "闭店收尾期间不再接收新的排队登记。"
+                                            joinableMachineIds().isEmpty() ->
+                                                "所有机台当前都不能接收新的登记。"
+                                            else -> null
+                                        },
                                         webAccountBindingEnabled = cloudSyncAvailable &&
                                             queueRuleSettings.websiteSyncEnabled &&
                                             queueCommandClient.isConfigured &&
@@ -6889,6 +6959,7 @@ internal fun RegistrationApp() {
                                             openEditPlayerProfile(profile, Screen.PLAYER_PROFILE_DETAIL)
                                         },
                                         onBindWebAccount = { requestPlayerAccountBinding(profile) },
+                                        onJoin = { beginRegistration(batch = false, libraryProfileId = profile.id) },
                                         onBack = { screen = Screen.PLAYER_LIBRARY }
                                     )
                                 }
@@ -6986,7 +7057,10 @@ internal fun RegistrationApp() {
                                         profile?.let(::requestPlayerAccountBinding)
                                     },
                                     onComplete = ::completePlayerProfileRegistration,
-                                    onBack = { screen = Screen.PLAYER_LIBRARY }
+                                    returnLabel = if (joiningFromProfileLibrary) "返回选择机台" else "返回玩家资料库",
+                                    onBack = {
+                                        screen = if (joiningFromProfileLibrary) Screen.MACHINE else Screen.PLAYER_LIBRARY
+                                    }
                                 )
                             }
                         }
@@ -7122,7 +7196,12 @@ internal fun RegistrationApp() {
                     if (registration != null) {
                         val currentPlayer = queue.playing.singleOrNull()
                         val playArrangement = registrationPlayArrangement(
-                            queue = queue,
+                            // Grouped as the home screen shows it: a registration that may be
+                            // moved at any moment stands alone, so nobody is told they will play
+                            // with it (1.0.0 list item 11).
+                            queue = queue.copy(
+                                displayStandAloneKeys = shownQueue(selection.machineId).first.displayStandAloneKeys
+                            ),
                             registrationKey = registration.key,
                             includeCommonPlayPreview =
                                 queueRuleSettings.showCommonPlayPreview &&
@@ -7166,7 +7245,7 @@ internal fun RegistrationApp() {
                             } -> "其他机台当前都不能接收这份登记。"
                             else -> null
                         }
-                        // The registration's wait as its position shows it; none while it plays,
+                        // The registration's own wait; none while it plays,
                         // is away, or its machine is stopped.
                         val registrationWait = if (
                             playArrangement?.isPlayingPosition == true ||
@@ -7236,6 +7315,13 @@ internal fun RegistrationApp() {
                             transferUnavailableReason = transferUnavailableReason,
                             canEditPlayerProfile = linkedPlayerProfile != null,
                             mode = registrationActionMode,
+                            logLines = if (registrationActionMode == RegistrationActionMode.LOG) {
+                                registrationLogLines(auditLogs, queueId, registration, nowMillis)
+                            } else {
+                                emptyList()
+                            },
+                            onShowLog = { registrationActionMode = RegistrationActionMode.LOG },
+                            onBackFromLog = { registrationActionMode = RegistrationActionMode.ACTIONS },
                             renameDraft = renameDraft,
                             renameAlreadyExists = renameDraft.isNotBlank() &&
                                 idAlreadyExists(renameDraft, registration.key),
@@ -8129,7 +8215,10 @@ internal fun RegistrationApp() {
                                     closingWarningAcknowledgedMachineIds + request.lateMachineIds
                                 when {
                                     request.requestedMachineId == null ->
-                                        continueRegistrationStart(batch = false)
+                                        continueRegistrationStart(
+                                            batch = false,
+                                            libraryProfileId = request.libraryProfileId
+                                        )
                                     request.continueFromMachineSelection ->
                                         continueSelectedRegistrationMachine(request.requestedMachineId)
                                     statusFor(request.requestedMachineId).isOperational &&
@@ -8141,23 +8230,86 @@ internal fun RegistrationApp() {
                     )
                 }
 
-                pairedPreviewExplanation?.let { (homeMachineLabel, previewMachineLabel) ->
-                    ModalSurface({ pairedPreviewExplanation = null }, width = 480.dp) {
-                        Text(
-                            PAIRED_MACHINE_PREVIEW_TITLE,
-                            color = PrimaryText,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.SemiBold
+                pairedPreviewTarget?.let { (previewMachineId, registrationKey) ->
+                    val homeMachineId = queueRuleSettings.pairedMachine(previewMachineId)
+                    val homeQueue = homeMachineId?.let(::queueFor)
+                    val registration = homeQueue?.waiting?.firstOrNull { it.key == registrationKey }
+                    val previewPosition = homeMachineId?.let { pairedPreviewPosition(it, registrationKey) }
+                    val homePosition = homeMachineId?.let {
+                        shownQueue(it).first.registrationPositionName(it, registrationKey)
+                    }
+                    if (
+                        homeMachineId == null || homeQueue == null || registration == null ||
+                        previewPosition == null || homePosition == null
+                    ) {
+                        // The preview is gone (the order changed, or the registration has been
+                        // moved): so is its dialog.
+                        LaunchedEffect(Unit) { pairedPreviewTarget = null }
+                    } else {
+                        val homePositions = homeQueue.waitingProjection().positions.map { position ->
+                            position.registrations.mapTo(mutableSetOf()) { it.key }
+                        }
+                        val waits = pairedPreviewWaits(
+                            home = shownWaitHere(waitEstimates, homePositions, registrationKey),
+                            destination = shownPositionWait(waitEstimates, homePositions, setOf(registrationKey)),
+                            pending = waitEstimatesPending
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            pairedMachinePreviewExplanation(homeMachineLabel, previewMachineLabel),
-                            color = SecondaryText,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp
+                        val partner = shownQueue(previewMachineId).first.waitingProjection().positions
+                            .firstOrNull { position -> position.registrations.any { it.key == registrationKey } }
+                            ?.registrations?.firstOrNull { it.key != registrationKey }
+                        val since = pairedArrangements[registrationKey]?.previewSinceMillis
+                        val pausedAt = pairedArrangements[registrationKey]?.previewPausedAtMillis
+                        val leadMillis = currentQueueEnginePolicy().pairedArrangementRules?.leadMillis
+                            ?: (PAIRED_MACHINE_ARRANGEMENT_LEAD_MINUTES * 60_000L)
+                        val notBefore = QueueEngine.pairedArrangementOutlook(
+                            currentQueueEngineState(),
+                            currentQueueEnginePolicy(),
+                            registrationKey
+                        )?.notBeforeMillis
+                        val announcement = when {
+                            since == null -> null
+                            notBefore == null -> PairedMachineArrangementAnnouncement.Held
+                            notBefore <= nowMillis -> PairedMachineArrangementAnnouncement.AnyMoment
+                            else -> PairedMachineArrangementAnnouncement.NotBefore(formatClockTime(notBefore))
+                        }
+                        val previewMachineName = configuredMachineName(previewMachineId)
+                        PairedPreviewDialog(
+                            title = registration.displayId,
+                            intro = pairedPreviewIntro(configuredMachineName(homeMachineId), previewMachineName),
+                            homePosition = homePosition,
+                            homeLines = listOfNotNull(configuredMachineName(homeMachineId), waits.home),
+                            destinationPosition = "位置 $previewPosition",
+                            destinationLines = listOfNotNull(
+                                previewMachineName,
+                                waits.destination,
+                                partner?.let { pairedPreviewPartnerLine(it.displayId) }
+                            ),
+                            moveSentence = pairedPreviewMoveSentence(previewPosition, announcement),
+                            // Empty before the preview is timed; stopped, in grey, while paused.
+                            progress = when {
+                                since == null -> 0f
+                                notBefore == null -> pairedPreviewProgress(
+                                    since,
+                                    since + leadMillis,
+                                    pausedAt ?: nowMillis
+                                )
+                                else -> pairedPreviewProgress(since, notBefore, nowMillis)
+                            },
+                            paused = since != null && notBefore == null,
+                            startLabel = pairedPreviewStartLabel(since?.let(::formatClockTime)),
+                            endLabel = when {
+                                since == null -> null
+                                notBefore == null -> PAIRED_PREVIEW_PAUSED_END_LABEL
+                                else -> formatClockTime(notBefore)
+                            },
+                            footnote = pairedPreviewFootnote(previewMachineName),
+                            onOpenRegistration = {
+                                pairedPreviewTarget = null
+                                endInlineReorder(homeMachineId)
+                                openRegistration(homeMachineId, registrationKey)
+                            },
+                            onDismiss = { pairedPreviewTarget = null }
                         )
-                        Spacer(Modifier.height(18.dp))
-                        PrimaryButton("我知道了", { pairedPreviewExplanation = null }, Modifier.fillMaxWidth())
                     }
                 }
                 passingIntroduction?.let { (fixedPair, countsDown) ->
@@ -8312,6 +8464,7 @@ internal fun RegistrationApp() {
 
                 if (appDetailsVisible) {
                     AppDetailsDialog(
+                        queueSyncEndpoint = queueRuleSettings.queueSyncEndpoint,
                         cloudSyncStatus = displayedCloudSyncStatus.takeIf { cloudSyncAvailable },
                         syncSummary = if (!cloudSyncAvailable) {
                             null
@@ -9349,6 +9502,7 @@ internal fun RegistrationApp() {
                             },
                             notice = "只有玩家本人可以退出排队。即使认为这名玩家已经离开，现场其他玩家也不得代为退出。如果这名玩家轮到时不在现场，现场玩家应点击“这名玩家未到场”，按引导处理这份登记。",
                             confirmText = "确认退出",
+                            icon = OperationIcon.LEAVE_QUEUE,
                             onDismiss = { exitTarget = null },
                             onConfirm = {
                                 if (queueFor(selection.machineId)
@@ -13225,6 +13379,133 @@ private fun HomeBannerTextAction(text: String, onClick: () -> Unit) {
     }
 }
 
+/**
+ * What the grey preview of a registration of the other machine opens (approved mockup,
+ * 2026-11-28: tmp/claude-work/ui-review/arrival-preview-mockup.html, 甲). The registration's
+ * nickname, the place it holds and the place it may go to side by side, when the move may
+ * happen with a bar that fills up to the earliest moment, and the way to its own menu.
+ * [progress] null leaves the bar out; [homeLines] and [destinationLines] are the small lines
+ * under each position.
+ */
+@Composable
+private fun PairedPreviewDialog(
+    title: String,
+    intro: String,
+    homePosition: String,
+    homeLines: List<String>,
+    destinationPosition: String,
+    destinationLines: List<String>,
+    moveSentence: String,
+    progress: Float?,
+    /** The count is paused: the bar stands still in grey. */
+    paused: Boolean = false,
+    startLabel: String,
+    endLabel: String?,
+    footnote: String,
+    onOpenRegistration: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalSurface(onDismiss, width = 520.dp) {
+        Text(
+            title,
+            color = PrimaryText,
+            fontSize = QueueTextSize.DialogTitle,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 28.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(QueueSpacing.S))
+        Text(intro, color = SecondaryText, fontSize = QueueTextSize.Body, lineHeight = 20.sp)
+        Spacer(Modifier.height(QueueSpacing.L))
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(QueueSpacing.M)
+        ) {
+            PairedPreviewPlaceCard(
+                label = PAIRED_PREVIEW_HOME_LABEL,
+                position = homePosition,
+                lines = homeLines,
+                destination = false,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+            PairedPreviewPlaceCard(
+                label = PAIRED_PREVIEW_DESTINATION_LABEL,
+                position = destinationPosition,
+                lines = destinationLines,
+                destination = true,
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+        }
+        Spacer(Modifier.height(QueueSpacing.L))
+        // The header keeps its own 10 below it, as in every menu.
+        MenuSectionHeader(PAIRED_PREVIEW_MOVE_SECTION)
+        Text(
+            moveSentence,
+            color = PairedArrangementNoticeColor,
+            fontSize = QueueTextSize.Body,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 20.sp
+        )
+        if (progress != null) {
+            Spacer(Modifier.height(10.dp))
+            val barShape = RoundedCornerShape(3.dp)
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(barShape).background(DisabledBackground)) {
+                Box(
+                    Modifier.fillMaxWidth(progress).fillMaxHeight().clip(barShape)
+                        .background(if (paused) TertiaryText else SystemBlue)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Text(startLabel, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 16.sp)
+                Spacer(Modifier.weight(1f))
+                endLabel?.let {
+                    Text(it, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 16.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(footnote, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 18.sp)
+        Spacer(Modifier.height(18.dp))
+        SecondaryButton(PAIRED_PREVIEW_OPEN_REGISTRATION, onOpenRegistration, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(QueueSpacing.XS))
+        CancelAction("关闭", onDismiss)
+    }
+}
+
+/** One of the two positions in [PairedPreviewDialog]; the one it may go to is set in blue. */
+@Composable
+private fun PairedPreviewPlaceCard(
+    label: String,
+    position: String,
+    lines: List<String>,
+    destination: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(ControlRadius)
+    Column(
+        modifier.clip(shape)
+            .background(if (destination) JoinCardBackground else PositionBackground)
+            .border(1.dp, if (destination) JoinCardOutlineColor else Separator, shape)
+            .padding(horizontal = 14.dp, vertical = QueueSpacing.M)
+    ) {
+        Text(
+            label,
+            color = if (destination) SystemBlue else SecondaryText,
+            fontSize = QueueTextSize.Caption,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 16.sp
+        )
+        Spacer(Modifier.height(QueueSpacing.XS))
+        Text(position, color = PrimaryText, fontSize = QueueTextSize.CardTitle, fontWeight = FontWeight.Medium, lineHeight = 22.sp)
+        lines.forEach { line ->
+            Spacer(Modifier.height(2.dp))
+            Text(line, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 17.sp)
+        }
+    }
+}
+
 /** The whole text of a banner whose line was cut short. */
 @Composable
 private fun HomeBannerDetailDialog(content: HomeBannerContent, onDismiss: () -> Unit) {
@@ -13261,6 +13542,12 @@ internal const val WAIT_ESTIMATE_PENDING_LABEL = "正在估算"
 
 /** True while the wait estimates are being worked out for a changed queue. */
 private val LocalWaitEstimatesPending = compositionLocalOf { false }
+
+/**
+ * The registrations whose preview at the other machine is paused because a round has run over:
+ * their grey previews say 暂停安排 in place of the play preference (maintainer, 2026-11-28).
+ */
+private val LocalPausedPairedPreviewKeys = compositionLocalOf { emptySet<Int>() }
 
 @Composable
 private fun ClosedHome(
@@ -13489,14 +13776,15 @@ private fun MachineLane(
                     "结束本轮",
                     onFinishRequest,
                     primary = true,
-                    leadingIcon = { color -> RoundAdvanceIcon(color, Modifier.size(18.dp)) }
+                    leadingIcon = { color -> OperationIconImage(OperationIcon.END_ROUND, color, 18.dp) }
                 )
                 queue.waiting.isNotEmpty() ->
                     SmallActionButton(
                         "进入${playingPositionName(machineId)}",
                         onEnterPlaying,
                         enabled = queue.firstAvailableWaitingPositionIndex() != null,
-                        disabledReason = "当前没有可以进入游玩位置的登记。"
+                        disabledReason = "当前没有可以进入游玩位置的登记。",
+                        leadingIcon = { color -> OperationIconImage(OperationIcon.ENTER_PLAYING, color, 18.dp) }
                     )
             }
         }
@@ -15052,13 +15340,17 @@ private fun BoxScope.MachineDropMask(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(
-            if (available) "松开后转至 $machineName" else "不能转至 $machineName",
-            color = if (available) SystemBlue else SecondaryText,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OperationIconImage(OperationIcon.TRANSFER, if (available) SystemBlue else SecondaryText, 22.dp)
+            Spacer(Modifier.width(QueueSpacing.S))
+            Text(
+                if (available) "松开后转至 $machineName" else "不能转至 $machineName",
+                color = if (available) SystemBlue else SecondaryText,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+        }
         unavailableReason?.let { reason ->
             Spacer(Modifier.height(6.dp))
             Text(reason, color = SecondaryText, fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center)
@@ -15210,7 +15502,9 @@ private fun measureQueuePosition(
     pairedArrangementNotices: Map<Int, String>,
     isPlaying: Boolean,
     playingTime: String?,
-    hasWarning: Boolean
+    hasWarning: Boolean,
+    /** Previews whose count is paused: their tiles say 暂停安排. */
+    pausedPreviewKeys: Set<Int> = emptySet()
 ): QueuePositionMeasure {
     val displayedRegistrations = registrations + listOfNotNull(commonPlayPreview)
     fun measuredWidth(text: String, style: TextStyle): Dp = with(density) {
@@ -15237,7 +15531,8 @@ private fun measureQueuePosition(
             commonPlayPreview = isCommonPlayPreview,
             pairedPlacePreview = isPairedPreview,
             pairedArrangementNotice = pairedArrangementNotices[registration.key]
-                ?.takeIf { !isPairedPreview && !isCommonPlayPreview }
+                ?.takeIf { !isPairedPreview && !isCommonPlayPreview },
+            pairedPreviewPaused = isPairedPreview && registration.key in pausedPreviewKeys
         )
         val nicknameLine = measuredWidth(queueDisplayId(registration.displayId), nicknameStyle) +
             6.dp + if (isCommonPlayPreview) 0.dp else arrowWidth
@@ -15336,7 +15631,8 @@ private fun QueuePosition(
         pairedArrangementNotices = pairedArrangementNotices,
         isPlaying = isPlaying,
         playingTime = playingTime,
-        hasWarning = hasWarning
+        hasWarning = hasWarning,
+        pausedPreviewKeys = LocalPausedPairedPreviewKeys.current
     )
     val tileWidths = measure.tileWidths
     val positionWidth = measure.width
@@ -15604,13 +15900,16 @@ private fun registrationTileState(
     registration: Registration,
     commonPlayPreview: Boolean,
     pairedPlacePreview: Boolean,
-    pairedArrangementNotice: String?
+    pairedArrangementNotice: String?,
+    /** A paired-machine preview whose count is paused. */
+    pairedPreviewPaused: Boolean = false
 ): String? {
     val absenceStatus = registrationAbsenceStatusLabel(registration, includeSkippedTurns = false)
     return when {
         commonPlayPreview -> "共同游玩预览"
-        // The small text of a paired-machine preview stays its play preference.
-        pairedPlacePreview -> null
+        // The small text of a paired-machine preview stays its play preference, except while
+        // its count is paused.
+        pairedPlacePreview -> PAIRED_PREVIEW_PAUSED_TILE_STATE.takeIf { pairedPreviewPaused }
         registration.requiresOnSiteCheckIn -> "线上登记·待签到"
         absenceStatus != null -> absenceStatus
         // The coming move matters more at this moment than an earlier no-show.
@@ -15630,9 +15929,15 @@ private fun registrationTileStatus(
     registration: Registration,
     commonPlayPreview: Boolean,
     pairedPlacePreview: Boolean,
-    pairedArrangementNotice: String?
-): String = registrationTileState(registration, commonPlayPreview, pairedPlacePreview, pairedArrangementNotice)
-    ?: registrationTilePreference(registration)
+    pairedArrangementNotice: String?,
+    pairedPreviewPaused: Boolean = false
+): String = registrationTileState(
+    registration,
+    commonPlayPreview,
+    pairedPlacePreview,
+    pairedArrangementNotice,
+    pairedPreviewPaused
+) ?: registrationTilePreference(registration)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -15665,7 +15970,9 @@ private fun RegistrationTile(
         registration,
         commonPlayPreview,
         pairedPlacePreview,
-        pairedArrangementNotice
+        pairedArrangementNotice,
+        pairedPreviewPaused = pairedPlacePreview &&
+            registration.key in LocalPausedPairedPreviewKeys.current
     )
     val showsArrangementNotice = !commonPlayPreview && !pendingCheckIn &&
         absenceStatus == null && pairedArrangementNotice != null
@@ -16217,7 +16524,9 @@ private fun FlowPrimaryButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    disabledReason: String? = null
+    disabledReason: String? = null,
+    /** The operation's icon, when the step ends in a key operation (组成固定组合). */
+    icon: OperationIcon? = null
 ) {
     val context = LocalContext.current
     Box(
@@ -16227,12 +16536,7 @@ private fun FlowPrimaryButton(
             .padding(horizontal = 28.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text,
-            color = if (enabled) Color.White else TertiaryText,
-            fontSize = QueueTextSize.Control,
-            fontWeight = FontWeight.SemiBold
-        )
+        ButtonIconAndText(text, icon, if (enabled) Color.White else TertiaryText, QueueTextSize.Control)
     }
 }
 
@@ -16417,21 +16721,19 @@ private fun WebAccountBindingButton(
     }
 }
 
-/**
- * A player profile opened from the library on its own (More menu, profile-library-mockup.html,
- * approved 2026-11-28): the profile card with 编辑 and 绑定网页账户, and the main facts of the
- * profile. Nothing is joined from here, and profiles are deleted only in the management app.
- */
+/** The profile opened from the More menu, with its current registration and available actions. */
 @Composable
 private fun PlayerProfileBrowseScreen(
     profile: PlayerProfile,
     /** Where the profile's registration waits, such as 左侧·机台 A 的位置 A1, or 当前没有登记. */
     registrationLine: String,
+    joinDisabledReason: String?,
     webAccountBindingEnabled: Boolean,
     webAccountBindingLoading: Boolean,
     webAccountBindingDisabledReason: String,
     onEditProfile: () -> Unit,
     onBindWebAccount: () -> Unit,
+    onJoin: () -> Unit,
     onBack: () -> Unit
 ) {
     StepFlowPage(
@@ -16469,6 +16771,14 @@ private fun PlayerProfileBrowseScreen(
                     profile.canEditOnTerminal -> "已绑定"
                     else -> "已绑定，现场终端不能编辑"
                 }
+            )
+        }
+        FlowActions {
+            FlowPrimaryButton(
+                "使用这份玩家资料加入排队",
+                onJoin,
+                enabled = joinDisabledReason == null,
+                disabledReason = joinDisabledReason
             )
         }
     }
@@ -17059,7 +17369,18 @@ private fun PlayerLibraryScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val displayedProfiles = filterAndSortPlayerProfiles(profiles, searchQuery, sortMode)
+    val matchingProfiles = filterAndSortPlayerProfiles(profiles, searchQuery, sortMode)
+    val queuedLines = if (queuedProfilesOpen) {
+        matchingProfiles.associate { it.id to queuedLine(it) }
+    } else {
+        emptyMap()
+    }
+    val displayedProfiles = if (queuedProfilesOpen) {
+        val (queuedProfiles, otherProfiles) = matchingProfiles.partition { queuedLines[it.id] != null }
+        queuedProfiles + otherProfiles
+    } else {
+        matchingProfiles
+    }
     StepFlowPage(
         summary = summary,
         title = title,
@@ -17129,7 +17450,7 @@ private fun PlayerLibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         row.forEach { profile ->
-                            val profileQueuedLine = queuedLine(profile)
+                            val profileQueuedLine = if (queuedProfilesOpen) queuedLines[profile.id] else queuedLine(profile)
                             PlayerProfileCard(
                                 profile = profile,
                                 needsCompletion = profile.needsCompletionBeforeUse(),
@@ -17814,13 +18135,15 @@ private fun PlayerProfileDetailScreen(
     onEditProfile: () -> Unit,
     onBindWebAccount: () -> Unit,
     onComplete: () -> Unit,
+    returnLabel: String,
     onBack: () -> Unit
 ) {
     if (profile == null) {
         FlowUnavailablePage(
             summary = summary,
             title = "找不到这份玩家资料",
-            subtitle = "资料可能已经发生变化，请返回资料库后重新选择。",
+            subtitle = "资料可能已经发生变化，请返回后重新选择。",
+            returnLabel = returnLabel,
             onBack = onBack
         )
         return
@@ -17830,6 +18153,7 @@ private fun PlayerProfileDetailScreen(
             profile = profile,
             summary = summary,
             continuation = "加入排队",
+            returnLabel = returnLabel,
             onEditProfile = onEditProfile,
             onBack = onBack
         )
@@ -17914,9 +18238,15 @@ private fun PlayerProfileDetailScreen(
 
 /** A step that can no longer go on because what it was about has changed. */
 @Composable
-private fun FlowUnavailablePage(summary: FlowSummary, title: String, subtitle: String, onBack: () -> Unit) {
+private fun FlowUnavailablePage(
+    summary: FlowSummary,
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit,
+    returnLabel: String = "返回玩家资料库"
+) {
     StepFlowPage(summary = summary, title = title, subtitle = subtitle, onBack = onBack) {
-        FlowActions { FlowPrimaryButton("返回玩家资料库", onBack) }
+        FlowActions { FlowPrimaryButton(returnLabel, onBack) }
     }
 }
 
@@ -18009,6 +18339,7 @@ private fun FriendPairPlayerProfileDetailScreen(
             FlowPrimaryButton(
                 "创建并组成固定组合",
                 onComplete,
+                icon = OperationIcon.FORM_PAIR,
                 enabled = !alreadyRegistered && machineAvailable && consentConfirmed,
                 disabledReason = when {
                     alreadyRegistered -> "这名玩家已经有一份有效登记，不能重复创建。"
@@ -18106,7 +18437,8 @@ private fun IncompletePlayerProfileScreen(
     summary: FlowSummary,
     continuation: String,
     onEditProfile: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    returnLabel: String = "返回玩家资料库"
 ) {
     StepFlowPage(
         summary = summary,
@@ -18121,7 +18453,7 @@ private fun IncompletePlayerProfileScreen(
             detailsColor = Destructive
         )
         FlowActions {
-            FlowSecondaryButton("返回玩家资料库", onBack)
+            FlowSecondaryButton(returnLabel, onBack)
             Spacer(Modifier.width(FlowActionGap))
             FlowPrimaryButton(
                 "前往补全玩家资料",
@@ -18728,16 +19060,14 @@ private fun FriendPairFlowDialog(
                 } == true
                 val delayedOthers = plan?.delayedOtherRegistrations.orEmpty()
                 val movedBack = plan?.movedBackRegistrations.orEmpty()
-                Text(
+                OperationDialogTitle(
                     when {
                         plan == null -> "无法确认固定组合"
                         !planIsCurrent -> "队列已经发生变化"
                         delayedOthers.isEmpty() -> "可以组成固定组合"
                         else -> "不能直接组成固定组合"
                     },
-                    color = PrimaryText,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold
+                    OperationIcon.FORM_PAIR
                 )
                 Spacer(Modifier.height(8.dp))
                 when {
@@ -18825,6 +19155,7 @@ private fun FriendPairFlowDialog(
                         "确认组成固定组合",
                         { onPairExisting(plan) },
                         Modifier.fillMaxWidth(),
+                        icon = OperationIcon.FORM_PAIR,
                         enabled = machineOperational && friendConsentConfirmed,
                         disabledReason = if (machineOperational) {
                             "请先确认两位玩家都同意组成固定组合。"
@@ -18932,6 +19263,7 @@ private fun FriendPairFlowDialog(
                     "创建并组成固定组合",
                     { onCreateFriend(friendIdDraft) },
                     Modifier.fillMaxWidth(),
+                    icon = OperationIcon.FORM_PAIR,
                     enabled = friendIdDraft.isNotBlank() &&
                         allowCreateFriend &&
                         machineOperational &&
@@ -19039,6 +19371,10 @@ private fun RegistrationActions(
     transferUnavailableReason: String?,
     canEditPlayerProfile: Boolean,
     mode: RegistrationActionMode,
+    /** This registration's log, newest first; only worked out while [mode] is LOG. */
+    logLines: List<RegistrationLogLine> = emptyList(),
+    onShowLog: () -> Unit = {},
+    onBackFromLog: () -> Unit = {},
     renameDraft: String,
     renameAlreadyExists: Boolean,
     onRenameDraftChange: (String) -> Unit,
@@ -19092,7 +19428,7 @@ private fun RegistrationActions(
                 // (preference-mockup.html): radio rows, the tick row, then 与朋友共同游玩 apart.
                 val isFixedPair = registration.fixedPartnerKey != null
                 val friendPairPostponedReason = fixedPairPostponedReason(registration.absenceStatus, "与朋友共同游玩")
-                Text("更改游玩偏好", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                OperationDialogTitle("更改游玩偏好", OperationIcon.CHANGE_PREFERENCE)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     // In the playing position nothing changes this round, which can surprise the
@@ -19259,6 +19595,8 @@ private fun RegistrationActions(
                     }
                 )
             }
+
+            RegistrationActionMode.LOG -> RegistrationLogContent(registration.displayId, logLines)
 
             RegistrationActionMode.ACTIONS -> {
                 // A profile with its own avatar shows it on top, and the heading is centred under
@@ -19430,9 +19768,12 @@ private fun RegistrationActions(
                     Spacer(Modifier.height(9.dp))
                     RegistrationMenuStatusLine(soloPassingStatus, headingAlign)
                 }
-                Spacer(Modifier.height(QueueSpacing.M))
+                // No spacer: the tags above already keep room under them for their touch area.
                 // One line of facts keeps the menu short enough for a 720p screen; the check-in
                 // time limit is explained in the box below for a registration that still needs it.
+                // 查看日志 ends this line: it tells how the registration came here, and the log goes
+                // on from it (menu-titles-mockup.html, 2026-11-28).
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     listOfNotNull(
                         // formatRegistrationTime gives 刚刚, “5 分钟前” or a clock time.
@@ -19454,8 +19795,27 @@ private fun RegistrationActions(
                     fontSize = QueueTextSize.Caption,
                     lineHeight = 17.sp,
                     textAlign = headingAlign,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(Modifier.width(QueueSpacing.S))
+                // As tall as its words, so the line keeps the spacing of the mockup; Compose
+                // widens the touch area of a small clickable to 48 by itself.
+                Row(
+                    Modifier.clip(RoundedCornerShape(ControlRadius))
+                        .clickable(onClick = onShowLog)
+                        .padding(horizontal = QueueSpacing.XS, vertical = QueueSpacing.XS),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OperationIconImage(OperationIcon.LOG, SystemBlue, 14.dp)
+                    Spacer(Modifier.width(QueueSpacing.XS))
+                    Text(
+                        REGISTRATION_LOG_ACTION,
+                        color = SystemBlue,
+                        fontSize = QueueTextSize.Caption,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                }
                 listOfNotNull(noArrangementNote, onlineMissingNote).takeUnless { waitEstimatesPending }.orEmpty().forEach { note ->
                     Spacer(Modifier.height(QueueSpacing.XS))
                     Text(
@@ -19510,7 +19870,8 @@ private fun RegistrationActions(
                                 "退出排队",
                                 "这份线上登记将退出排队；继续游玩时需要重新加入排队。",
                                 onExit,
-                                destructive = true
+                                destructive = true,
+                                icon = OperationIcon.LEAVE_QUEUE
                             ),
                             Modifier.weight(1f).fillMaxHeight()
                         )
@@ -19525,7 +19886,8 @@ private fun RegistrationActions(
                             "取消暂缓一次",
                             if (machineOperational) "" else stoppedActionReason,
                             onCancelDeferOneRound,
-                            enabled = machineOperational
+                            enabled = machineOperational,
+                            icon = OperationIcon.POSTPONE
                         )
                     )
                     QueueAbsenceStatus.SKIP_ONE_TURN -> listOf(
@@ -19533,7 +19895,8 @@ private fun RegistrationActions(
                             "取消轮空一次",
                             if (machineOperational) "" else stoppedActionReason,
                             onCancelSkipOneTurn,
-                            enabled = machineOperational
+                            enabled = machineOperational,
+                            icon = OperationIcon.POSTPONE
                         )
                     )
                     QueueAbsenceStatus.TEMPORARILY_AWAY -> listOf(
@@ -19541,7 +19904,8 @@ private fun RegistrationActions(
                             "取消暂时离开",
                             if (machineOperational) "" else stoppedActionReason,
                             onCancelTemporaryLeave,
-                            enabled = machineOperational
+                            enabled = machineOperational,
+                            icon = OperationIcon.POSTPONE
                         )
                     )
                     // One entry for all three; the choice between 暂缓一次, 轮空一次 and 暂时离开
@@ -19557,7 +19921,8 @@ private fun RegistrationActions(
                                 else -> ""
                             },
                             { onPauseOrLeave(null) },
-                            enabled = machineOperational && !onlineRegistrationNotPlayed
+                            enabled = machineOperational && !onlineRegistrationNotPlayed,
+                            icon = OperationIcon.POSTPONE
                         ).takeUnless { isPlayingPosition }
                     )
                 }
@@ -19566,42 +19931,48 @@ private fun RegistrationActions(
                         "更改游玩偏好",
                         if (machineOperational) "" else stoppedActionReason,
                         onChangePreference,
-                        enabled = machineOperational
+                        enabled = machineOperational,
+                        icon = OperationIcon.CHANGE_PREFERENCE
                     ).takeIf { allowsSharedPlay || pairedQueueOption != null },
                     MenuAction(
                         transferMachineName?.let { "转至 $it" } ?: "转至其他机台",
                         transferUnavailableReason.orEmpty(),
                         onTransfer,
-                        enabled = transferUnavailableReason == null
+                        enabled = transferUnavailableReason == null,
+                        icon = OperationIcon.TRANSFER
                     ).takeUnless { isPlayingPosition }
                 )
                 // 认领 and 编辑 sit beside the registration's tag in the heading.
-                val registrationActions = listOf(MenuAction("退出排队", "", onExit, destructive = true))
+                val registrationActions = listOf(
+                    MenuAction("退出排队", "", onExit, destructive = true, icon = OperationIcon.LEAVE_QUEUE)
+                )
                 val correctionActions = listOfNotNull(
                     MenuAction(
-                        "补入当前游玩位置",
+                        MOVE_INTO_PLAYING_ACTION,
                         if (machineOperational) "" else stoppedActionReason,
                         onMoveIntoPlaying,
                         destructive = true,
-                        enabled = machineOperational
+                        enabled = machineOperational,
+                        icon = OperationIcon.MOVE_INTO_PLAYING
                     ).takeIf { canMoveIntoPlaying },
                     MenuAction(
                         "撤回至等待顺序",
                         if (machineOperational) "" else stoppedActionReason,
                         onReturnToWaitingFront,
                         destructive = true,
-                        enabled = machineOperational
+                        enabled = machineOperational,
+                        icon = OperationIcon.RETURN_TO_WAITING
                     ).takeIf { isPlayingPosition }
                 )
 
-                MenuSectionHeader("游玩方式")
-                CompactActionGrid(playWayActions)
-                Spacer(Modifier.height(QueueSpacing.L))
-                MenuSectionHeader("这份登记")
-                CompactActionGrid(absenceActions + registrationActions)
+                // The ordinary operations need no heading: each says what it does (maintainer,
+                // 2026-11-28: the two headings 游玩方式 and 这份登记 had no logic). They are one row
+                // of round buttons; only the panels below for unusual cases keep a heading.
+                Spacer(Modifier.height(6.dp))
+                OperationCircleRow(playWayActions + absenceActions + registrationActions)
                 if (correctionActions.isNotEmpty()) {
                     SeparateMenuSection(
-                        "与现场不一致时",
+                        CORRECTION_SECTION_TITLE,
                         "只在屏幕上的记录与现场实际不一致时使用。",
                         correctionActions,
                         singleActionDescription = when {
@@ -19617,8 +19988,8 @@ private fun RegistrationActions(
                     )
                 }
                 SeparateMenuSection(
-                    "由现场玩家报告",
-                    "这名玩家不在现场时，由在场的其他玩家报告。",
+                    NO_SHOW_SECTION_TITLE,
+                    "由在场的其他玩家报告这名玩家未到场。",
                     listOf(
                         MenuAction(
                             "这名玩家未到场",
@@ -19631,7 +20002,8 @@ private fun RegistrationActions(
                             },
                             onNoShow,
                             destructive = true,
-                            enabled = machineOperational && canReportNoShow
+                            enabled = machineOperational && canReportNoShow,
+                            icon = OperationIcon.NO_SHOW
                         )
                     ),
                     singleActionDescription = noShowPanelDescription(
@@ -19650,8 +20022,149 @@ private fun RegistrationActions(
         Spacer(Modifier.height(if (mode == RegistrationActionMode.PREFERENCE) 18.dp else 13.dp))
         // 更改游玩偏好 saves each choice as it is made and stays open, so there is nothing to
         // cancel (maintainer, 2026-11-26).
-        CancelAction(if (mode == RegistrationActionMode.PREFERENCE) "关闭" else "取消", onDismiss)
+        when (mode) {
+            // Back to the menu, as the confirmation pages of 延后这份登记 go back to the cards.
+            RegistrationActionMode.LOG -> CancelAction("返回", onBackFromLog)
+            RegistrationActionMode.PREFERENCE -> CancelAction("关闭", onDismiss)
+            else -> CancelAction("取消", onDismiss)
+        }
     }
+}
+
+/** What 查看日志 in a registration's menu shows (registration-log-mockup.html, 2026-11-28). */
+@Composable
+private fun RegistrationLogContent(displayId: String, lines: List<RegistrationLogLine>) {
+    Text(
+        displayId,
+        color = PrimaryText,
+        fontSize = QueueTextSize.DialogTitle,
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = 28.sp,
+        maxLines = 2,
+        overflow = TextOverflow.Clip
+    )
+    Spacer(Modifier.height(QueueSpacing.S))
+    Text(REGISTRATION_LOG_INTRO, color = SecondaryText, fontSize = QueueTextSize.Body, lineHeight = 20.sp)
+    Spacer(Modifier.height(14.dp))
+    if (lines.isEmpty()) {
+        Text(REGISTRATION_LOG_EMPTY, color = SecondaryText, fontSize = QueueTextSize.Body, lineHeight = 20.sp)
+        return
+    }
+    val shape = RoundedCornerShape(ControlRadius)
+    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, Separator, shape)) {
+        lines.forEachIndexed { index, line ->
+            if (index > 0) {
+                HorizontalDivider(Modifier.padding(start = 14.dp), color = Color(0xFFE5E5EA))
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Text(
+                        line.title,
+                        color = PrimaryText,
+                        fontSize = QueueTextSize.Body,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        line.time,
+                        color = TertiaryText,
+                        fontSize = QueueTextSize.Label,
+                        lineHeight = 20.sp,
+                        maxLines = 1
+                    )
+                }
+                if (line.detail.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(line.detail, color = SecondaryText, fontSize = QueueTextSize.Caption, lineHeight = 18.sp)
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(line.meta, color = TertiaryText, fontSize = QueueTextSize.Label, lineHeight = 15.sp)
+            }
+        }
+    }
+}
+
+/**
+ * The headings of the two panels for unusual cases at the bottom of the menus, both saying
+ * when they are used (maintainer, 2026-11-28: the headings had no logic; mockup
+ * menu-titles-mockup.html). The ordinary operations above them have no heading.
+ */
+internal const val CORRECTION_SECTION_TITLE = "屏幕记录与现场不一致时"
+internal const val NO_SHOW_SECTION_TITLE = "玩家不在现场时"
+
+/** Was 补入当前游玩位置 (maintainer, 2026-11-28: “改成补入至游玩位置吧”). */
+internal const val MOVE_INTO_PLAYING_ACTION = "补入至游玩位置"
+
+internal const val REGISTRATION_LOG_ACTION = "查看日志"
+internal const val REGISTRATION_LOG_INTRO = "这份登记从创建到现在的日志，最新的在前。"
+internal const val REGISTRATION_LOG_EMPTY = "这份登记还没有日志。"
+
+/** One entry of a registration's log as its menu lists it. */
+internal data class RegistrationLogLine(
+    val title: String,
+    val detail: String,
+    /** HH:mm today, otherwise with the date. */
+    val time: String,
+    /** The machine and who did it, such as 左侧·机台 A·现场终端. */
+    val meta: String
+)
+
+/**
+ * The log of one registration: the entries of [queueId] that name [registration] among the
+ * registrations they affect, from its creation on, newest first (maintainer, 1.0.0 list item 3:
+ * “对于玩家资料，也只显示该登记实例创建到消灭的日志”). Keys are never reused within a queue, so an
+ * earlier registration of the same player profile is not mixed in; the creation time guards that
+ * once more.
+ */
+internal fun registrationLogLines(
+    entries: List<AuditLogEntry>,
+    queueId: String?,
+    registration: Registration,
+    nowMillis: Long,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault()
+): List<RegistrationLogLine> = entries
+    .filter { entry ->
+        registration.key in entry.affectedRegistrationKeys &&
+            (queueId == null || entry.queueId == null || entry.queueId == queueId) &&
+            entry.timestampMillis >= registration.createdAtMillis - 60_000L &&
+            !entry.isWholeQueueRestore()
+    }
+    .sortedByDescending(AuditLogEntry::timestampMillis)
+    .map { entry ->
+        RegistrationLogLine(
+            title = entry.title,
+            detail = entry.detail,
+            time = formatRegistrationLogTime(entry.timestampMillis, nowMillis, zone),
+            meta = listOfNotNull(
+                entry.machineName?.takeIf { entry.category.supportsMachineIdentity() }
+                    ?: auditLogMachineLetter(entry.category)?.let { "机台 $it" },
+                auditLogSourceLabel(entry.source)
+            ).joinToString("·")
+        )
+    }
+
+/**
+ * 上次队列已恢复 names every registration, as all of them are back, but says nothing about any
+ * one of them; each start of the app would add one to every log. Undoing a removal is a restore
+ * on a machine and stays: it does concern the registration.
+ */
+private fun AuditLogEntry.isWholeQueueRestore(): Boolean =
+    category == AuditLogCategory.SYSTEM && publicEventType == PublicQueueEventType.QUEUE_RESTORED
+
+private fun auditLogMachineLetter(category: AuditLogCategory): String? =
+    category.name.removePrefix("MACHINE_").takeIf { category.name.startsWith("MACHINE_") }
+
+internal fun formatRegistrationLogTime(
+    timestampMillis: Long,
+    nowMillis: Long,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault()
+): String {
+    val at = java.time.Instant.ofEpochMilli(timestampMillis).atZone(zone)
+    val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    val clock = "%02d:%02d".format(at.hour, at.minute)
+    return if (at.toLocalDate() == today) clock else "${at.monthValue} 月 ${at.dayOfMonth} 日 $clock"
 }
 
 @Composable
@@ -19668,7 +20181,7 @@ private fun MoveIntoPlayingConfirmation(
         if (joiningPlayer.preference == PlayPreference.SOLO) add("“${joiningPlayer.displayId}”")
     }
     ModalSurface(onDismiss, width = 470.dp) {
-        Text("补入当前游玩位置？", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        OperationDialogTitle("$MOVE_INTO_PLAYING_ACTION？", OperationIcon.MOVE_INTO_PLAYING)
         Spacer(Modifier.height(8.dp))
         Text(
             "是否调整为“${currentPlayer.displayId}”和“${joiningPlayer.displayId}”共同游玩？确认后，“${joiningPlayer.displayId}”会从首个等待位置移入$playingPositionLabel。",
@@ -19695,7 +20208,7 @@ private fun MoveIntoPlayingConfirmation(
             )
         }
         Spacer(Modifier.height(18.dp))
-        PrimaryButton("确认共同游玩", onConfirm, Modifier.fillMaxWidth())
+        PrimaryButton("确认共同游玩", onConfirm, Modifier.fillMaxWidth(), icon = OperationIcon.MOVE_INTO_PLAYING)
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
     }
@@ -19836,11 +20349,10 @@ private fun RoundEndConfirmation(
     var confirmRemoveRegistrations by remember { mutableStateOf(false) }
     ModalSurface(onDismiss, width = 540.dp) {
         if (confirmRemoveRegistrations) {
-                Text(
+                // The result is that registrations are removed, so it carries 移除登记's icon.
+                OperationDialogTitle(
                     "移除本轮玩家的登记并开始下一轮？",
-                    color = PrimaryText,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold
+                    OperationIcon.REMOVE_REGISTRATION
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -19873,11 +20385,14 @@ private fun RoundEndConfirmation(
                 DestructiveButton(
                     "确认移除并开始下一轮",
                     onRemoveAndStartNext,
-                    Modifier.fillMaxWidth()
+                    Modifier.fillMaxWidth(),
+                    icon = OperationIcon.REMOVE_REGISTRATION
                 )
                 Spacer(Modifier.height(8.dp))
                 CancelAction { confirmRemoveRegistrations = false }
         } else if (confirmEndOnly && !closingGracePeriod) {
+                // 仅结束本轮 has no icon: the return arrow cannot tell it from 结束本轮并开始下一轮
+                // (maintainer, 2026-11-28).
                 Text("仅结束本轮？", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -19891,7 +20406,7 @@ private fun RoundEndConfirmation(
                 Spacer(Modifier.height(8.dp))
                 CancelAction { confirmEndOnly = false }
         } else {
-                Text("结束本轮游玩", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                OperationDialogTitle("结束本轮游玩", OperationIcon.END_ROUND)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     when {
@@ -19966,9 +20481,13 @@ private fun RoundEndConfirmation(
                     DangerSecondaryButton(
                         "移除本轮玩家的登记并开始下一轮",
                         { confirmRemoveRegistrations = true },
-                        Modifier.fillMaxWidth()
+                        Modifier.fillMaxWidth(),
+                        icon = OperationIcon.REMOVE_REGISTRATION
                     )
                 } else {
+                    // Neither way of ending the round carries the icon: the same arrow on both would not
+                    // tell them apart (maintainer, 2026-11-28: “几种不同的内容如果logo不能表达清楚他们的意思，
+                    // 去掉logo会更好”). Removing keeps its own icon.
                     PrimaryButton(
                         "确认结束本轮并开始下一轮",
                         onConfirm,
@@ -19980,7 +20499,8 @@ private fun RoundEndConfirmation(
                         DangerSecondaryButton(
                             "移除本轮玩家的登记并开始下一轮",
                             { confirmRemoveRegistrations = true },
-                            Modifier.weight(1.5f)
+                            Modifier.weight(1.5f),
+                            icon = OperationIcon.REMOVE_REGISTRATION
                         )
                         SecondaryButton(
                             "仅结束本轮",
@@ -20056,7 +20576,7 @@ private fun EnterPlayingConfirmation(
     onConfirm: () -> Unit
 ) {
     ModalSurface(onDismiss, width = 480.dp) {
-        Text("确认进入$playingPositionLabel？", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        OperationDialogTitle("确认进入$playingPositionLabel？", OperationIcon.ENTER_PLAYING)
         Spacer(Modifier.height(8.dp))
         Text(
             notice,
@@ -20089,7 +20609,7 @@ private fun EnterPlayingConfirmation(
             }
         }
         Spacer(Modifier.height(18.dp))
-        PrimaryButton("确认进入$playingPositionLabel", onConfirm, Modifier.fillMaxWidth())
+        PrimaryButton("确认进入$playingPositionLabel", onConfirm, Modifier.fillMaxWidth(), icon = OperationIcon.ENTER_PLAYING)
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
     }
@@ -20110,7 +20630,7 @@ private fun MachineTransferDestinationChooser(
     // One list in the style of 选择机台 when joining (maintainer, 2026-11-26). That a moved
     // registration joins the tail goes without saying, so each row tells what is there instead.
     ModalSurface(onDismiss, width = 560.dp) {
-        Text("选择要转至的机台", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        OperationDialogTitle("选择要转至的机台", OperationIcon.TRANSFER)
         Spacer(Modifier.height(6.dp))
         Text(
             "选择后，还需要再次确认位置变化。",
@@ -20205,12 +20725,7 @@ private fun MachineTransferConfirmation(
     }
     val registrationNames = registrations.joinToString("、") { "“${it.displayId}”" }
     ModalSurface(onDismiss, width = 480.dp) {
-        Text(
-            "转至 $destinationMachineName？",
-            color = PrimaryText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        OperationDialogTitle("转至 $destinationMachineName？", OperationIcon.TRANSFER)
         Spacer(Modifier.height(8.dp))
         Text(
             if (isGroup) {
@@ -20304,7 +20819,8 @@ private fun MachineTransferConfirmation(
             onConfirm,
             Modifier.fillMaxWidth(),
             enabled = transferUnavailableReason == null,
-            disabledReason = transferUnavailableReason
+            disabledReason = transferUnavailableReason,
+            icon = OperationIcon.TRANSFER
         )
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
@@ -20406,7 +20922,8 @@ private fun PositionActions(
                         stoppedActionReason
                     },
                     onFinishRound,
-                    enabled = machineOperational
+                    enabled = machineOperational,
+                    icon = OperationIcon.END_ROUND
                 )
             )
             selection.isPlayingPosition -> add(
@@ -20418,7 +20935,8 @@ private fun PositionActions(
                         stoppedActionReason
                     },
                     onEnterPlaying,
-                    enabled = machineOperational && nextGroupKeys.isNotEmpty()
+                    enabled = machineOperational && nextGroupKeys.isNotEmpty(),
+                    icon = OperationIcon.ENTER_PLAYING
                 )
             )
         }
@@ -20432,7 +20950,8 @@ private fun PositionActions(
                         stoppedActionReason
                     },
                     onFinishRound,
-                    enabled = machineOperational
+                    enabled = machineOperational,
+                    icon = OperationIcon.END_ROUND
                 )
             )
         }
@@ -20443,14 +20962,16 @@ private fun PositionActions(
             if (machineOperational) "" else stoppedActionReason,
             onAdvanceToPlaying,
             destructive = true,
-            enabled = machineOperational
+            enabled = machineOperational,
+            icon = OperationIcon.ADVANCE_TO_POSITION
         ).takeIf { canAdvanceToPlaying },
         MenuAction(
             "撤回至等待顺序",
             if (machineOperational) "" else stoppedActionReason,
             onReturnToWaitingFront,
             destructive = true,
-            enabled = machineOperational
+            enabled = machineOperational,
+            icon = OperationIcon.RETURN_TO_WAITING
         ).takeIf { selection.isPlayingPosition && registrations.isNotEmpty() }
     )
     val queueArrangementActions = buildList {
@@ -20465,7 +20986,8 @@ private fun PositionActions(
                         transferUnavailableReason
                     },
                     onTransfer,
-                    enabled = transferUnavailableReason == null
+                    enabled = transferUnavailableReason == null,
+                    icon = OperationIcon.TRANSFER
                 )
             )
         }
@@ -20488,7 +21010,8 @@ private fun PositionActions(
                     unavailableReason
                         ?: "将这个位置中的两份登记组成固定组合，不会延后其他登记应当取得的游玩机会。",
                     onFormFixedPair,
-                    enabled = unavailableReason == null
+                    enabled = unavailableReason == null,
+                    icon = OperationIcon.FORM_PAIR
                 )
             )
         }
@@ -20502,7 +21025,8 @@ private fun PositionActions(
                         stoppedActionReason
                     },
                     onReleaseFixedPair,
-                    enabled = machineOperational
+                    enabled = machineOperational,
+                    icon = OperationIcon.DISSOLVE_PAIR
                 )
             )
         }
@@ -20624,6 +21148,7 @@ private fun PositionActions(
                 actionText = (if (registrations.size > 1) "移除这组登记" else "移除登记")
                     .takeIf { canRemove },
                 actionDestructive = true,
+                actionIcon = OperationIcon.REMOVE_REGISTRATION,
                 onAction = onRemove
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -20698,12 +21223,7 @@ private fun PositionActions(
                 }
             }
         }
-        if (playActions.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            MenuSectionHeader("游玩进度")
-            CompactActionGrid(playActions)
-        }
-        // A fixed pair's choice to let others pass is a tick box at the end of 游玩方式, as where
+        // A fixed pair's choice to let others pass is a tick box under the round buttons, as where
         // the pair is formed (maintainer, 2026-11-28: “不设计成按钮，而仍然是一个勾选框”).
         val pairPassingOption = if (
             isFixedPair && isPhysicalWaitingPosition && !hasPendingCheckIn &&
@@ -20720,18 +21240,20 @@ private fun PositionActions(
         } else {
             null
         }
-        if (queueArrangementActions.isNotEmpty() || pairPassingOption != null) {
+        // The ordinary operations of the position need no heading (游玩进度 and 游玩方式 had no
+        // logic, maintainer, 2026-11-28): one row of round buttons.
+        val ordinaryActions = playActions + queueArrangementActions
+        if (ordinaryActions.isNotEmpty() || pairPassingOption != null) {
             Spacer(Modifier.height(QueueSpacing.L))
-            MenuSectionHeader("游玩方式")
-            if (queueArrangementActions.isNotEmpty()) CompactActionGrid(queueArrangementActions)
+            if (ordinaryActions.isNotEmpty()) OperationCircleRow(ordinaryActions)
             pairPassingOption?.let { option ->
-                if (queueArrangementActions.isNotEmpty()) Spacer(Modifier.height(QueueSpacing.S))
+                if (ordinaryActions.isNotEmpty()) Spacer(Modifier.height(QueueSpacing.M))
                 FlowListGroup { SoloPassingChoice(option, nested = false) }
             }
         }
         if (correctionActions.isNotEmpty()) {
             SeparateMenuSection(
-                "与现场不一致时",
+                CORRECTION_SECTION_TITLE,
                 "只在屏幕上的记录与现场实际不一致时使用。",
                 correctionActions,
                 singleActionDescription = when {
@@ -20750,11 +21272,11 @@ private fun PositionActions(
             (selection.isPlayingPosition || isWaitingGroup)
         ) {
             SeparateMenuSection(
-                "由现场玩家报告",
+                NO_SHOW_SECTION_TITLE,
                 if (registrations.size > 1) {
-                    "这组玩家不在现场时，由在场的其他玩家报告。"
+                    "由在场的其他玩家报告这组玩家未到场。"
                 } else {
-                    "这名玩家不在现场时，由在场的其他玩家报告。"
+                    "由在场的其他玩家报告这名玩家未到场。"
                 },
                 listOf(
                     MenuAction(
@@ -20772,7 +21294,8 @@ private fun PositionActions(
                         },
                         onNoShow,
                         destructive = true,
-                        enabled = machineOperational && canReportNoShow
+                        enabled = machineOperational && canReportNoShow,
+                        icon = OperationIcon.NO_SHOW
                     )
                 ),
                 singleActionDescription = noShowPanelDescription(
@@ -20799,12 +21322,7 @@ private fun ReturnPlayingToWaitingConfirmation(
     onConfirm: () -> Unit
 ) {
     ModalSurface(onDismiss, width = 470.dp) {
-        Text(
-            "撤回至等待顺序？",
-            color = PrimaryText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        OperationDialogTitle("撤回至等待顺序？", OperationIcon.RETURN_TO_WAITING)
         Spacer(Modifier.height(8.dp))
         Text(
             "此操作用于纠正登记误进入$playingPositionLabel 的情况，并不表示玩家已经完成游玩。确认后，此位置中的全部登记会按原有顺序回到队首；$playingPositionLabel 保持空缺，系统不会自动开始下一轮。",
@@ -20824,7 +21342,7 @@ private fun ReturnPlayingToWaitingConfirmation(
             Text(pairedQueueNotice, color = PrimaryText, fontSize = 14.sp, lineHeight = 20.sp)
         }
         Spacer(Modifier.height(18.dp))
-        PrimaryButton("确认撤回", onConfirm, Modifier.fillMaxWidth())
+        PrimaryButton("确认撤回", onConfirm, Modifier.fillMaxWidth(), icon = OperationIcon.RETURN_TO_WAITING)
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
     }
@@ -20841,7 +21359,7 @@ private fun ReturnPlayingRegistrationConfirmation(
     onConfirm: () -> Unit
 ) {
     ModalSurface(onDismiss, width = 490.dp) {
-        Text("撤回这份登记？", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        OperationDialogTitle("撤回这份登记？", OperationIcon.RETURN_TO_WAITING)
         Spacer(Modifier.height(8.dp))
         Text(
             when {
@@ -20861,7 +21379,7 @@ private fun ReturnPlayingRegistrationConfirmation(
             Text(pairedQueueNotice, color = PrimaryText, fontSize = 14.sp, lineHeight = 20.sp)
         }
         Spacer(Modifier.height(18.dp))
-        PrimaryButton("确认撤回这份登记", onConfirm, Modifier.fillMaxWidth())
+        PrimaryButton("确认撤回这份登记", onConfirm, Modifier.fillMaxWidth(), icon = OperationIcon.RETURN_TO_WAITING)
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
     }
@@ -20881,7 +21399,7 @@ private fun AdvanceToPlayingConfirmation(
 ) {
     val names = registrations.joinToString("和") { "“${it.displayId}”" }
     ModalSurface(onDismiss, width = 500.dp) {
-        Text("推进至此位置？", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        OperationDialogTitle("推进至此位置？", OperationIcon.ADVANCE_TO_POSITION)
         Spacer(Modifier.height(8.dp))
         Text(
             if (registrations.isNotEmpty()) {
@@ -20929,7 +21447,8 @@ private fun AdvanceToPlayingConfirmation(
             onConfirm,
             Modifier.fillMaxWidth(),
             enabled = enabled,
-            disabledReason = disabledReason
+            disabledReason = disabledReason,
+            icon = OperationIcon.ADVANCE_TO_POSITION
         )
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
@@ -20946,7 +21465,7 @@ private fun ReleaseFixedPairConfirmation(
     inPlayingPosition: Boolean = false
 ) {
     ModalSurface(onDismiss, width = 450.dp) {
-        Text("解除固定组合？", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        OperationDialogTitle("解除固定组合？", OperationIcon.DISSOLVE_PAIR)
         Spacer(Modifier.height(8.dp))
         Text(
             if (registrations.size == 2) {
@@ -20974,6 +21493,7 @@ private fun ReleaseFixedPairConfirmation(
             "确认解除固定组合",
             onConfirm,
             Modifier.fillMaxWidth(),
+            icon = OperationIcon.DISSOLVE_PAIR,
             enabled = registrations.size == 2,
             disabledReason = "固定组合状态已经发生变化，请关闭后重新打开登记。"
         )
@@ -21017,12 +21537,7 @@ private fun PairedArrivalNoShowDialog(
     onConfirm: () -> Unit
 ) {
     ModalSurface(onDismiss, width = 540.dp) {
-        Text(
-            PAIRED_MACHINE_ARRIVAL_NO_SHOW_TITLE,
-            color = PrimaryText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        OperationDialogTitle(PAIRED_MACHINE_ARRIVAL_NO_SHOW_TITLE, OperationIcon.NO_SHOW)
         Spacer(Modifier.height(8.dp))
         Text(detail, color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp)
         if (leavesPlayingPositionEmpty) {
@@ -21036,7 +21551,7 @@ private fun PairedArrivalNoShowDialog(
         }
         AutomaticAdvanceNotice(advanceNotice)
         Spacer(Modifier.height(18.dp))
-        PrimaryButton(confirmLabel, onConfirm, Modifier.fillMaxWidth())
+        PrimaryButton(confirmLabel, onConfirm, Modifier.fillMaxWidth(), icon = OperationIcon.NO_SHOW)
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
     }
@@ -21070,7 +21585,7 @@ private fun NoShowDialog(
         AnimatedContent(targetState = selectedResolution, label = "未到场处理确认") { resolution ->
             if (resolution == null) {
                 Column(Modifier.fillMaxWidth()) {
-                    Text("第 $occurrence 次未到场", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    OperationDialogTitle("第 $occurrence 次未到场", OperationIcon.NO_SHOW)
                     Spacer(Modifier.height(8.dp))
                     if (fromPlayingPosition) {
                         Text(
@@ -21175,7 +21690,7 @@ private fun GroupNoShowDialog(
         AnimatedContent(targetState = selectedResolution, label = "整组未到场处理确认") { resolution ->
             if (resolution == null) {
                 Column(Modifier.fillMaxWidth()) {
-                    Text("记录这组玩家未到场", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    OperationDialogTitle("记录这组玩家未到场", OperationIcon.NO_SHOW)
                     Spacer(Modifier.height(8.dp))
                     if (fromPlayingPosition) {
                         Text(
@@ -21345,6 +21860,7 @@ private fun NoShowResolutionCards(
             enabled = true,
             disabledReason = "",
             destructive = true,
+            titleIcon = OperationIcon.REMOVE_REGISTRATION,
             onClick = { onSelect(NoShowResolution.REMOVE) },
             modifier = Modifier.weight(1f).fillMaxHeight()
         )
@@ -21373,7 +21889,12 @@ private fun NoShowResolutionConfirmation(
         NoShowResolution.REMOVE -> if (group) "移除整组" else "移除登记"
     }
     Column(Modifier.fillMaxWidth()) {
-        Text("确认$actionLabel？", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        // Only removing has an icon; 暂缓一次 and 移至队尾 stay text only (maintainer, 2026-11-28).
+        if (resolution == NoShowResolution.REMOVE) {
+            OperationDialogTitle("确认$actionLabel？", OperationIcon.REMOVE_REGISTRATION)
+        } else {
+            Text("确认$actionLabel？", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             when {
@@ -21397,7 +21918,7 @@ private fun NoShowResolutionConfirmation(
         AutomaticAdvanceNotice(advanceNotice)
         Spacer(Modifier.height(18.dp))
         if (resolution == NoShowResolution.REMOVE) {
-            DestructiveButton("确认$actionLabel", onConfirm, Modifier.fillMaxWidth())
+            DestructiveButton("确认$actionLabel", onConfirm, Modifier.fillMaxWidth(), icon = OperationIcon.REMOVE_REGISTRATION)
         } else {
             PrimaryButton(
                 "确认$actionLabel",
@@ -21452,11 +21973,9 @@ private fun QueueAbsenceDialog(
             Column(Modifier.fillMaxWidth()) {
                 when (selectedChoice) {
                     null -> {
-                        Text(
+                        OperationDialogTitle(
                             if (fixedPartnerDisplayId == null) "延后这份登记" else "延后这组登记",
-                            color = PrimaryText,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.SemiBold
+                            OperationIcon.POSTPONE
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -21703,7 +22222,7 @@ private fun RemoveWithOperatorConfirmation(
     val otherPlayer = Int.MIN_VALUE
     var operator by remember { mutableStateOf<Int?>(null) }
     ModalSurface(onDismiss, width = 480.dp) {
-        Text(title, color = PrimaryText, fontSize = QueueTextSize.DialogTitle, fontWeight = FontWeight.SemiBold)
+        OperationDialogTitle(title, OperationIcon.REMOVE_REGISTRATION)
         Spacer(Modifier.height(QueueSpacing.S))
         Text(message, color = SecondaryText, fontSize = QueueTextSize.Body, lineHeight = 20.sp)
         Spacer(Modifier.height(QueueSpacing.L))
@@ -21736,7 +22255,8 @@ private fun RemoveWithOperatorConfirmation(
             DestructiveButton(
                 confirmText,
                 { onConfirm(chosen.takeIf { it != otherPlayer }) },
-                Modifier.fillMaxWidth()
+                Modifier.fillMaxWidth(),
+                icon = OperationIcon.REMOVE_REGISTRATION
             )
         } else {
             Box(
@@ -21745,7 +22265,7 @@ private fun RemoveWithOperatorConfirmation(
                     .clickable { showDisabledActionReason(context, confirmText, "请先选择由谁操作。") },
                 contentAlignment = Alignment.Center
             ) {
-                Text(confirmText, color = TertiaryText, fontSize = QueueTextSize.Control, fontWeight = FontWeight.SemiBold)
+                ButtonIconAndText(confirmText, OperationIcon.REMOVE_REGISTRATION, TertiaryText, QueueTextSize.Control)
             }
         }
         Spacer(Modifier.height(QueueSpacing.S))
@@ -21800,10 +22320,16 @@ private fun RemoveRegistrationConfirmation(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     /** A reminder in its own box under the message (docs/ui-guide.md, 弹窗). */
-    notice: String? = null
+    notice: String? = null,
+    /** The operation's icon, for a key operation (退出排队), on the title and the button. */
+    icon: OperationIcon? = null
 ) {
     ModalSurface(onDismiss, width = 430.dp) {
-        Text(title, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        if (icon != null) {
+            OperationDialogTitle(title, icon)
+        } else {
+            Text(title, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        }
         Spacer(Modifier.height(8.dp))
         Text(message, color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp)
         if (notice != null) {
@@ -21818,7 +22344,7 @@ private fun RemoveRegistrationConfirmation(
             )
         }
         Spacer(Modifier.height(18.dp))
-        DestructiveButton(confirmText, onConfirm, Modifier.fillMaxWidth())
+        DestructiveButton(confirmText, onConfirm, Modifier.fillMaxWidth(), icon = icon)
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
     }
@@ -22648,7 +23174,7 @@ private fun MoreMenu(
         MenuSectionHeader("记录与应用")
         CompactActionGrid(
             listOf(
-                MenuAction("操作日志", "查看队列变动和设置修改的记录。", onOpenAuditLog),
+                MenuAction("操作日志", "查看队列变动和设置修改的记录。", onOpenAuditLog, icon = OperationIcon.LOG),
                 MenuAction("玩家资料库", "查看、创建和编辑本机保存的玩家资料。", onOpenPlayerLibrary),
                 MenuAction("应用设置", "机厅与终端、服务端、营业时间、排队规则和机台。", onOpenSettings),
                 MenuAction("应用详情", "版本、机厅与终端信息和运行规格。", onOpenAppDetails)
@@ -22724,6 +23250,7 @@ private enum class TerminalStatusTone { NEUTRAL, GOOD, ACTIVE, ATTENTION }
 
 @Composable
 private fun AppDetailsDialog(
+    queueSyncEndpoint: String,
     cloudSyncStatus: QueueCloudSyncStatus?,
     /** Sync mode and server host, 未开启, or null in the local build. */
     syncSummary: String?,
@@ -22755,6 +23282,10 @@ private fun AppDetailsDialog(
             onOpenVersionHistory,
             verticalPadding = 10.dp
         )
+        if (BuildConfig.CLOUD_SYNC_AVAILABLE) {
+            divider()
+            key(queueSyncEndpoint) { TerminalUpdateRow(queueSyncEndpoint) }
+        }
         install.updatedAtMillis?.let { updatedAt ->
             divider()
             AppDetailRowCompact("安装时间", SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(updatedAt)))
@@ -22884,11 +23415,13 @@ private fun TerminalInstallationDetailsDialog(
 
 @Composable
 private fun VersionHistoryDialog(onDismiss: () -> Unit) {
-    val releases = listOf(
+    val releases = listOfNotNull(
+        if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.0.1", "终端在线更新",
+            "在应用详情中检查机厅服务器提供的新版本，下载并校验后按现场安排确认安装。界面大小增加 114%、118% 和 121% 三档。从“更多”打开玩家资料库时，正在排队的资料置顶，可以从资料页选择机台并确认加入排队。") else null,
         Triple(
             "1.0.0",
             "自动安排登记与界面重新设计",
-            "机厅添加一对机台后，玩家确认登记时可以允许系统在两台机台之间安排登记；另一机台能够更早安排游玩时先显示预览，至少 12 分钟后才自动转至。延后这份登记分为暂缓一次、轮空一次和暂时离开，未到场改用同样的对照卡片。单人游玩的登记和固定组合可以允许后方的登记越过，真实的等待顺序不变，不会让任何登记晚一轮游玩。等待时间改用新的估算方法。首页、菜单和各个分步流程重新设计，并按屏幕分辨率等比例放大；终端、网页端和服务端的文案统一。QQ Bot 在本版暂时停用，将在重构后随新版本恢复。"
+            "机厅添加一对机台后，玩家确认登记时可以允许系统在两台机台之间安排登记；另一机台能够更早安排游玩时先显示预览，至少 12 分钟后才自动转至。延后这份登记分为暂缓一次、轮空一次和暂时离开，未到场改用同样的对照卡片。单人游玩的登记和固定组合可以允许后方的登记越过，真实的等待顺序不变，不会让任何登记晚一轮游玩。等待时间改用新的估算方法。首页、菜单和各个分步流程重新设计，并按屏幕高度缩放，可在应用详情中调整界面大小；终端、网页端和服务端的文案统一。QQ Bot 在本版暂时停用，将在重构后随新版本恢复。"
         ),
         Triple(
             "0.13.6",
@@ -23396,33 +23929,26 @@ private fun AppDetailRow(label: String, value: String, verticalPadding: Dp = 12.
     }
 }
 
-/**
- * 屏幕 in 应用详情: the resolution, and the size the terminal is shown at (maintainer, 2026-11-27:
- * “在app内加入缩放功能，放到应用详情屏幕分辨率那一栏……四个档位左右吧”). 100 % fills the
- * screen's height; a choice applies at once and stays on this terminal.
- */
 @Composable
 private fun AppDetailScreenRow(screen: String, selectedLevel: Int, onSelectLevel: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("屏幕", color = TertiaryText, fontSize = 12.sp, modifier = Modifier.width(92.dp))
-        Text(screen, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        Spacer(Modifier.weight(1f))
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("屏幕", color = TertiaryText, fontSize = 12.sp, modifier = Modifier.width(92.dp))
+            Text(screen, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        Spacer(Modifier.height(6.dp))
         Text("界面大小", color = TertiaryText, fontSize = 12.sp)
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.height(4.dp))
         Row(
-            Modifier.height(34.dp).clip(RoundedCornerShape(10.dp))
+            Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(10.dp))
                 .background(DisabledBackground).padding(3.dp)
         ) {
             TERMINAL_SIZE_LEVELS.forEachIndexed { index, level ->
                 val selected = index == selectedLevel
                 Box(
-                    Modifier.fillMaxHeight().clip(RoundedCornerShape(8.dp))
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))
                         .background(if (selected) CardBackground else Color.Transparent)
-                        .clickable(enabled = !selected) { onSelectLevel(index) }
-                        .padding(horizontal = 9.dp),
+                        .clickable(enabled = !selected) { onSelectLevel(index) },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -24387,14 +24913,20 @@ private fun MenuActionButton(
         verticalArrangement = Arrangement.Center
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val titleColor = when {
+                !enabled -> TertiaryText
+                action.destructive -> Destructive
+                stateColor != null -> stateColor
+                else -> PrimaryText
+            }
+            // A key operation carries its icon left of the title (操作日志 in 更多).
+            action.icon?.let { icon ->
+                OperationIconImage(icon, titleColor, 18.dp)
+                Spacer(Modifier.width(QueueSpacing.S))
+            }
             Text(
                 action.title,
-                color = when {
-                    !enabled -> TertiaryText
-                    action.destructive -> Destructive
-                    stateColor != null -> stateColor
-                    else -> PrimaryText
-                },
+                color = titleColor,
                 fontSize = QueueTextSize.Control,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -24475,14 +25007,152 @@ private fun MenuButton(
             .padding(horizontal = QueueSpacing.L, vertical = QueueSpacing.S),
         contentAlignment = Alignment.Center
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // A key operation carries its icon left of the words, as 结束本轮 on the home screen.
+            action.icon?.let { icon ->
+                OperationIconImage(icon, contentColor, 18.dp)
+                Spacer(Modifier.width(QueueSpacing.S))
+            }
+            Text(
+                action.title,
+                color = contentColor,
+                fontSize = QueueTextSize.Control,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** An operation's icon in [color] at [size] (OperationIcons.kt). */
+@Composable
+private fun OperationIconImage(icon: OperationIcon, color: Color, size: Dp, modifier: Modifier = Modifier) {
+    Icon(
+        imageVector = icon.imageVector,
+        contentDescription = null,
+        tint = color,
+        modifier = modifier.size(size)
+    )
+}
+
+/**
+ * The ordinary operations of a menu as a row of round buttons, the icon in the circle and the
+ * name under it (approved mockups, 2026-11-28: menu-circles-mockup.html and
+ * operation-icons-final.html). Four to a row; removing ones are red; an unavailable one is grey
+ * and says why when tapped. A row of fewer than four is centred, each button as wide as in a full
+ * row (maintainer, 2026-11-28). An operation without an icon keeps the ordinary button below.
+ */
+@Composable
+private fun OperationCircleRow(actions: List<MenuAction>) {
+    val withIcons = actions.filter { it.icon != null }
+    val withoutIcons = actions.filter { it.icon == null }
+    if (withIcons.isNotEmpty()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val buttonWidth = (maxWidth - QueueSpacing.S * 3) / 4
+            Column(Modifier.fillMaxWidth()) {
+                withIcons.chunked(4).forEachIndexed { index, rowActions ->
+                    if (index > 0) Spacer(Modifier.height(QueueSpacing.S))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(QueueSpacing.S, Alignment.CenterHorizontally)
+                    ) {
+                        rowActions.forEach { action -> OperationCircleButton(action, Modifier.width(buttonWidth)) }
+                    }
+                }
+            }
+        }
+    }
+    if (withoutIcons.isNotEmpty()) {
+        if (withIcons.isNotEmpty()) Spacer(Modifier.height(QueueSpacing.M))
+        CompactActionGrid(withoutIcons)
+    }
+}
+
+@Composable
+private fun OperationCircleButton(action: MenuAction, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val enabled = action.enabled
+    val contentColor = when {
+        !enabled -> TertiaryText
+        action.destructive -> Destructive
+        else -> SystemBlue
+    }
+    val circleColor = when {
+        !enabled -> DisabledBackground
+        action.destructive -> NoShowStatusBackground
+        else -> SoftBlue
+    }
+    Column(
+        modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(ControlRadius))
+            .clickable {
+                if (enabled) action.onClick() else showDisabledActionReason(
+                    context,
+                    action.title,
+                    action.description.takeIf { it.isNotBlank() }
+                )
+            }
+            .padding(vertical = QueueSpacing.XS),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(circleColor),
+            contentAlignment = Alignment.Center
+        ) {
+            action.icon?.let { OperationIconImage(it, contentColor, 26.dp) }
+        }
+        Spacer(Modifier.height(QueueSpacing.S))
         Text(
-            action.title,
+            operationCircleLabel(action.title),
             color = contentColor,
-            fontSize = QueueTextSize.Control,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
+            lineHeight = 18.sp,
             textAlign = TextAlign.Center,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 116.dp)
+        )
+    }
+}
+
+/**
+ * The name under a round button breaks only after its first word: 转至 右侧·机台 B becomes 转至 over
+ * 右侧·机台 B with a large system font, never 转至 右侧·机 over 台 B. The rest is held together with
+ * word joiners and no-break spaces; the website does the same (OperationCircleButton.vue).
+ */
+internal fun operationCircleLabel(label: String): String {
+    val firstSpace = label.indexOf(' ')
+    if (firstSpace < 0) return label
+    val rest = label.substring(firstSpace + 1).replace(' ', '\u00A0')
+    return label.substring(0, firstSpace + 1) + rest.toList().joinToString("\u2060")
+}
+
+/**
+ * The title of a dialog that an operation with an icon opens: the icon left of the title in the
+ * title's own colour, as a button carries its icon (maintainer, 2026-11-28, 乙 of
+ * dialog-title-icons.html: “标题左边的logo不要再用蓝色圈形式……像按钮在文字左边添加logo一样”).
+ */
+@Composable
+private fun OperationDialogTitle(
+    title: String,
+    icon: OperationIcon,
+    modifier: Modifier = Modifier
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        // The strokes of Chinese characters sit 2 below the centre of the font's line at the
+        // title's 22, so the icon moves down by as much to share their centre line (measured on
+        // the emulator; maintainer, 2026-11-28: “logo中心线和文字对齐”). At the 15 of a button the
+        // difference is under 0.5 and needs nothing.
+        OperationIconImage(icon, PrimaryText, 24.dp, Modifier.offset(y = 2.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            title,
+            color = PrimaryText,
+            fontSize = QueueTextSize.DialogTitle,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 28.sp
         )
     }
 }
@@ -24581,7 +25251,9 @@ private fun AbsenceChoiceCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     /** Removing: the title and summary are red. */
-    destructive: Boolean = false
+    destructive: Boolean = false,
+    /** Left of the title, for a key operation only (移除登记; operation-icons-final.html). */
+    titleIcon: OperationIcon? = null
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(CardRadius)
@@ -24595,13 +25267,18 @@ private fun AbsenceChoiceCard(
             .padding(QueueSpacing.L)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val titleColor = when {
+                !enabled -> TertiaryText
+                destructive -> Destructive
+                else -> PrimaryText
+            }
+            if (titleIcon != null) {
+                OperationIconImage(titleIcon, titleColor, 18.dp)
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
                 title,
-                color = when {
-                    !enabled -> TertiaryText
-                    destructive -> Destructive
-                    else -> PrimaryText
-                },
+                color = titleColor,
                 fontSize = QueueTextSize.CardTitle,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
@@ -24644,6 +25321,8 @@ private fun MenuSectionHeader(
     text: String,
     actionText: String? = null,
     actionDestructive: Boolean = false,
+    /** The icon of the action, when it is a key operation (移除登记). */
+    actionIcon: OperationIcon? = null,
     /** A greyed action stays in place and explains itself when tapped. */
     actionDisabledReason: String? = null,
     onAction: (() -> Unit)? = null
@@ -24667,16 +25346,23 @@ private fun MenuSectionHeader(
                     .padding(horizontal = QueueSpacing.XS),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    actionText,
-                    color = when {
-                        actionDisabledReason != null -> TertiaryText
-                        actionDestructive -> Destructive
-                        else -> SystemBlue
-                    },
-                    fontSize = QueueTextSize.Caption,
-                    fontWeight = FontWeight.Medium
-                )
+                val actionColor = when {
+                    actionDisabledReason != null -> TertiaryText
+                    actionDestructive -> Destructive
+                    else -> SystemBlue
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    actionIcon?.let { icon ->
+                        OperationIconImage(icon, actionColor, 14.dp)
+                        Spacer(Modifier.width(QueueSpacing.XS))
+                    }
+                    Text(
+                        actionText,
+                        color = actionColor,
+                        fontSize = QueueTextSize.Caption,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
     }
@@ -24762,41 +25448,15 @@ private fun SmallActionButton(
     }
 }
 
-/**
- * A return-key arrow (↵): 结束本轮 moves the queue on to the next group. Drawn here rather than
- * taken from an icon set, because the app only bundles the core Material icons.
- */
-@Composable
-private fun RoundAdvanceIcon(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(16.dp)) {
-        val right = size.width * .84f
-        val top = size.height * .14f
-        val baseline = size.height * .64f
-        val left = size.width * .14f
-        val head = size.width * .22f
-        val path = Path().apply {
-            moveTo(right, top)
-            lineTo(right, baseline)
-            lineTo(left, baseline)
-            moveTo(left + head, baseline - head)
-            lineTo(left, baseline)
-            lineTo(left + head, baseline + head)
-        }
-        drawPath(
-            path,
-            color,
-            style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
-}
-
 @Composable
 private fun PrimaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    disabledReason: String? = null
+    disabledReason: String? = null,
+    /** The operation's icon (OperationIcons.kt), left of the text. */
+    icon: OperationIcon? = null
 ) {
     val context = LocalContext.current
     Button(
@@ -24810,18 +25470,51 @@ private fun PrimaryButton(
             containerColor = if (enabled) SystemBlue else DisabledBackground,
             contentColor = if (enabled) Color.White else TertiaryText
         )
-    ) { Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+    ) {
+        ButtonIconAndText(text, icon, if (enabled) Color.White else TertiaryText, 15.sp)
+    }
+}
+
+/** A button's text with its operation's icon of 18 left of it, 8 apart (operation-icons-final.html). */
+@Composable
+private fun ButtonIconAndText(
+    text: String,
+    icon: OperationIcon?,
+    color: Color,
+    fontSize: TextUnit,
+    singleLine: Boolean = false
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            OperationIconImage(icon, color, 18.dp)
+            Spacer(Modifier.width(QueueSpacing.S))
+        }
+        Text(
+            text,
+            color = color,
+            fontSize = fontSize,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
+        )
+    }
 }
 
 /** Solid red: only the last confirmation of something that cannot be undone (docs/ui-guide.md). */
 @Composable
-private fun DestructiveButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun DestructiveButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: OperationIcon? = null
+) {
     Button(
         onClick = onClick,
         modifier = modifier.height(52.dp),
         shape = RoundedCornerShape(ControlRadius),
         colors = ButtonDefaults.buttonColors(containerColor = Destructive, contentColor = Color.White)
-    ) { Text(text, fontSize = QueueTextSize.Control, fontWeight = FontWeight.SemiBold) }
+    ) { ButtonIconAndText(text, icon, Color.White, QueueTextSize.Control) }
 }
 
 /**
@@ -24829,7 +25522,12 @@ private fun DestructiveButton(text: String, onClick: () -> Unit, modifier: Modif
  * so the solid red stays for that last step (docs/ui-guide.md).
  */
 @Composable
-private fun DangerSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun DangerSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: OperationIcon? = null
+) {
     Box(
         modifier.height(52.dp).clip(RoundedCornerShape(ControlRadius))
             .background(CardBackground)
@@ -24838,15 +25536,7 @@ private fun DangerSecondaryButton(text: String, onClick: () -> Unit, modifier: M
             .padding(horizontal = QueueSpacing.L),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text,
-            color = Destructive,
-            fontSize = QueueTextSize.Control,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        ButtonIconAndText(text, icon, Destructive, QueueTextSize.Control, singleLine = true)
     }
 }
 
@@ -24882,7 +25572,7 @@ private fun SecondaryButton(
                     tint = if (enabled) SystemBlue else TertiaryText,
                     modifier = Modifier.size(18.dp)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(QueueSpacing.S))
                 Text(
                     text,
                     color = if (enabled) SystemBlue else TertiaryText,
@@ -25433,6 +26123,12 @@ internal fun noArrangementWaitNote(subject: String, minutes: Long?): String? =
  * and play earlier (review 2026-11-27, X-B1: 10, 25, 40, 40, 25, 50 minutes). The times are
  * right; this line says why. Passing already shown on screen never causes it, as the screen
  * groups positions with the same rules. [subject] is 这个位置 or 这份登记.
+ *
+ * Every such case is told (maintainer, 2026-11-28: “只要非寻常情况都按格式标明”), also when a
+ * registration of the other machine is about to arrive here rather than one ahead leaving (the
+ * 16 cases of the 2026-11-27 simulation that had no line). Only moves between the two machines of
+ * a pair can put a later position ahead in time: on a machine of its own the times are capped in
+ * order (WaitEstimator.laterLimits), so the cause the line names is always the right one.
  */
 internal fun earlierThanAheadNote(
     subject: String,
@@ -25444,12 +26140,6 @@ internal fun earlierThanAheadNote(
     if (shownMinutes == null) return null
     val index = positions.indexOfFirst { position -> position.any { it in keys } }
     if (index <= 0) return null
-    // Only a registration ahead that may be arranged to the other machine explains it; without
-    // one the line would name a cause that is not there.
-    val moveAhead = (0 until index).any { ahead ->
-        positions[ahead].any { key -> (estimates.moveConfidence[key] ?: 0.0) > 0.0 }
-    }
-    if (!moveAhead) return null
     val earlier = (0 until index).any { ahead ->
         val aheadMinutes = shownPositionWait(estimates, positions, positions[ahead])?.minutes
         aheadMinutes != null && aheadMinutes > shownMinutes
@@ -25506,21 +26196,12 @@ internal fun shownPositionWait(
     positions: List<Set<Int>>,
     keys: Set<Int>
 ): ShownWait? {
-    // A position shows the first of its registrations to play, wherever that is; no position
-    // shows later than the times at this machine of the positions behind it, so a registration
-    // that may move to the other machine of a pair does not pull the ones before it down
-    // (WaitEstimator.Result.hereEstimate, 2026-11-27).
+    // Compare the waits at this machine when correcting any reversal caused by rounding.
     val limits = WaitEstimator.laterLimits(positions.map(estimates::hereEstimate))
     val index = positions.indexOfFirst { it == keys }
         .takeIf { it >= 0 }
         ?: positions.indexOfFirst { position -> position.any { it in keys } }
-    // One registration of a shared position: its own wait, which its partner's move to the other
-    // machine does not change.
-    val estimate = if (keys.size == 1 && index >= 0 && positions[index] != keys) {
-        estimates.registrations[keys.single()]
-    } else {
-        estimates.estimate(keys)
-    } ?: return null
+    val estimate = estimates.positionEstimate(keys) ?: return null
     val value = WaitEstimator.displayMinutes(estimate.waitMillis, estimate.uncertain)
     val limit = limits.getOrNull(index)
     val shown = limit?.let { minOf(value, it) } ?: value
@@ -25529,6 +26210,20 @@ internal fun shownPositionWait(
         uncertain = estimate.uncertain,
         upperMinutes = WaitEstimator.rangeUpperMinutes(shown, estimate.uncertain, estimates.waitIfNobodyMoves(keys))
     )
+}
+
+/**
+ * The shown wait of registration [key] if it stays at the machine whose waiting positions are
+ * [positions]: its wait there (WaitEstimator.Result.hereEstimate), rounded and limited as that
+ * machine's positions are. For a registration that may be arranged to the other machine it is
+ * later than its own wait, which counts the move.
+ */
+internal fun shownWaitHere(estimates: WaitEstimator.Result, positions: List<Set<Int>>, key: Int): ShownWait? {
+    val estimate = estimates.hereEstimate(setOf(key)) ?: return null
+    val limits = WaitEstimator.laterLimits(positions.map(estimates::hereEstimate))
+    val value = WaitEstimator.displayMinutes(estimate.waitMillis, estimate.uncertain)
+    val limit = limits.getOrNull(positions.indexOfFirst { key in it })
+    return ShownWait(minutes = limit?.let { minOf(value, it) } ?: value, uncertain = estimate.uncertain)
 }
 
 private fun positionWaitEstimateLabel(

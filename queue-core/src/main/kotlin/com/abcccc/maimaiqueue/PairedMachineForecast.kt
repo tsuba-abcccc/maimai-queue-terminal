@@ -22,7 +22,13 @@ object PairedMachineForecast {
     data class Result(
         val firstTurns: Map<Int, FirstTurn>,
         /** The machines this forecast covers: those that belong to a usable pair. */
-        val machineIds: Set<String> = emptySet()
+        val machineIds: Set<String> = emptySet(),
+        /**
+         * Set by [displayForecast] only: registrations whose announcement is over, so that the
+         * system may move them to the other machine at any moment. Their own machine shows each
+         * as a waiting position of its own ([displayQueue]).
+         */
+        val standAloneKeys: Set<Int> = emptySet()
     ) {
         /**
          * Whole minutes, rounded up, until the first of [registrationKeys] is expected to play
@@ -252,6 +258,56 @@ object PairedMachineForecast {
     }
 
     /**
+     * The forecast that the screens and the snapshot take their previews from. It is [forecast]
+     * except for a preview whose count is paused because a round has run over: nothing is
+     * arranged then, so [forecast] no longer places it at the other machine and the preview would
+     * vanish. It stays shown where it would go, marked as paused (maintainer, 2026-11-28: “按你的
+     * 建议”, handoff 7.101 and 7.141); here its count simply goes on from where it stopped. The
+     * records themselves, and so the rules, are untouched.
+     */
+    fun displayForecast(
+        state: QueueEngineState,
+        policy: QueueEnginePolicy,
+        durations: Map<String, RoundDurations>,
+        nowMillis: Long
+    ): Result {
+        val resumed = state.pairedArrangements.mapValues { (_, record) ->
+            val since = record.previewSinceMillis
+            val pausedAt = record.previewPausedAtMillis
+            if (since == null || pausedAt == null) {
+                record
+            } else {
+                record.copy(
+                    previewSinceMillis = since + (nowMillis - pausedAt).coerceAtLeast(0L),
+                    previewPausedAtMillis = null
+                )
+            }
+        }
+        val result = if (resumed == state.pairedArrangements) {
+            forecast(state, policy, durations, nowMillis)
+        } else {
+            forecast(state.copy(pairedArrangements = resumed), policy, durations, nowMillis)
+        }
+        // A registration that may be moved at any moment (its preview has been shown long
+        // enough, the count is not paused, and the other machine still expects it first) takes a
+        // waiting position of its own at its machine (maintainer, 1.0.0 list item 11:
+        // “如果实际按照规则已经可以转出了，就让登记在转出前单独占一个等待位置”, 2026-11-28).
+        val rules = policy.pairedArrangementRules ?: return result
+        val homeByKey = state.queues.flatMap { (machineId, queue) ->
+            queue.waiting.map { it.key to machineId }
+        }.toMap()
+        val due = state.pairedArrangements.filter { (key, record) ->
+            val since = record.previewSinceMillis
+            val home = homeByKey[key]
+            since != null && home != null &&
+                record.previewPausedAtMillis == null &&
+                since + rules.leadMillis <= nowMillis &&
+                result.firstTurns[key]?.machineId?.let { it != home } == true
+        }.keys
+        return if (due.isEmpty()) result else result.copy(standAloneKeys = due)
+    }
+
+    /**
      * The queue to hand to the single-machine display projection for [machineId]: its own
      * registrations plus, at the place they hold, the registrations of the other machine that
      * the forecast expects here. Returns the queue and the keys of those extra registrations.
@@ -262,7 +318,11 @@ object PairedMachineForecast {
         machineId: String,
         forecast: Result
     ): Pair<MachineQueue, Set<Int>> {
-        val queue = state.queue(machineId) ?: return MachineQueue() to emptySet()
+        val ownQueue = state.queue(machineId) ?: return MachineQueue() to emptySet()
+        val standAlone = forecast.standAloneKeys.filterTo(mutableSetOf()) { key ->
+            ownQueue.waiting.any { it.key == key }
+        }
+        val queue = if (standAlone.isEmpty()) ownQueue else ownQueue.copy(displayStandAloneKeys = standAlone)
         val partner = PairedMachineQueues.activePartner(state, policy, machineId)
             ?: return queue to emptySet()
         val arriving = forecast.arrivingKeys(state, machineId)

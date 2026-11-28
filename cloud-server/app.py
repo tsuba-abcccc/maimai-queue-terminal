@@ -779,7 +779,7 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         CORS_ORIGIN=configured_cors_origin,
         PUBLIC_SITE_URL=configured_public_site_url.rstrip("/"),
         LATEST_TERMINAL_VERSION=os.getenv(
-            "QUEUE_LATEST_TERMINAL_VERSION", "1.0.0"
+            "QUEUE_LATEST_TERMINAL_VERSION", "1.0.1"
         ),
         LATEST_WEBSITE_VERSION=os.getenv(
             "QUEUE_LATEST_WEBSITE_VERSION", "1.0.0"
@@ -5915,6 +5915,11 @@ def read_queue_logs():
     before_text = request.args.get("before", "").strip()
     limit_text = request.args.get("limit", "50").strip()
     operation_source = request.args.get("source", "").strip().upper()
+    # One registration's log, as 查看日志 in its details lists it (2026-11-28): the entries that
+    # name it among the registrations they affect.
+    registration_id = request.args.get("registration_id", "").strip().lower()
+    if registration_id and not PUBLIC_ID_PATTERN.fullmatch(registration_id):
+        return jsonify({"ok": False, "error": "registration_id 登记编号无效。"}), 400
     allowed_sources = {
         "MOBILE_DEVICE",
         "WEBSITE_REMOTE",
@@ -5977,6 +5982,12 @@ def read_queue_logs():
         if operation_source:
             query += " AND operation_source = ?"
             parameters.append(operation_source)
+        if registration_id:
+            query += (
+                " AND EXISTS (SELECT 1 FROM json_each(queue_event.registration_ids)"
+                " WHERE json_each.value = ?)"
+            )
+            parameters.append(registration_id)
         query += " ORDER BY id DESC LIMIT ?"
         parameters.append(limit + 1)
         rows = connection.execute(query, parameters).fetchall()
@@ -14199,6 +14210,19 @@ def normalize_registration(source: Any, label: str) -> dict[str, Any]:
     own_estimated_wait_upper_minutes = read_estimated_wait_upper_minutes(
         source, "own_estimated_wait_upper_minutes", own_estimated_wait_minutes
     )
+    # The wait if the registration stays at its machine, which the dialog of its preview at the
+    # other machine of a pair sets beside its own wait (2026-11-28); the terminal sends it only
+    # where the two differ, and only a registration that may be arranged elsewhere has it.
+    # Older terminals leave both out.
+    estimated_wait_here_minutes = read_optional_integer(
+        source, "estimated_wait_here_minutes", minimum=0, maximum=100_000
+    )
+    if not also_queues_at_paired_machine:
+        estimated_wait_here_minutes = None
+    estimated_wait_here_uncertain = (
+        read_optional_flag(source, "estimated_wait_here_uncertain")
+        and estimated_wait_here_minutes is not None
+    )
     # A registration that plays alone may let an open registration behind it pass over it and
     # play with the open registration ahead of it (maintainer, 2026-11-26), and so may a fixed
     # pair (2026-11-27), whose two registrations then both carry the choice; see
@@ -14244,6 +14268,8 @@ def normalize_registration(source: Any, label: str) -> dict[str, Any]:
         "own_estimated_wait_minutes": own_estimated_wait_minutes,
         "own_estimated_wait_uncertain": own_estimated_wait_uncertain,
         "own_estimated_wait_upper_minutes": own_estimated_wait_upper_minutes,
+        "estimated_wait_here_minutes": estimated_wait_here_minutes,
+        "estimated_wait_here_uncertain": estimated_wait_here_uncertain,
         "allows_passing": allows_passing,
         "passing_over": passing_over,
         "registration_type": registration_type,
