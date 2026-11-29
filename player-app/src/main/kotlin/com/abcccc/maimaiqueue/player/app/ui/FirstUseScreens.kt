@@ -82,7 +82,8 @@ fun VenueAddressScreen(state: AppState, onBack: () -> Unit) {
             },
             placeholder = "https://",
             error = state.addressError.isNotEmpty(),
-            keyboardType = KeyboardType.Uri
+            keyboardType = KeyboardType.Uri,
+            autoFocus = true
         )
         if (state.addressError.isNotEmpty()) FieldHelp(state.addressError, error = true)
     }
@@ -110,7 +111,8 @@ fun LoginScreen(state: AppState, onBack: () -> Unit, onScan: () -> Unit) {
                 },
                 placeholder = "输入 QQ 号",
                 error = login.error.isNotEmpty(),
-                keyboardType = KeyboardType.Number
+                keyboardType = KeyboardType.Number,
+                autoFocus = true
             )
             if (login.error.isNotEmpty()) FieldHelp(login.error, error = true)
             state.venue?.name?.takeIf(String::isNotEmpty)?.let { PageNote("机厅：$it") }
@@ -148,7 +150,8 @@ fun LoginScreen(state: AppState, onBack: () -> Unit, onScan: () -> Unit) {
                 },
                 placeholder = "输入账户密码",
                 error = login.error.isNotEmpty(),
-                password = true
+                password = true,
+                autoFocus = true
             )
             if (login.error.isNotEmpty()) FieldHelp(login.error, error = true)
             Box(Modifier.padding(top = 4.dp)) {

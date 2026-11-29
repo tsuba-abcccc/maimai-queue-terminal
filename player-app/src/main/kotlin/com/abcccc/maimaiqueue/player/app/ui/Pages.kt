@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -253,8 +254,20 @@ fun InputField(
     error: Boolean = false,
     password: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** U33 (maintainer 2026-11-29): a page whose first job is typing selects its field and opens the keyboard. */
+    autoFocus: Boolean = false
 ) {
+    val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    if (autoFocus) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            // After the page has been laid out, or the request finds no field yet.
+            kotlinx.coroutines.delay(150)
+            runCatching { focus.requestFocus() }
+            keyboard?.show()
+        }
+    }
     Box(
         Modifier.padding(top = 10.dp).fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(CardBackground)
             .border(if (error) 2.dp else 1.dp, if (error) Destructive else InputBorder, RoundedCornerShape(12.dp))
@@ -284,7 +297,7 @@ fun InputField(
             cursorBrush = SolidColor(SystemBlue),
             visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().focusRequester(focus)
         )
     }
 }

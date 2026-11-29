@@ -520,6 +520,25 @@ class AppState(private val context: Context) {
             return
         }
         startJoin(join, opened)
+        if (opened.step == ScanStep.CONFIRM || opened.step == ScanStep.COMPLETE) {
+            // U35 (maintainer 2026-11-29): a player already in the queue is told so at once, with
+            // the page of the online join, instead of after 完成并加入排队.
+            repository?.refresh()
+            val data = repository?.state?.value
+            data?.accountQueue?.registrations?.firstOrNull()?.let { own ->
+                val existing = org.json.JSONObject()
+                    .put("registration_id", own.registrationId)
+                    .put("machine_id", own.machineId)
+                    .put("position", own.position?.name ?: org.json.JSONObject.NULL)
+                    .put("position_index", own.positionIndex ?: org.json.JSONObject.NULL)
+                val place = com.abcccc.maimaiqueue.player.OnlineJoinRules.existingRegistrationText(
+                    existing,
+                    QueueSnapshot.registrationLocations(data.snapshot?.machines.orEmpty())
+                )
+                join.alreadyQueued = "当前在$place。" +
+                    if (own.onlineRegistrationPendingCheckIn) ALREADY_QUEUED_CHECK_IN else ""
+            }
+        }
         scanJoin = join
         screen = Screen.ScanJoin
         followScanJoin(join)
@@ -721,6 +740,10 @@ class AppState(private val context: Context) {
     companion object {
         const val ADDRESS_UNREACHABLE = "暂时无法连接这个地址。请核对地址后重试。"
         const val REMINDERS_BLOCKED = "系统已关闭 maimai Q 的通知。请在系统设置中允许通知后再开启。"
+
+        /** The website's sentence for an existing registration that still waits for check-in (online join, 已在排队). */
+        const val ALREADY_QUEUED_CHECK_IN =
+            "这份线上登记仍需在创建后的 30 分钟内到现场终端完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。"
 
         /** The origin of what the player typed; https:// is assumed when no scheme is given. */
         fun originOf(text: String): String? {

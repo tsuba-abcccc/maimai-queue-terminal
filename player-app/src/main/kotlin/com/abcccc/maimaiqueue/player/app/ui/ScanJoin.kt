@@ -101,6 +101,8 @@ class ScanJoinState(val link: QrLink) : JoinReminderQuestion {
     override var reminderTick by mutableStateOf<Boolean?>(null)
     override var reminderError by mutableStateOf("")
     var explanation by mutableStateOf<Explanation?>(null)
+    /** U35: where the player's registration already is, when they have one (shown instead of J1). */
+    var alreadyQueued by mutableStateOf<String?>(null)
     /** The explanations opened by themselves in this flow, so that each opens once. */
     val explained = mutableSetOf<String>()
 }
@@ -125,6 +127,19 @@ const val CONFIRMING_REGISTRATION_DETAIL_APP = "暂时无法连接服务器，�
 @Composable
 fun ScanJoinScreen(join: ScanJoinState, view: QueueView?, callbacks: ScanJoinCallbacks) {
     val state = join.state
+    val alreadyQueued = join.alreadyQueued
+    if (alreadyQueued != null && (state.step == ScanStep.CONFIRM || state.step == ScanStep.COMPLETE)) {
+        // U35: the online join's 已在排队 page, before anything is filled in.
+        ResultPage(
+            mark = ResultMark.INFO,
+            top = 150.dp,
+            title = "已在排队",
+            text = "这名玩家已经有一份有效登记，不能重复加入。",
+            note = alreadyQueued,
+            primary = "查看我的排队" to callbacks.onLeave
+        )
+        return
+    }
     when (state.step) {
         ScanStep.CONFIRM -> if (join.showingCompletion) CompletionPage(join, callbacks) else ConfirmPage(join, view, callbacks)
         ScanStep.COMPLETE -> CompletionPage(join, callbacks)

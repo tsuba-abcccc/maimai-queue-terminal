@@ -3844,6 +3844,9 @@ onBeforeUnmount(() => {
                 @click="openExistingOnlineRegistration(onlineJoinExistingRegistration)">
                 {{ onlineJoinAudience === 'OTHER' ? '查看这份登记' : '查看我的排队' }}
               </button>
+              <!-- U34 (maintainer, 2026-11-29): a player already in the queue can still register a friend. -->
+              <button v-if="onlineJoinAudience === 'SELF'" class="queue-online-secondary" type="button"
+                @click="beginOtherOnlineJoin">为他人创建线上登记</button>
             </div>
 
             <div v-else-if="onlineJoinStep === 'PENDING'" class="queue-online-result" aria-live="polite">

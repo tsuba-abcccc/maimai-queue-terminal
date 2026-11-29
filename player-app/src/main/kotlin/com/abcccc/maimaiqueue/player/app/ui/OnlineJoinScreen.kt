@@ -268,7 +268,9 @@ fun OnlineJoinScreen(join: OnlineJoinController, view: QueueView?, callbacks: On
                 title = "已在排队",
                 text = "这名玩家已经有一份有效登记，不能重复加入。",
                 note = text + if (pending && state.lookup?.profile?.setupComplete == false) "这份玩家资料尚未补全。到场后须先在终端补全资料，才能签到。" else "",
-                primary = (if (self) "查看我的排队" else "查看这份登记") to callbacks.onLeave
+                primary = (if (self) "查看我的排队" else "查看这份登记") to callbacks.onLeave,
+                // U34 (maintainer 2026-11-29): a player already in the queue can still register a friend.
+                secondary = if (self) "为他人创建线上登记" to callbacks.onOther else null
             )
         }
         OnlineJoinStep.PENDING -> WaitingLayout(
