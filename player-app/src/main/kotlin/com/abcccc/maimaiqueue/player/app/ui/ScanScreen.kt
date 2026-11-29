@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,11 +44,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -119,7 +123,7 @@ fun ScanScreen(
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(2.dp))
-            Text("返回", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("返回", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, style = overCamera())
         }
     }
     sheet()
@@ -218,20 +222,47 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
             },
             modifier = Modifier.fillMaxSize()
         )
+        // U37: the camera image may be bright (a white wall, a lamp). Dark fades behind 返回 (with the
+        // status bar) and 打开手电筒, and a soft shadow on every text over the image.
+        Box(
+            Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .45f), Color.Transparent)))
+                .statusBarsPadding().height(88.dp)
+        )
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .45f))))
+                .navigationBarsPadding().height(150.dp)
+        )
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(210.dp))
             Viewfinder()
-            Spacer(Modifier.height(28.dp))
-            Text(SCAN_TITLE, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, textAlign = TextAlign.Center)
-            Text(
-                if (unreadable) SCAN_UNREADABLE else SCAN_HINT,
-                color = if (unreadable) Color(0xFFFF8A80) else Color.White.copy(alpha = .75f),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-                fontWeight = if (unreadable) FontWeight.SemiBold else FontWeight.Normal,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp)
-            )
+            Spacer(Modifier.height(20.dp))
+            // The two lines on a translucent dark backing: a shadow alone is not enough over white or green.
+            Column(
+                Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = .45f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    SCAN_TITLE,
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 22.sp,
+                    textAlign = TextAlign.Center,
+                    style = overCamera()
+                )
+                Text(
+                    if (unreadable) SCAN_UNREADABLE else SCAN_HINT,
+                    color = if (unreadable) Color(0xFFFF8A80) else Color.White.copy(alpha = .85f),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = if (unreadable) FontWeight.SemiBold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    style = overCamera(),
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
         }
         Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 46.dp)) {
             Text(
@@ -239,6 +270,7 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
                 color = Color.White,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
+                style = overCamera(),
                 modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
                     torch = !torch
                     scanner.setTorch(torch)
@@ -246,6 +278,21 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
             )
         }
     }
+}
+
+/** Text over the camera image: a soft dark shadow, so that it can be read over a bright image (U37). */
+@Composable
+private fun overCamera(): TextStyle {
+    val density = LocalDensity.current
+    return LocalTextStyle.current.merge(
+        TextStyle(
+            shadow = Shadow(
+                color = Color.Black.copy(alpha = .6f),
+                offset = Offset(0f, with(density) { 1.dp.toPx() }),
+                blurRadius = with(density) { 4.dp.toPx() }
+            )
+        )
+    )
 }
 
 /** The viewfinder of the mockup: four white corners 36 long, 4 wide, and a blue line across. */
@@ -266,6 +313,8 @@ private fun Viewfinder() {
             }
             rotate(angle, pivot = corner) {
                 translate(corner.x, corner.y) {
+                    // A faint dark edge, so that the corners show over a white image (U37).
+                    drawPath(path, Color.Black.copy(alpha = .28f), style = Stroke(stroke + 3.dp.toPx(), cap = StrokeCap.Butt))
                     drawPath(path, Color.White, style = Stroke(stroke, cap = StrokeCap.Butt))
                 }
             }
