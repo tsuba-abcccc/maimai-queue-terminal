@@ -3,6 +3,7 @@ package com.abcccc.maimaiqueue.player.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -314,7 +315,7 @@ private fun OwnActions(view: QueueView, onOwnAction: (QueueActionMode) -> Unit) 
     val ctx = LocalContext.current
     HorizontalDivider(thickness = 1.dp, color = Hairline)
     // Each button a quarter of the card wide; fewer than four stay centred at that width (mockup Q1-c).
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)) {
         val buttonWidth = maxWidth / 4
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             actions.forEach { (mode, label, icon) ->
@@ -348,20 +349,22 @@ private fun CardCircle(label: String, icon: OperationIcon, enabled: Boolean, red
         red -> RedSoftBackground
         else -> SoftBlue
     }
-    Column(modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    // Without a name under the circle (maintainer, 2026-11-29: “我的登记的四个操作按钮……下方可以去掉
+    // 文字”): the icons are the chosen ones of each operation; a long press says the name, and the
+    // screen reader reads it (design 1.6).
+    val context = LocalContext.current
+    Box(
+        modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClickLabel = label,
+                onClick = onClick,
+                onLongClick = { android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show() }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
         Box(Modifier.size(48.dp).clip(CircleShape).background(circleColor), contentAlignment = Alignment.Center) {
             Icon(icon.imageVector, contentDescription = label, tint = if (enabled) contentColor else FaintMarkColor, modifier = Modifier.size(22.dp))
         }
-        Text(
-            // Breaks only after the first word, as the terminal's round buttons (operationCircleLabel).
-            com.abcccc.maimaiqueue.operationCircleLabel(label),
-            color = contentColor,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            lineHeight = 17.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp)
-        )
     }
 }
 

@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,6 +27,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -48,6 +51,9 @@ import com.abcccc.maimaiqueue.ui.theme.MaimaiQueueTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** How much smaller the phone's text is than the terminal's sizes (maintainer, 2026-11-29). */
+const val PHONE_TEXT_SCALE = 0.92f
+
 /** The app's only activity: the pages of design 二, the four tabs, and the sheets over them. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,9 +62,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             // Always light (design 1.1): colours carry states and have no dark version yet.
             MaimaiQueueTheme(darkTheme = false, dynamicColor = false) {
-                val context = LocalContext.current
-                val state = remember { AppState(context) }
-                PlayerApp(state)
+                // Text a little smaller than the terminal's sizes, for looks on a phone (maintainer,
+                // 2026-11-29: “手机端的字体可以稍微小一点点，以美观为主”). The player's own font
+                // size setting still applies on top.
+                val density = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density.density, density.fontScale * PHONE_TEXT_SCALE)
+                ) {
+                    val context = LocalContext.current
+                    val state = remember { AppState(context) }
+                    PlayerApp(state)
+                }
             }
         }
     }
