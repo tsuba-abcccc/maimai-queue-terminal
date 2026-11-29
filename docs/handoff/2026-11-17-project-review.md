@@ -6401,3 +6401,14 @@ Gradle 用 `-q` 时成功没有输出，结果看 `build/test-results/**/*.xml`�
 
 321. **扫码登记被旧资料的昵称拒绝**：服务端修复并部署，见上。
 
+### 7.184 发布 1.1.0 时清理移动端分支的本机旧文件（2026-11-30 北京时间，待办）
+
+维护者：“下个版本发布时，清理这个分支在本机的旧文件”。
+
+- **要清理的**：移动端会话的工作树 `.claude/worktrees/player-app`（约 710 MB，含构建输出）和分支 `claude/player-app`。分支的全部提交已在 `main` 上（`33b8869` 起），移动端之后直接在 `main` 上改，这两样不再使用。
+- **时机**：1.1.0 发布完成之后（发布包和 GitHub Release 都确认无误再删）。
+- **做法**：先确认工作树里没有未提交的改动、分支已全部并入 `main`（`git merge-base --is-ancestor claude/player-app main`），再 `git worktree remove .claude/worktrees/player-app` 和 `git branch -d claude/player-app`（`-d` 不会删未并入的分支）。删除前向维护者说明要删什么。
+- 卡顿修复的工作树 `.claude/worktrees/compassionate-borg-dbf75e` 和分支按 7.179 另行处理，不在这一项里。
+
+322. **发布 1.1.0 时清理移动端分支的本机旧文件**：待办，见上。
+
