@@ -48,7 +48,7 @@ val localAppVersionName = "1.0.2"
 val terminalAppVersionName = "1.0.2"
 val managementAppVersionName = "1.0.2"
 val localVersionCode = 74
-val terminalVersionCode = 77
+val terminalVersionCode = 78
 val managementVersionCode = 70
 
 android {
