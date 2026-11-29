@@ -4,6 +4,9 @@ import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -39,7 +42,14 @@ import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
 import com.abcccc.maimaiqueue.player.app.reminders.ReminderService
 import com.abcccc.maimaiqueue.player.app.ui.AppState
 import com.abcccc.maimaiqueue.player.app.ui.AppTab
+import com.abcccc.maimaiqueue.player.app.ui.AppSheet
 import com.abcccc.maimaiqueue.player.app.ui.AppTabBar
+import com.abcccc.maimaiqueue.player.app.ui.ProfileCallbacks
+import com.abcccc.maimaiqueue.player.app.ui.ProfileTab
+import com.abcccc.maimaiqueue.player.app.ui.SheetPrimary
+import com.abcccc.maimaiqueue.player.app.ui.SheetText
+import com.abcccc.maimaiqueue.player.app.ui.SheetTextButton
+import com.abcccc.maimaiqueue.player.app.ui.SheetTitle
 import com.abcccc.maimaiqueue.player.app.ui.BannerKind
 import com.abcccc.maimaiqueue.player.app.ui.OwnActionSheets
 import com.abcccc.maimaiqueue.player.app.ui.OwnSheet
@@ -150,6 +160,25 @@ private fun MainTabs(state: AppState) {
             )
         }
     }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        state.setReminders(true, granted)
+    }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val type = context.contentResolver.getType(uri) ?: "image/jpeg"
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (bytes != null && bytes.size <= 8 * 1024 * 1024) state.uploadAvatar(bytes, type)
+    }
+    if (state.signOutVisible) {
+        AppSheet(onDismiss = { state.signOutVisible = false }) {
+            SheetTitle("退出登录？")
+            SheetText("退出后，这台手机不再显示本人的登记，排队提醒随之停止；玩家资料和登记不受影响。")
+            SheetPrimary("退出登录", danger = true, onClick = state::signOut)
+            SheetTextButton("取消") { state.signOutVisible = false }
+        }
+    }
     if (state.tab == AppTab.SCAN) {
         state.tab = AppTab.QUEUE
         state.screen = Screen.Scan(Screen.Main)
@@ -210,7 +239,33 @@ private fun MainTabs(state: AppState) {
                                 onMore = { scope.launch { api?.let { state.logs.load(it, queueId, reset = false) } } }
                             )
                         }
-                        AppTab.PROFILE -> TabPageHeader("玩家资料")
+                        AppTab.PROFILE -> ProfileTab(
+                            account = data.account,
+                            venueName = state.venue?.name.orEmpty(),
+                            remindersEnabled = state.remindersEnabled,
+                            remindersError = state.remindersError,
+                            privacyError = state.privacyError,
+                            updateAvailable = false,
+                            callbacks = ProfileCallbacks(
+                                onSignIn = { state.screen = Screen.Login },
+                                onEditRow = { },
+                                onRemindersChange = { enabled ->
+                                    if (enabled && !ReminderService.canNotify(context) && android.os.Build.VERSION.SDK_INT >= 33) {
+                                        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        state.setReminders(enabled, ReminderService.canNotify(context))
+                                    }
+                                },
+                                onPrivacyChange = state::setPrivacy,
+                                onChangePassword = { },
+                                onSignOut = { state.signOutVisible = true },
+                                onVenue = { state.screen = Screen.VenueAddress },
+                                onAppDetails = { },
+                                onAvatar = {
+                                    avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                            )
+                        )
                         AppTab.SCAN -> Unit
                     }
                 }

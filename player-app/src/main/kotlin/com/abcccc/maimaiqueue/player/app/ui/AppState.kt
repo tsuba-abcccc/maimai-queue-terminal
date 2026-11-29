@@ -79,6 +79,81 @@ class AppState(private val context: Context) {
 
     val login = LoginState()
 
+    // 玩家资料
+    var remindersEnabled by mutableStateOf(graph.preferences.remindersEnabled)
+        private set
+    var remindersError by mutableStateOf("")
+    var privacyError by mutableStateOf("")
+    var signOutVisible by mutableStateOf(false)
+
+    /** 排队期间在这台手机上提醒; [allowed] is whether the system lets the app post notifications. */
+    fun setReminders(enabled: Boolean, allowed: Boolean) {
+        if (enabled && !allowed) {
+            remindersError = "系统已关闭 maimai Q 的通知。请在系统设置中允许通知后再开启。"
+            graph.preferences.remindersEnabled = false
+            remindersEnabled = false
+            return
+        }
+        remindersError = ""
+        graph.preferences.remindersEnabled = enabled
+        remindersEnabled = enabled
+        if (enabled) {
+            if (!repository?.state?.value?.accountQueue?.registrations.isNullOrEmpty()) {
+                com.abcccc.maimaiqueue.player.app.reminders.ReminderService.start(context)
+            }
+        } else {
+            com.abcccc.maimaiqueue.player.app.reminders.ReminderService.stop(context)
+        }
+    }
+
+    /** A privacy switch, saved at once; it springs back with the reason when the save fails. */
+    fun setPrivacy(field: String, value: Boolean) {
+        val api = api() ?: return
+        val account = repository?.state?.value?.account ?: return
+        privacyError = ""
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    api.updateProfile(org.json.JSONObject().put(field, value), account.profile.profileRevision)
+                }
+            } catch (error: Exception) {
+                privacyError = messageOf(error)
+            }
+            repository?.forgetAccount()
+            repository?.refresh()
+        }
+    }
+
+    /** 退出登录 (P7): the app forgets the token whatever the server answers. */
+    fun signOut() {
+        val api = api()
+        val saved = venue ?: return
+        signOutVisible = false
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { api?.logout() } }
+            graph.tokens.remove(saved.origin)
+            signedIn = false
+            com.abcccc.maimaiqueue.player.app.reminders.ReminderService.stop(context)
+            repository?.forgetAccount()
+            repository?.refresh()
+        }
+    }
+
+    /** 点击头像修改头像: uploads the picked picture (at most 8 MB; the server crops it). */
+    fun uploadAvatar(bytes: ByteArray, contentType: String) {
+        val api = api() ?: return
+        val account = repository?.state?.value?.account ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { api.uploadAvatar(bytes, contentType, account.profile.profileRevision) }
+            } catch (error: Exception) {
+                privacyError = messageOf(error)
+            }
+            repository?.forgetAccount()
+            repository?.refresh()
+        }
+    }
+
     /** 操作日志 of the current venue. */
     val logs = LogsState()
 
