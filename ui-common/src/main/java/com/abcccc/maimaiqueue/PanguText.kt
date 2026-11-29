@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 
 @Composable
-internal fun Text(
+fun Text(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
@@ -90,7 +90,7 @@ internal fun Text(
 }
 
 @Composable
-internal fun Text(
+fun Text(
     text: AnnotatedString,
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
@@ -139,14 +139,14 @@ internal fun Text(
  * A plain string as [Text] draws it: with pangu spacing and, when it has a separator, the side
  * room of the separator. Use it to measure a text the same way it will be drawn.
  */
-internal fun appDisplayText(value: String): AnnotatedString =
+fun appDisplayText(value: String): AnnotatedString =
     if ('·' in value) {
         withAppMiddleDotSideSpace(panguSpacing(AnnotatedString(value)))
     } else {
         AnnotatedString(panguSpacing(value))
     }
 
-internal fun panguSpacing(value: AnnotatedString): AnnotatedString {
+fun panguSpacing(value: AnnotatedString): AnnotatedString {
     if (value.isEmpty()) return value
     val compactedText = compactAppMiddleDotSpacing(value.text)
     val compacted = if (compactedText == value.text) {
@@ -191,14 +191,14 @@ internal fun panguSpacing(value: AnnotatedString): AnnotatedString {
  * strings do not change. A half-width space in the system font is about 0.25 em, which reads
  * slightly too wide around the dot; this is a little narrower.
  */
-internal const val APP_MIDDLE_DOT_SIDE_SPACE_EM = 0.15f
+const val APP_MIDDLE_DOT_SIDE_SPACE_EM = 0.15f
 
 /**
  * Gives every `·` the same room on both sides. Android spreads letter spacing evenly before and
  * after a glyph, so spacing the dot alone by twice the side room adds that room on each side,
  * in proportion to the font size, whatever the surrounding text.
  */
-internal fun withAppMiddleDotSideSpace(value: AnnotatedString): AnnotatedString {
+fun withAppMiddleDotSideSpace(value: AnnotatedString): AnnotatedString {
     var dotIndex = value.text.indexOf('·')
     if (dotIndex < 0) return value
     val builder = AnnotatedString.Builder(value)

@@ -25,3 +25,6 @@ dependencyResolutionManagement {
 rootProject.name = "maimai Q"
 include(":app")
 include(":queue-core")
+include(":ui-common")
+include(":player-client")
+include(":player-app")

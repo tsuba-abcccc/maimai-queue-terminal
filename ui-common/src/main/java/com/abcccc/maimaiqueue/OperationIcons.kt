@@ -29,12 +29,13 @@ import androidx.compose.ui.unit.dp
  * middle is 0.38 above. An icon centred there shares the characters' centre line whatever the
  * font's line height (dialog titles, maintainer 2026-11-28).
  */
-internal const val CJK_CENTRE_ABOVE_BASELINE = 0.38f
+const val CJK_CENTRE_ABOVE_BASELINE = 0.38f
 
 /** One line of an icon: SVG path data, and how strongly it is drawn (the origin of 转至 is faint). */
-internal class OperationIconPath(val pathData: String, val alpha: Float = 1f)
+class OperationIconPath(val pathData: String, val alpha: Float = 1f)
 
-private fun strokeIcon(name: String, vararg paths: OperationIconPath): ImageVector {
+/** An icon of lines 2 wide on a 24 grid, as every operation icon (also for the player app's tab icons). */
+fun strokeIcon(name: String, vararg paths: OperationIconPath): ImageVector {
     val builder = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
@@ -57,11 +58,11 @@ private fun strokeIcon(name: String, vararg paths: OperationIconPath): ImageVect
 }
 
 /** A circle as path data, as the mockup's `<circle>`. */
-internal fun circlePath(cx: Float, cy: Float, r: Float): String =
+fun circlePath(cx: Float, cy: Float, r: Float): String =
     "M${cx - r} ${cy} a$r $r 0 1 0 ${2 * r} 0 a$r $r 0 1 0 ${-2 * r} 0"
 
 /** A rounded rectangle as path data, as the mockup's `<rect rx>`. */
-internal fun roundedRectPath(x: Float, y: Float, width: Float, height: Float, radius: Float): String {
+fun roundedRectPath(x: Float, y: Float, width: Float, height: Float, radius: Float): String {
     val innerWidth = width - 2 * radius
     val innerHeight = height - 2 * radius
     return "M${x + radius} $y h$innerWidth a$radius $radius 0 0 1 $radius $radius v$innerHeight " +
@@ -74,7 +75,7 @@ internal fun roundedRectPath(x: Float, y: Float, width: Float, height: Float, ra
  * [red]: the operation removes something or corrects the record, so its buttons are red and its
  * icon is drawn in red wherever it stands alone (a dialog title, the management app).
  */
-internal enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = false) {
+enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = false) {
     /** 更改游玩偏好: three sliders, each with its knob. */
     CHANGE_PREFERENCE(
         listOf(

@@ -5540,7 +5540,7 @@ internal fun RegistrationApp() {
                                                 setQueue(machineId, queue)
                                             }
                                         }
-                                        commitPairedCommandEffects(beforeQueues, result.state, result.changedMachineIds, command.source.auditLogSource)
+                                        commitPairedCommandEffects(beforeQueues, result.state, result.changedMachineIds, command.auditLogSource)
                                         nextKey = maxOf(
                                             nextKey,
                                             result.state.nextRegistrationKey
@@ -5580,7 +5580,7 @@ internal fun RegistrationApp() {
                                                     destinationMachineCapacity = queueRuleSettings
                                                         .machineConfiguration(destinationMachineId)
                                                         .capacity,
-                                                    source = command.source.auditLogSource
+                                                    source = command.auditLogSource
                                                 )?.let(::appendAuditLog)
                                             }
                                         } else {
@@ -5599,7 +5599,7 @@ internal fun RegistrationApp() {
                                                             PublicQueueEventType.REGISTRATION_REMOVED
                                                          else -> null
                                                      },
-                                                     source = command.source.auditLogSource,
+                                                     source = command.auditLogSource,
                                                      classifyAvailabilityOutcomes = command.operation in setOf(
                                                          RemoteQueueOperation.DEFER_ONE_ROUND,
                                                          RemoteQueueOperation.TEMPORARILY_LEAVE
@@ -5681,7 +5681,7 @@ internal fun RegistrationApp() {
                                                 applyPlayerProfileToState(
                                                     profile,
                                                     recordAudit = false,
-                                                    source = command.source.auditLogSource
+                                                    source = command.auditLogSource
                                                 )
                                             }
                                             if (!persisted) {
@@ -5736,7 +5736,7 @@ internal fun RegistrationApp() {
                                                 applyPlayerProfileToState(
                                                     profile,
                                                     recordAudit = false,
-                                                    source = command.source.auditLogSource
+                                                    source = command.auditLogSource
                                                 )
                                             }
                                             if (!persisted) {
@@ -9895,6 +9895,7 @@ private fun AuditLogScreen(
         AuditLogSource.ON_SITE_TERMINAL to "现场终端",
         AuditLogSource.QQ_BOT to "QQ Bot",
         AuditLogSource.SYSTEM_AUTOMATIC to "系统自动",
+        AuditLogSource.MOBILE_APP to "移动端",
         AuditLogSource.WEBSITE_REMOTE to "网页端",
         AuditLogSource.MOBILE_DEVICE to "移动设备",
         AuditLogSource.MANAGEMENT_APP to "管理端"
@@ -12504,6 +12505,7 @@ private fun auditLogSourceLabel(source: AuditLogSource): String = when (source) 
     AuditLogSource.WEBSITE_REMOTE -> "网页端"
     AuditLogSource.MOBILE_DEVICE -> "移动设备"
     AuditLogSource.MANAGEMENT_APP -> "管理端"
+    AuditLogSource.MOBILE_APP -> "移动端"
 }
 
 private fun remoteQueueOperationFeedbackTitle(operation: RemoteQueueOperation): String =
@@ -16261,36 +16263,6 @@ private enum class JoinFlowPage(val index: Int) {
     MACHINE(0), METHOD(1), NICKNAME(2), PROFILE(2), PREFERENCE(3), CONFIRM(3)
 }
 
-private fun pathIcon(name: String, pathData: String): ImageVector =
-    ImageVector.Builder(
-        name = name,
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).addPath(pathData = addPathNodes(pathData), fill = SolidColor(Color.Black)).build()
-
-// Material Icons, rounded set: the same path data draws the mockup, so the two cannot differ.
-private val PersonRoundIcon: ImageVector by lazy {
-    pathIcon(
-        "PersonRound",
-        "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v1c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-1c0-2.66-5.33-4-8-4z"
-    )
-}
-private val SmartphoneRoundIcon: ImageVector by lazy {
-    pathIcon(
-        "SmartphoneRound",
-        "M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM16 18H8c-.55 0-1-.45-1-1V7c0-.55.45-1 1-1h8c.55 0 1 .45 1 1v10c0 .55-.45 1-1 1z"
-    )
-}
-private val PeopleRoundIcon: ImageVector by lazy {
-    pathIcon(
-        "PeopleRound",
-        "M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V18c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-1.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05.02.01.03.03.04.04 1.14.83 1.93 1.94 1.93 3.41V18c0 .35-.07.69-.18 1H22c.55 0 1-.45 1-1v-1.5c0-2.33-4.67-3.5-7-3.5z"
-    )
-}
-private val MinusIcon: ImageVector by lazy { pathIcon("Minus", "M5 11h14v2H5z") }
-
 /**
  * A step of a flow on the whole screen: the summary of every step on the left, the step itself
  * on the right. Nothing is centred in the empty space; both columns start at the top.
@@ -16458,94 +16430,8 @@ private fun FlowListGroup(modifier: Modifier = Modifier, content: @Composable Co
     )
 }
 
-/**
- * One choice in a [FlowListGroup]: an optional leading mark, a title with one line of
- * explanation, and an optional trailing mark. The hairline above starts under the text.
- */
-@Composable
-private fun FlowListRow(
-    title: String,
-    description: String,
-    onClick: () -> Unit,
-    leading: (@Composable () -> Unit)? = null,
-    /** Start of the hairline above this row; null for the first row of a group. */
-    dividerInset: Dp? = null,
-    selected: Boolean = false,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-    /** What the explanation of a grey row is about; the title unless that reads badly. */
-    disabledActionTitle: String = title,
-    titleBadge: String? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    /** A nested tick box follows inside the same row, 10 dp below its text block. */
-    continuesBelow: Boolean = false
-) {
-    val context = LocalContext.current
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = if (continuesBelow) 78.dp else 80.dp)
-                .background(if (selected) SelectedRowBackground else Color.Transparent)
-                .clickable {
-                    if (enabled) onClick() else showDisabledActionReason(context, disabledActionTitle, disabledReason)
-                }
-                .padding(
-                    start = QueueSpacing.L,
-                    end = QueueSpacing.L,
-                    top = QueueSpacing.M,
-                    bottom = if (continuesBelow) 10.dp else QueueSpacing.M
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            leading?.invoke()
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        title,
-                        color = if (enabled) PrimaryText else TertiaryText,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    titleBadge?.let { badge ->
-                        Spacer(Modifier.width(QueueSpacing.S))
-                        FlowBadge(badge)
-                    }
-                }
-                Spacer(Modifier.height(QueueSpacing.XS))
-                Text(
-                    description,
-                    color = if (enabled) SecondaryText else TertiaryText,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-            }
-            trailing?.invoke()
-        }
-        if (dividerInset != null) {
-            HorizontalDivider(
-                Modifier.align(Alignment.TopStart).padding(start = dividerInset),
-                color = Separator.copy(alpha = .6f)
-            )
-        }
-    }
-}
-
 /** Inset of the hairline above a row that starts with a 42 dp tile. */
 private val FlowTileDividerInset = 72.dp
-private val FlowTextDividerInset = 16.dp
-
-/** A 42 dp tile in front of a row; its mark takes the colour it is given. */
-@Composable
-private fun FlowIconTile(enabled: Boolean = true, content: @Composable (Color) -> Unit) {
-    Box(
-        Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SoftBlue else NeutralBadgeBackground),
-        contentAlignment = Alignment.Center
-    ) {
-        content(if (enabled) SystemBlue else TertiaryText)
-    }
-}
-
 @Composable
 private fun FlowChevron(tint: Color = FaintMarkColor, size: Dp = 24.dp) {
     Icon(
@@ -16553,32 +16439,6 @@ private fun FlowChevron(tint: Color = FaintMarkColor, size: Dp = 24.dp) {
         contentDescription = null,
         tint = tint,
         modifier = Modifier.size(size)
-    )
-}
-
-@Composable
-private fun FlowBadge(text: String) {
-    Text(
-        text,
-        color = SystemBlue,
-        fontSize = QueueTextSize.Label,
-        fontWeight = FontWeight.SemiBold,
-        lineHeight = 15.sp,
-        modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(SoftBlue)
-            .padding(horizontal = QueueSpacing.S, vertical = 2.dp)
-    )
-}
-
-@Composable
-private fun FlowGreyBadge(text: String) {
-    Text(
-        text,
-        color = SecondaryText,
-        fontSize = QueueTextSize.Label,
-        fontWeight = FontWeight.Medium,
-        lineHeight = 15.sp,
-        modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(NeutralBadgeBackground)
-            .padding(horizontal = QueueSpacing.S, vertical = 3.dp)
     )
 }
 
@@ -16603,109 +16463,8 @@ private fun FlowActions(content: @Composable RowScope.() -> Unit) {
     )
 }
 
-/** The main button of a step page: as wide as its words, not the whole column. */
-@Composable
-private fun FlowPrimaryButton(
-    text: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-    /** The operation's icon, when the step ends in a key operation (组成固定组合). */
-    icon: OperationIcon? = null
-) {
-    val context = LocalContext.current
-    Box(
-        Modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SystemBlue else DisabledBackground)
-            .clickable { if (enabled) onClick() else showDisabledActionReason(context, text, disabledReason) }
-            .padding(horizontal = 28.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        ButtonIconAndText(text, icon, if (enabled) Color.White else TertiaryText, QueueTextSize.Control)
-    }
-}
-
-/** The second button of a step page, to the left of the main one. */
-@Composable
-private fun FlowSecondaryButton(
-    text: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    disabledReason: String? = null
-) {
-    val context = LocalContext.current
-    Box(
-        Modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SoftBlue else DisabledBackground)
-            .clickable { if (enabled) onClick() else showDisabledActionReason(context, text, disabledReason) }
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text,
-            color = if (enabled) SystemBlue else TertiaryText,
-            fontSize = QueueTextSize.Control,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
 /** The gap between the two buttons of [FlowActions]. */
 private val FlowActionGap = 10.dp
-
-/** A label and its value in a [FlowListGroup], read-only. */
-@Composable
-private fun FlowDetailRow(
-    label: String,
-    value: String,
-    first: Boolean = false,
-    valueColor: Color = PrimaryText
-) {
-    FlowDetailRow(label, first) {
-        Text(value, color = valueColor, fontSize = QueueTextSize.Control, lineHeight = 21.sp)
-    }
-}
-
-@Composable
-private fun FlowDetailRow(label: String, first: Boolean = false, value: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                .padding(horizontal = QueueSpacing.L, vertical = QueueSpacing.M),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // One line height for label and value, so Latin and CJK text sit on the same centre line.
-            Text(
-                label,
-                color = SecondaryText,
-                fontSize = 13.sp,
-                lineHeight = 21.sp,
-                modifier = Modifier.width(128.dp)
-            )
-            Box(Modifier.weight(1f)) { value() }
-        }
-        if (!first) {
-            HorizontalDivider(
-                Modifier.align(Alignment.TopStart).padding(start = FlowTextDividerInset),
-                color = Separator.copy(alpha = .6f)
-            )
-        }
-    }
-}
-
-/** A short explanation on a white card, such as what a flow will and will not change. */
-@Composable
-private fun FlowNoteCard(title: String, text: String) {
-    val shape = RoundedCornerShape(CardRadius)
-    Column(
-        Modifier.fillMaxWidth().clip(shape).background(CardBackground).border(1.dp, Separator, shape)
-            .padding(horizontal = QueueSpacing.L, vertical = 14.dp)
-    ) {
-        Text(title, color = PrimaryText, fontSize = QueueTextSize.Control, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(QueueSpacing.XS))
-        Text(text, color = SecondaryText, fontSize = 13.sp, lineHeight = 19.sp)
-    }
-}
 
 /** An explanation under a step's content: grey, or orange when it warns, or red when it blocks. */
 @Composable
@@ -18928,23 +18687,6 @@ private fun BatchAmountScreen(
 }
 
 @Composable
-private fun StepperButton(increase: Boolean, onClick: () -> Unit, enabled: Boolean) {
-    Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SoftBlue else DisabledBackground)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = if (increase) Icons.Default.Add else MinusIcon,
-            contentDescription = if (increase) "增加" else "减少",
-            tint = if (enabled) SystemBlue else TertiaryText,
-            modifier = Modifier.size(22.dp)
-        )
-    }
-}
-
-@Composable
 private fun ClaimRegistrationScreen(
     displayId: String,
     summary: FlowSummary,
@@ -19372,58 +19114,6 @@ private fun FriendPairFlowDialog(
             CancelAction(onDismiss)
         }
     }
-}
-
-@Composable
-private fun FriendConsentConfirmation(
-    checked: Boolean,
-    text: String,
-    onToggle: () -> Unit,
-    fontSize: TextUnit = 12.sp,
-    lineHeight: TextUnit = 18.sp
-) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PageBackground)
-            .clickable(onClick = onToggle).padding(horizontal = 13.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TickBox(checked)
-        Spacer(Modifier.width(10.dp))
-        Text(text, color = PrimaryText, fontSize = fontSize, lineHeight = lineHeight)
-    }
-}
-
-/** A tick box for one of several independent choices (docs/ui-guide.md). */
-@Composable
-private fun TickBox(checked: Boolean, enabled: Boolean = true) {
-    Box(
-        Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))
-            .background(
-                when {
-                    !enabled -> PageBackground
-                    checked -> SystemBlue
-                    else -> CardBackground
-                }
-            )
-            .border(
-                1.dp,
-                when {
-                    !enabled -> Separator.copy(alpha = .6f)
-                    checked -> SystemBlue
-                    else -> Separator
-                },
-                RoundedCornerShape(6.dp)
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (checked) StraightCheckMark(Modifier.size(12.dp), color = if (enabled) Color.White else TertiaryText)
-    }
-}
-
-/** The tick box of a step page, at the size of the mockup (14 sp). */
-@Composable
-private fun FlowCheckRow(checked: Boolean, text: String, onToggle: () -> Unit) {
-    FriendConsentConfirmation(checked, text, onToggle, fontSize = QueueTextSize.Body, lineHeight = 20.sp)
 }
 
 @Composable
@@ -20296,64 +19986,6 @@ private fun MoveIntoPlayingConfirmation(
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
     }
-}
-
-/**
- * A tag that carries its own action in blue (临时登记 · 认领, 玩家资料 · 编辑). The whole tag is the
- * tappable area, at least 48 high (docs/ui-guide.md), while it looks no bigger than other tags.
- */
-@Composable
-private fun ActionPill(
-    label: String,
-    action: String,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-    onClick: () -> Unit
-) {
-    val context = LocalContext.current
-    Box(
-        Modifier.heightIn(min = MinTouchTarget)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (enabled) onClick() else showDisabledActionReason(context, action, disabledReason)
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            Modifier.clip(RoundedCornerShape(100.dp))
-                .background(PageBackground)
-                .padding(horizontal = 11.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(label, color = SecondaryText, fontSize = QueueTextSize.Label)
-            Spacer(Modifier.width(6.dp))
-            Box(Modifier.width(1.dp).height(10.dp).background(Separator))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                action,
-                color = if (enabled) SystemBlue else TertiaryText,
-                fontSize = QueueTextSize.Label,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-@Composable
-private fun DetailPill(
-    text: String,
-    color: Color = SecondaryText,
-    backgroundColor: Color = PageBackground
-) {
-    Text(
-        text,
-        color = color,
-        fontSize = 11.sp,
-        modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(backgroundColor)
-            .padding(horizontal = 9.dp, vertical = 5.dp)
-    )
 }
 
 /**
@@ -24948,375 +24580,6 @@ private fun ModalSurface(
     }
 }
 
-private fun showDisabledActionReason(
-    context: android.content.Context,
-    title: String,
-    description: String?
-) {
-    val reason = description?.trim()?.takeIf { it.isNotEmpty() }
-        ?: "当前状态下不能使用这项操作。"
-    Toast.makeText(context, panguSpacing("$title：$reason"), Toast.LENGTH_LONG).show()
-}
-
-/** A full-width menu entry; the same look as [MenuActionButton] (docs/ui-guide.md, 菜单项). */
-@Composable
-private fun ActionRow(
-    title: String,
-    description: String? = null,
-    destructive: Boolean = false,
-    enabled: Boolean = true,
-    @Suppress("UNUSED_PARAMETER") accented: Boolean = true,
-    onClick: () -> Unit
-) {
-    MenuActionButton(
-        MenuAction(
-            title = title,
-            description = description.orEmpty(),
-            onClick = onClick,
-            destructive = destructive,
-            enabled = enabled,
-            explained = true
-        ),
-        Modifier.fillMaxWidth()
-    )
-}
-
-/**
- * The one look of every menu entry (docs/ui-guide.md, 菜单项): title on the left, an optional line
- * of explanation, “›” on the right; neutral grey, light red when it removes or ends something.
- * An entry that resolves the state its registration is in (the check-in of an online
- * registration) keeps that state's colour. In a row, give each entry
- * `Modifier.weight(1f).fillMaxHeight()` and the row `height(IntrinsicSize.Min)` so both are as tall.
- */
-@Composable
-private fun MenuActionButton(
-    action: MenuAction,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = action.enabled,
-    @Suppress("UNUSED_PARAMETER") accented: Boolean = true
-) {
-    if (!action.explained) {
-        MenuButton(action, modifier, enabled)
-        return
-    }
-    val context = LocalContext.current
-    val shape = RoundedCornerShape(ControlRadius)
-    val visibleDescription = action.description.takeIf { it.isNotBlank() }
-    val stateColor = action.accentColor.takeIf { enabled && !action.destructive }
-    Column(
-        modifier.heightIn(min = MenuItemMinHeight).clip(shape)
-            .background(
-                when {
-                    !enabled -> DisabledBackground
-                    action.destructive -> Destructive.copy(alpha = .075f)
-                    stateColor != null -> action.accentBackgroundColor ?: PageBackground
-                    else -> PageBackground
-                }
-            )
-            .border(
-                1.dp,
-                when {
-                    !enabled -> Separator.copy(alpha = .65f)
-                    action.destructive -> Destructive.copy(alpha = .18f)
-                    stateColor != null -> stateColor.copy(alpha = .24f)
-                    else -> Separator.copy(alpha = .8f)
-                },
-                shape
-            )
-            .clickable {
-                if (enabled) action.onClick() else showDisabledActionReason(
-                    context,
-                    action.title,
-                    visibleDescription
-                )
-            }
-            .padding(horizontal = 14.dp, vertical = QueueSpacing.M),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val titleColor = when {
-                !enabled -> TertiaryText
-                action.destructive -> Destructive
-                stateColor != null -> stateColor
-                else -> PrimaryText
-            }
-            // A key operation carries its icon left of the title (操作日志 in 更多).
-            action.icon?.let { icon ->
-                OperationIconImage(icon, titleColor, 18.dp)
-                Spacer(Modifier.width(QueueSpacing.S))
-            }
-            Text(
-                action.title,
-                color = titleColor,
-                fontSize = QueueTextSize.Control,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(QueueSpacing.S))
-            Text(
-                "›",
-                color = when {
-                    !enabled -> Separator
-                    action.destructive -> Destructive.copy(alpha = .6f)
-                    stateColor != null -> stateColor.copy(alpha = .72f)
-                    else -> TertiaryText
-                },
-                fontSize = 15.sp
-            )
-        }
-        visibleDescription?.let { description ->
-            Spacer(Modifier.height(QueueSpacing.XS))
-            Text(
-                description,
-                color = if (enabled) SecondaryText else TertiaryText,
-                fontSize = QueueTextSize.Caption,
-                lineHeight = 17.sp
-            )
-        }
-    }
-}
-
-/**
- * An entry whose title says enough (docs/ui-guide.md): the secondary button, or the danger
- * secondary button for an entry that removes or ends something. An entry that resolves the state
- * its registration is in keeps that state's colour. When unavailable it is grey, and tapping it
- * gives the reason in [MenuAction.description].
- */
-@Composable
-private fun MenuButton(
-    action: MenuAction,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = action.enabled
-) {
-    val context = LocalContext.current
-    val shape = RoundedCornerShape(ControlRadius)
-    val stateColor = action.accentColor.takeIf { enabled && !action.destructive }
-    val contentColor = when {
-        !enabled -> TertiaryText
-        action.destructive -> Destructive
-        stateColor != null -> stateColor
-        else -> SystemBlue
-    }
-    Box(
-        modifier.heightIn(min = 52.dp).clip(shape)
-            .background(
-                when {
-                    !enabled -> DisabledBackground
-                    stateColor != null -> action.accentBackgroundColor ?: CardBackground
-                    else -> CardBackground
-                }
-            )
-            .border(
-                1.dp,
-                when {
-                    !enabled -> Separator.copy(alpha = .65f)
-                    action.destructive -> Destructive.copy(alpha = .38f)
-                    stateColor != null -> stateColor.copy(alpha = .38f)
-                    else -> SystemBlue.copy(alpha = .28f)
-                },
-                shape
-            )
-            .clickable {
-                if (enabled) action.onClick() else showDisabledActionReason(
-                    context,
-                    action.title,
-                    action.description.takeIf { it.isNotBlank() }
-                )
-            }
-            .padding(horizontal = QueueSpacing.L, vertical = QueueSpacing.S),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // A key operation carries its icon left of the words, as 结束本轮 on the home screen.
-            action.icon?.let { icon ->
-                OperationIconImage(icon, contentColor, 18.dp)
-                Spacer(Modifier.width(QueueSpacing.S))
-            }
-            Text(
-                action.title,
-                color = contentColor,
-                fontSize = QueueTextSize.Control,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-/** An operation's icon in [color] at [size] (OperationIcons.kt). */
-@Composable
-private fun OperationIconImage(icon: OperationIcon, color: Color, size: Dp, modifier: Modifier = Modifier) {
-    Icon(
-        imageVector = icon.imageVector,
-        contentDescription = null,
-        tint = color,
-        modifier = modifier.size(size)
-    )
-}
-
-/**
- * The ordinary operations of a menu as a row of round buttons, the icon in the circle and the
- * name under it (approved mockups, 2026-11-28: menu-circles-mockup.html and
- * operation-icons-final.html). Four to a row; removing ones are red; an unavailable one is grey
- * and says why when tapped. A row of fewer than four is centred, each button as wide as in a full
- * row (maintainer, 2026-11-28). An operation without an icon keeps the ordinary button below.
- */
-@Composable
-private fun OperationCircleRow(actions: List<MenuAction>) {
-    val withIcons = actions.filter { it.icon != null }
-    val withoutIcons = actions.filter { it.icon == null }
-    if (withIcons.isNotEmpty()) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val buttonWidth = (maxWidth - QueueSpacing.S * 3) / 4
-            Column(Modifier.fillMaxWidth()) {
-                withIcons.chunked(4).forEachIndexed { index, rowActions ->
-                    if (index > 0) Spacer(Modifier.height(QueueSpacing.S))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(QueueSpacing.S, Alignment.CenterHorizontally)
-                    ) {
-                        rowActions.forEach { action -> OperationCircleButton(action, Modifier.width(buttonWidth)) }
-                    }
-                }
-            }
-        }
-    }
-    if (withoutIcons.isNotEmpty()) {
-        if (withIcons.isNotEmpty()) Spacer(Modifier.height(QueueSpacing.M))
-        CompactActionGrid(withoutIcons)
-    }
-}
-
-@Composable
-private fun OperationCircleButton(action: MenuAction, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val enabled = action.enabled
-    val contentColor = when {
-        !enabled -> TertiaryText
-        action.destructive -> Destructive
-        else -> SystemBlue
-    }
-    val circleColor = when {
-        !enabled -> DisabledBackground
-        action.destructive -> NoShowStatusBackground
-        else -> SoftBlue
-    }
-    Column(
-        modifier.heightIn(min = MinTouchTarget).clip(RoundedCornerShape(ControlRadius))
-            .clickable {
-                if (enabled) action.onClick() else showDisabledActionReason(
-                    context,
-                    action.title,
-                    action.description.takeIf { it.isNotBlank() }
-                )
-            }
-            .padding(vertical = QueueSpacing.XS),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            Modifier.size(56.dp).clip(CircleShape).background(circleColor),
-            contentAlignment = Alignment.Center
-        ) {
-            action.icon?.let { OperationIconImage(it, contentColor, 26.dp) }
-        }
-        Spacer(Modifier.height(QueueSpacing.S))
-        Text(
-            operationCircleLabel(action.title),
-            color = contentColor,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            lineHeight = 18.sp,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 116.dp)
-        )
-    }
-}
-
-/**
- * The name under a round button breaks only after its first word: 转至 右侧·机台 B becomes 转至 over
- * 右侧·机台 B with a large system font, never 转至 右侧·机 over 台 B. The rest is held together with
- * word joiners and no-break spaces; the website does the same (OperationCircleButton.vue).
- */
-internal fun operationCircleLabel(label: String): String {
-    val firstSpace = label.indexOf(' ')
-    if (firstSpace < 0) return label
-    val rest = label.substring(firstSpace + 1).replace(' ', '\u00A0')
-    return label.substring(0, firstSpace + 1) + rest.toList().joinToString("\u2060")
-}
-
-/**
- * The title of a dialog that an operation with an icon opens: the icon left of the title in the
- * title's own colour, as a button carries its icon (maintainer, 2026-11-28, 乙 of
- * dialog-title-icons.html: “标题左边的logo不要再用蓝色圈形式……像按钮在文字左边添加logo一样”).
- */
-@Composable
-private fun OperationDialogTitle(
-    title: String,
-    icon: OperationIcon,
-    modifier: Modifier = Modifier
-) {
-    // The icon shares the centre line of the Chinese characters (maintainer, 2026-11-28:
-    // “logo中心线和文字对齐”). A fixed nudge from the centre of the line fitted the emulator but
-    // sat low on the maintainer's device, whose font has other line metrics; so the icon is
-    // placed from the baseline instead, which every font shares (operationIconCentreAboveBaseline).
-    val baselineToIconTop = with(LocalDensity.current) {
-        12.dp.toPx() + QueueTextSize.DialogTitle.toPx() * CJK_CENTRE_ABOVE_BASELINE
-    }
-    Row(modifier) {
-        OperationIconImage(
-            icon,
-            PrimaryText,
-            24.dp,
-            Modifier.alignBy { baselineToIconTop.roundToInt() }
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            title,
-            color = PrimaryText,
-            fontSize = QueueTextSize.DialogTitle,
-            fontWeight = FontWeight.SemiBold,
-            lineHeight = 28.sp,
-            modifier = Modifier.alignBy(FirstBaseline)
-        )
-    }
-}
-
-/** Kept for the call sites that used the old centred tile; it is now the ordinary menu entry. */
-@Composable
-private fun CompactActionButton(
-    action: MenuAction,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = action.enabled,
-    accented: Boolean = true
-) = MenuActionButton(action, modifier, enabled, accented)
-
-/** Menu entries two to a row; the two entries of a row are as tall as each other. */
-@Composable
-private fun CompactActionGrid(actions: List<MenuAction>, accented: Boolean = true) {
-    actions.chunked(2).forEachIndexed { index, rowActions ->
-        if (index > 0) Spacer(Modifier.height(QueueSpacing.S))
-        Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(QueueSpacing.S)
-        ) {
-            rowActions.forEach { action ->
-                MenuActionButton(
-                    action,
-                    Modifier.weight(1f).fillMaxHeight(),
-                    accented = action.accented ?: accented
-                )
-            }
-            if (rowActions.size == 1) Spacer(Modifier.weight(1f))
-        }
-    }
-}
-
 /**
  * Actions that are not part of ordinary queueing (docs/ui-guide.md, 菜单的分组): what other players
  * do for a player who is not there, and corrections of the record. They sit apart at the bottom of
@@ -25497,255 +24760,6 @@ private fun MenuSectionHeader(
         }
     }
     Spacer(Modifier.height(if (actionText != null) QueueSpacing.XS else 10.dp))
-}
-
-@Composable
-private fun AppBackButton(onClick: () -> Unit, text: String = "返回") {
-    Row(
-        Modifier.height(48.dp).clip(RoundedCornerShape(ControlRadius))
-            .clickable(onClick = onClick).padding(start = 6.dp, end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = null,
-            tint = SystemBlue,
-            modifier = Modifier.size(26.dp)
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(text, color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun CancelAction(onClick: () -> Unit) {
-    CancelAction("取消", onClick)
-}
-
-@Composable
-private fun CancelAction(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(ControlRadius))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text, color = SystemBlue, fontSize = QueueTextSize.Body, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun SmallActionButton(
-    text: String,
-    onClick: () -> Unit,
-    primary: Boolean = false,
-    enabled: Boolean = true,
-    disabledReason: String = "当前状态下不能使用这项操作。",
-    /** Drawn left of the text, in the text's colour. */
-    leadingIcon: (@Composable (Color) -> Unit)? = null
-) {
-    val context = LocalContext.current
-    Box(
-        Modifier.height(52.dp).clip(RoundedCornerShape(ControlRadius))
-            .background(if (!enabled) DisabledBackground else if (primary) SystemBlue else SoftBlue)
-            .border(
-                1.dp,
-                if (!enabled) Separator.copy(alpha = .55f) else if (primary) SystemBlue else SystemBlue.copy(alpha = .12f),
-                RoundedCornerShape(ControlRadius)
-            )
-            .clickable {
-                if (enabled) onClick() else showDisabledActionReason(context, text, disabledReason)
-            }
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        val contentColor = when {
-            !enabled -> TertiaryText
-            primary -> Color.White
-            else -> SystemBlue
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (leadingIcon != null) {
-                leadingIcon(contentColor)
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(
-                text,
-                color = contentColor,
-                fontSize = QueueTextSize.Control,
-                fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium
-            )
-        }
-    }
-}
-
-@Composable
-private fun PrimaryButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-    /** The operation's icon (OperationIcons.kt), left of the text. */
-    icon: OperationIcon? = null
-) {
-    val context = LocalContext.current
-    Button(
-        onClick = {
-            if (enabled) onClick()
-            else showDisabledActionReason(context, text, disabledReason)
-        },
-        modifier = modifier.height(52.dp),
-        shape = RoundedCornerShape(ControlRadius),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (enabled) SystemBlue else DisabledBackground,
-            contentColor = if (enabled) Color.White else TertiaryText
-        )
-    ) {
-        ButtonIconAndText(text, icon, if (enabled) Color.White else TertiaryText, 15.sp)
-    }
-}
-
-/** A button's text with its operation's icon of 18 left of it, 8 apart (operation-icons-final.html). */
-@Composable
-private fun ButtonIconAndText(
-    text: String,
-    icon: OperationIcon?,
-    color: Color,
-    fontSize: TextUnit,
-    singleLine: Boolean = false
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) {
-            OperationIconImage(icon, color, 18.dp)
-            Spacer(Modifier.width(QueueSpacing.S))
-        }
-        Text(
-            text,
-            color = color,
-            fontSize = fontSize,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-            overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
-        )
-    }
-}
-
-/** Solid red: only the last confirmation of something that cannot be undone (docs/ui-guide.md). */
-@Composable
-private fun DestructiveButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: OperationIcon? = null
-) {
-    Button(
-        onClick = onClick,
-        modifier = modifier.height(52.dp),
-        shape = RoundedCornerShape(ControlRadius),
-        colors = ButtonDefaults.buttonColors(containerColor = Destructive, contentColor = Color.White)
-    ) { ButtonIconAndText(text, icon, Color.White, QueueTextSize.Control) }
-}
-
-/**
- * White with red text: the way into something destructive that asks once more before it acts,
- * so the solid red stays for that last step (docs/ui-guide.md).
- */
-@Composable
-private fun DangerSecondaryButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: OperationIcon? = null
-) {
-    Box(
-        modifier.height(52.dp).clip(RoundedCornerShape(ControlRadius))
-            .background(CardBackground)
-            .border(1.dp, Destructive.copy(alpha = .38f), RoundedCornerShape(ControlRadius))
-            .clickable(onClick = onClick)
-            .padding(horizontal = QueueSpacing.L),
-        contentAlignment = Alignment.Center
-    ) {
-        ButtonIconAndText(text, icon, Destructive, QueueTextSize.Control, singleLine = true)
-    }
-}
-
-@Composable
-private fun SecondaryButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-    leadingIcon: ImageVector? = null
-) {
-    val context = LocalContext.current
-    Box(
-        modifier.height(52.dp).clip(RoundedCornerShape(ControlRadius))
-            .background(if (enabled) CardBackground else DisabledBackground)
-            .border(
-                1.dp,
-                if (enabled) SystemBlue.copy(alpha = .28f) else Separator.copy(alpha = .65f),
-                RoundedCornerShape(ControlRadius)
-            )
-            .clickable {
-                if (enabled) onClick()
-                else showDisabledActionReason(context, text, disabledReason)
-            }.padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        if (leadingIcon != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = if (enabled) SystemBlue else TertiaryText,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(QueueSpacing.S))
-                Text(
-                    text,
-                    color = if (enabled) SystemBlue else TertiaryText,
-                    fontSize = QueueTextSize.Control,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        } else {
-            Text(
-                text,
-                color = if (enabled) SystemBlue else TertiaryText,
-                fontSize = QueueTextSize.Control,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-@Composable
-private fun StraightCheckMark(
-    modifier: Modifier = Modifier,
-    color: Color = Color.White
-) {
-    Canvas(modifier) {
-        drawLine(
-            color = color,
-            start = androidx.compose.ui.geometry.Offset(size.width * .12f, size.height * .52f),
-            end = androidx.compose.ui.geometry.Offset(size.width * .42f, size.height * .80f),
-            strokeWidth = 1.7.dp.toPx(),
-            cap = StrokeCap.Butt
-        )
-        drawLine(
-            color = color,
-            start = androidx.compose.ui.geometry.Offset(size.width * .42f, size.height * .80f),
-            end = androidx.compose.ui.geometry.Offset(size.width * .90f, size.height * .18f),
-            strokeWidth = 1.7.dp.toPx(),
-            cap = StrokeCap.Butt
-        )
-    }
 }
 
 /**

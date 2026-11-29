@@ -1,6 +1,6 @@
 package com.abcccc.maimaiqueue
 
-internal fun panguSpacing(value: String): String {
+fun panguSpacing(value: String): String {
     val compacted = compactAppMiddleDotSpacing(value)
     if (compacted.length < 2) return compacted
     val insertionOffsets = panguSpaceInsertionOffsets(compacted)
@@ -17,16 +17,16 @@ internal fun panguSpacing(value: String): String {
     return result.toString()
 }
 
-internal fun compactAppMiddleDotSpacing(value: String): String =
+fun compactAppMiddleDotSpacing(value: String): String =
     value.replace(APP_MIDDLE_DOT_SPACING_REGEX, "")
 
-internal fun textBeforeAppMiddleDot(value: String): String =
+fun textBeforeAppMiddleDot(value: String): String =
     compactAppMiddleDotSpacing(value).substringBefore('·').trimEnd()
 
-internal fun removeAppMiddleDotPrefix(value: String, prefix: String): String =
+fun removeAppMiddleDotPrefix(value: String, prefix: String): String =
     compactAppMiddleDotSpacing(value).removePrefix("${compactAppMiddleDotSpacing(prefix)}·")
 
-internal fun panguSpaceInsertionOffsets(value: String): List<Int> {
+fun panguSpaceInsertionOffsets(value: String): List<Int> {
     if (value.length < 2) return emptyList()
 
     val offsets = mutableListOf<Int>()
@@ -84,7 +84,7 @@ private fun needsSpaceBeforeMixedOperator(
         (isAsciiLetterOrDigit(previousCodePoint) && isCjkCodePoint(nextCodePoint))
 }
 
-internal fun needsPanguSpace(previousCodePoint: Int, currentCodePoint: Int): Boolean {
+fun needsPanguSpace(previousCodePoint: Int, currentCodePoint: Int): Boolean {
     if (isSpacingCharacter(previousCodePoint) || isSpacingCharacter(currentCodePoint)) return false
     if (previousCodePoint == APP_MIDDLE_DOT || currentCodePoint == APP_MIDDLE_DOT) return false
     return (isCjkCodePoint(previousCodePoint) && isAsciiOpeningToken(currentCodePoint)) ||

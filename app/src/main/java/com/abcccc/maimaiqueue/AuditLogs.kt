@@ -23,7 +23,9 @@ enum class AuditLogSource {
     SYSTEM_AUTOMATIC,
     WEBSITE_REMOTE,
     MOBILE_DEVICE,
-    MANAGEMENT_APP
+    MANAGEMENT_APP,
+    /** 移动端: the player app (design 3.8), whose commands come as WEBSITE_REMOTE with operation_client MOBILE. */
+    MOBILE_APP
 }
 
 enum class PublicQueueEventType {

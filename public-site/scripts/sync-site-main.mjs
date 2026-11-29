@@ -27,6 +27,7 @@ const sharedFiles = [
   'pairedQueueCopy.js',
   'queueActionAvailability.js',
   'queueCommandChain.js',
+  'queueSnapshot.js',
   'soloPassCopy.js',
   'waitEstimateCopy.js'
 ]

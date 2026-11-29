@@ -71,6 +71,8 @@
 - 单人游玩的登记允许后方的登记越过（2026-11-26 加入）的三个字段：登记字段 `allows_passing`（布尔值，缺省为 `false`，终端只在为 `true` 时发送）、登记字段 `passing_over`（登记编号的数组，缺省为空数组）和顶层字段 `supported_queue_operations`（操作名称的数组，缺省为空数组，旧版终端不发送）。含义和校验规则见“当前队列”和“单人游玩的登记允许后方的登记越过”。
 - 轮空一次与延后登记的限制（2026-11 加入）的三个登记字段：`skips_one_turn`（将轮空一次）、`defer_one_round_used`（暂缓一次已经使用、此后尚未游玩一轮）和 `online_registration_not_played`（已签到的线上登记尚未游玩一轮），都是布尔值，缺省为 `false`。`skips_one_turn` 为 `true` 时 `temporary_away_skipped_turns` 也可以不为 `0`。含义和校验规则见“当前队列”。
 
+- 登记字段 `next_group`（布尔值，缺省为 `false`，终端只在为 `true` 时发送，1.1.0 加入）：这份等待中的登记属于所在机台下一组进入游玩位置的登记。终端按结束本轮时选出下一组的同一规则计算（两台机台之间可能安排过来的登记也计算在内），机台停止使用时没有下一组。移动端据此发出“即将轮到”的提醒，见“移动端（玩家应用）接口”。服务端只在本人状态接口中返回它，游玩位置中的登记一律为 `false`。
+
 终端在版本 7 和版本 8 的请求体中都发送上述两组管理字段，`recent_usage_at` 只在版本 8 中发送。
 
 `registration_open` 是折算后的结果：登记排队开关开启且不处于闭店收尾时才为 `true`。`registration_control_open` 只反映开关本身。
@@ -1054,7 +1056,9 @@ Vary: Origin
 
 `type` 取值为 `REGISTRATION_ADDED`、`REGISTRATION_REMOVED`、`REGISTRATION_UPDATED`、`QUEUE_REORDERED`、`PLAYING_CHANGED`、`NO_SHOW_DEFERRED`、`NO_SHOW_MOVED_TO_TAIL`、`NO_SHOW_REMOVED`、`TEMPORARY_AWAY_EXPIRED`、`ONLINE_REGISTRATION_ADDED`、`ONLINE_CHECK_IN_COMPLETED`、`ONLINE_CHECK_IN_TIMED_OUT`、`ONLINE_CHECK_IN_MISSED`、`ABSENCE_CHANGED`、`MACHINE_STOPPED`、`MACHINE_RESTORED`、`REGISTRATION_OPENED`、`REGISTRATION_CLOSED`、`QUEUE_RESTORED`、`QUEUE_RESET` 或 `OTHER`。
 
-`operation_source` 取值为 `ON_SITE_TERMINAL`、`QQ_BOT`、`SYSTEM_AUTOMATIC`、`WEBSITE_REMOTE`、`MOBILE_DEVICE` 或 `MANAGEMENT_APP`，终端没有提供时按 `ON_SITE_TERMINAL` 保存。`WEBSITE_REMOTE` 表示网站线上登记和登录玩家在网页上的本人排队操作，`MANAGEMENT_APP` 表示管理端发起的操作。`source` 参数接受同一组取值。
+`operation_source` 取值为 `ON_SITE_TERMINAL`、`QQ_BOT`、`SYSTEM_AUTOMATIC`、`WEBSITE_REMOTE`、`MOBILE_DEVICE`、`MANAGEMENT_APP` 或 `MOBILE_APP`，终端没有提供时按 `ON_SITE_TERMINAL` 保存。`WEBSITE_REMOTE` 表示网站线上登记和登录玩家在网页上的本人排队操作，`MANAGEMENT_APP` 表示管理端发起的操作，`MOBILE_APP` 表示移动端（玩家应用）发起的操作（1.1.0 起）。`source` 参数接受同一组取值。
+
+移动端的命令仍以 `WEBSITE_REMOTE` 下发，所有版本的终端都能执行；服务端另在 `QUEUE_OPERATION` 的 `payload` 中加 `"operation_client": "MOBILE"`：本人排队操作由移动端登录（`client` 为 `MOBILE` 的会话）提交时加，线上登记的请求带着有效的移动端登录凭据时也加。1.1.0 起的终端据此把这条操作记为 `MOBILE_APP`，更早的终端不读这个字段，照旧记为 `WEBSITE_REMOTE`。
 
 `notification_categories` 是非空数组，取值为 `QUEUE_CHANGES`、`PLAYING_POSITION`、`ONLINE_CHECK_IN`、`ABSENCE` 和 `MACHINE_STATUS`；保存的分类为空或无效时，服务端按事件类型推导。`registration_ids` 是事件涉及的登记编号，客户端可以用自己保存的登记编号找出与本人有关的事件。
 
@@ -1081,6 +1085,9 @@ Vary: Origin
      "current": {"version": "1.0.1", "build": 75, "reported_at": 1795849900000},
      "offered": {"version": "1.0.2", "build": 76},
      "published": {"version": "1.0.2", "build": 76}},
+    {"key": "mobile", "name": "移动端", "available": true, "status": "LATEST",
+     "current": {"version": "1.1.0", "build": 3}, "offered": {"version": "1.1.0", "build": 3},
+     "published": {"version": "1.1.0", "build": 3}},
     {"key": "server", "name": "服务端", "available": true, "status": "LATEST",
      "current": {"version": "1.0.2"}, "published": {"version": "1.0.2"}},
     {"key": "website", "name": "网页端", "available": true, "status": "LATEST",
@@ -1091,7 +1098,8 @@ Vary: Origin
 }
 ```
 
-- 四项的顺序、`name` 和 `notice` 由服务端给出，各端照着显示。
+- 各项的顺序、`name` 和 `notice` 由服务端给出，各端照着显示。1.1.0 起共五项，在现场终端之后加入“移动端”（`mobile`）。只认识四项的旧版客户端也按服务端给出的名称逐项显示，不会出错。
+- 移动端：服务端无法知道每台手机上的版本，`current` 和 `offered` 都是 `QUEUE_MOBILE_UPDATE_MANIFEST` 指向的移动端更新清单（格式与终端的相同），即机厅提供的安装包；移动端拿自己的版本与 `offered` 比较。没有这个文件时为 `available: false`、`status: "UNAVAILABLE"`，`notice` 为“这个机厅尚未提供移动端安装包。”。
 - `current`：现场终端取当前快照的 `terminal.app_version` 和 `app_build`（`reported_at` 为快照接收时间）；服务端是项目服务端代码自身的版本；网页端读 `QUEUE_SITE_ROOT` 下的 `queue-client-version.json`，读不到时退回 QQ Bot 以前上报的值；QQ Bot 由 Bot 上报。
 - `offered`（只有现场终端）：`QUEUE_TERMINAL_UPDATE_MANIFEST` 指向的更新清单，即终端检查更新读的同一个文件。
 - `published`：项目最新发布。服务端按 `QUEUE_RELEASE_REPOSITORY` 询问 GitHub Releases 的最新发布，读取其中的 `release.json`（`{"components": {"terminal": {"version", "build"}, ...}}`）；没有该文件的旧发布，按标签版本作为终端、服务端和网页端的版本。默认每 6 小时询问一次，失败后 10 分钟再试，期间沿用上次成功的结果；机厅的服务端、已部署的网页端或可提供的终端更新比上次读到的发布更新时（机厅先部署、项目后发布），下一次请求就再问，但两次询问至少相隔 1 分钟（不登录的 GitHub 接口每个地址每小时限 60 次，每次查询用 2 次），读到相同或更新的发布后恢复按间隔询问（1.0.3 起）；询问会先记录，避免同时到达的请求重复询问。顶层 `published.checked_at` 是上次成功的时间，`failed` 表示最近一次失败；`enabled` 为 `false` 表示机厅关闭了查询。
@@ -1353,6 +1361,15 @@ Vary: Origin
 需要登录的接口在 Cookie 缺失、会话过期或已撤销时返回 `401` 和 `ACCOUNT_LOGIN_REQUIRED`。只有 `GET /api/player-account` 会在返回 `401` 的同时清除两个 Cookie。
 
 服务端不会定期清理过期或已撤销的网页会话、绑定会话和尝试次数记录；只有二维码建档会话按保留期删除。
+
+**移动端会话（1.1.0 加入）。** 登录、完成绑定和完成建档的请求体可以带 `"client": "MOBILE"`（缺省为 `"WEB"`，其他值返回 `400` 和 `INVALID_SESSION_CLIENT`）。这时服务端不设置 Cookie，而是在响应 JSON 中返回 `session_token` 和 `session_expires_at`（Unix 秒），不返回 `csrf_token`。
+
+- 移动端此后在每个请求的 `Authorization: Bearer <session_token>` 中带上令牌。
+- 请求头里的令牌只认移动端会话，Cookie 里的令牌只认网页会话，二者不能互换。
+- 用请求头访问时不需要 `X-CSRF-Token`：浏览器不会自动附带这个请求头，其他网站无法借用它伪造请求。
+- 移动端会话的有效期由 `QUEUE_PLAYER_MOBILE_SESSION_TTL_SECONDS` 决定，默认 90 天，最短 5 分钟。每次使用（每 5 分钟最多记一次）都从当时起重新计算，长期不用才会过期。网页会话照旧从建立时起算。
+- 退出登录、修改密码（撤销其他会话）和管理后台重置密码对移动端会话同样有效。
+- `GET /api/player-account` 对移动端会话返回 `csrf_token: null`。
 
 ### 密码与尝试次数限制
 
@@ -1702,13 +1719,17 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
       "defer_one_round_used": false,
       "online_registration_not_played": false,
       "online_registration_pending_check_in": false,
-      "machine_capacity": 2
+      "machine_capacity": 2,
+      "created_at": 1795861800000,
+      "online_check_in_started_at": 1795861800000,
+      "playing_started_at": null,
+      "partner_display_ids": []
     }
   ]
 }
 ```
 
-示例省略了 `machines` 的内容；每一项包含 `id`、`stable_id`、`group_id`、`name`、`operational`、`registration_count`、`estimated_wait_minutes`、`configuration`、`capacity`、`available` 和 `unavailable_reason`。`terminal_online` 表示最新快照的接收时间在 `QUEUE_ONLINE_TIMEOUT_SECONDS`（默认 `90` 秒）以内；`remote_actions` 表示终端在线且快照的 `website_remote_enabled` 为 `true`，为 `false` 时网站不提供操作入口。登记的 `position` 为 `PLAYING` 或 `WAITING`，处于游玩位置时 `position_index` 为 `null`。登记的 `estimated_wait_minutes` 和 `estimated_wait_uncertain` 与私有 Bot 接口“查询玩家”中的同名字段取值相同。`skips_one_turn`、`defer_one_round_used` 和 `online_registration_not_played` 取自公开快照中的登记，旧快照中没有时为 `false`，含义见“当前队列”。`allows_passing` 和 `passing_over` 同样取自公开快照，旧快照中没有时分别为 `false` 和空数组。这个接口只返回本人的登记；判断本人的登记是否正被越过，要在公开快照中查找其他登记的 `passing_over`，网站的账户对话框使用队列页已经读取的公开快照。
+示例省略了 `machines` 的内容；每一项包含 `id`、`stable_id`、`group_id`、`name`、`operational`、`registration_count`、`estimated_wait_minutes`、`configuration`、`capacity`、`available` 和 `unavailable_reason`。`terminal_online` 表示最新快照的接收时间在 `QUEUE_ONLINE_TIMEOUT_SECONDS`（默认 `90` 秒）以内；`remote_actions` 表示终端在线且快照的 `website_remote_enabled` 为 `true`，为 `false` 时网站不提供操作入口。登记的 `position` 为 `PLAYING` 或 `WAITING`，处于游玩位置时 `position_index` 为 `null`。登记的 `estimated_wait_minutes` 和 `estimated_wait_uncertain` 与私有 Bot 接口“查询玩家”中的同名字段取值相同。`skips_one_turn`、`defer_one_round_used` 和 `online_registration_not_played` 取自公开快照中的登记，旧快照中没有时为 `false`，含义见“当前队列”。`allows_passing` 和 `passing_over` 同样取自公开快照，旧快照中没有时分别为 `false` 和空数组。`created_at` 和 `online_check_in_started_at` 是登记的创建时间和 30 分钟签到计时的开始时间（毫秒，取自公开快照；后者缺少时等于前者），供移动端常驻通知显示进度和签到截止时间（1.1.0 起）。处于游玩位置时，`playing_started_at` 是本轮开始的时间，否则为 `null`；`partner_display_ids` 是同一游玩位置或同一等待位置中其他登记的昵称（1.1.0 起）。这个接口只返回本人的登记；判断本人的登记是否正被越过，要在公开快照中查找其他登记的 `passing_over`，网站的账户对话框使用队列页已经读取的公开快照。
 
 本人登记按账户所属资料的 UUID 与当前登记绑定匹配，不按 QQ 或昵称匹配。服务端还没有队列快照时返回 `200`，`queue` 为 `null`，`registrations` 为空数组，并附带 `error` 说明。
 
@@ -1782,6 +1803,34 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 - 管理端删除玩家资料完成后，服务端删除该资料的账户、绑定会话、建档会话和待同步索引，并撤销其会话。
 
 账户删除后，原密码不能再登录；仍然存在的资料可以在现场终端重新生成绑定二维码。
+
+## 移动端（玩家应用）接口
+
+1.1.0 加入，设计见 [`releases/player-app-design.md`](releases/player-app-design.md)。移动端先用上一节的移动端会话登录，之后与网页端使用同一组账户接口（读取账户、修改资料、上传头像、修改密码、本人排队操作、退出登录），只是令牌放在 `Authorization` 请求头里。以下是只为移动端增加的部分。
+
+### 查询本人状态
+
+`GET /api/player-account/status?since=<version>&after_event=<cursor>`
+
+移动端在玩家有有效登记期间，每隔几秒调用一次，用来更新通知栏的常驻通知和发出提醒。需要登录，未登录返回 `401` 和 `ACCOUNT_LOGIN_REQUIRED`。
+
+- `version`：当前队列批次和终端快照修订号，形如 `<queue_id>:<revision>`。请求带上上次收到的值作为 `since` 且两者相同时，返回 `changed: false`，不读取快照内容，响应只有 `version`、`changed`、`terminal_online`、`events` 和 `latest_event_cursor`。终端只发心跳、修订号未变时也是如此。
+- 不同或没有 `since` 时返回 `changed: true`，并带有与 `GET /api/player-account/queue` 相同的 `queue` 和 `registrations`。每份登记另有 `next_group`（见快照字段 `next_group`）。
+- `after_event`：上次处理到的事件游标。带上时，`events` 列出此后与本人资料有关的事件，按游标从小到大，最多 `100` 条；每条含 `cursor`、`event_id`、`occurred_at`、`machine_id`、`machine_stable_id`、`machine_name`、`type`、`title`、`detail`、`operation_source`、`notification_categories` 和 `registration_id`。只有事件写入时按本人通知设置记下的收件人才会列出，与 QQ Bot 的私信范围相同。
+- 不带 `after_event` 时 `events` 为空，`latest_event_cursor` 是当前最新的游标，移动端从这里开始，不重放以前的事件。
+- `latest_event_cursor`：下次应当带上的 `after_event`。条数达到上限时，它是这次最后一条的游标，移动端应立即再查一次。
+- `after_event` 不是非负整数，或 `since` 超过 200 个字符时返回 `400`。
+- 同一会话每分钟最多 `QUEUE_PLAYER_STATUS_LIMIT_PER_MINUTE`（默认 `60`）次，超出时返回 `429` 和 `STATUS_RATE_LIMITED`。计数只在各个服务端进程内存中，重启后清零。
+
+### 扫码登记只取本人资料
+
+移动端以请求头令牌读取“使用移动设备登记”的会话（`GET /api/queue-mobile/sessions/<token>`）时：
+
+- 令牌无效返回 `401`；账户不属于这个机厅返回 `409` 和 `ACCOUNT_OTHER_VENUE`。
+- `profiles` 只有本人的玩家资料，`profile_aliases` 为空对象，搜索参数 `q` 不起作用。
+- 提交（`POST …/submit`）时必须使用本人的 `profile_id`，不能带 `new_profile`，否则返回 `403` 和 `MOBILE_OWN_PROFILE_ONLY`。
+
+不带请求头令牌的访问（网页端扫码页）不受影响。
 
 ## 私有 Bot 接口
 

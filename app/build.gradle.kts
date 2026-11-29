@@ -48,7 +48,7 @@ val localAppVersionName = "1.0.2"
 val terminalAppVersionName = "1.0.2"
 val managementAppVersionName = "1.0.2"
 val localVersionCode = 74
-val terminalVersionCode = 76
+val terminalVersionCode = 77
 val managementVersionCode = 70
 
 android {
@@ -164,6 +164,7 @@ tasks.register<Copy>("packageManagementDebugApk") {
 
 dependencies {
     implementation(project(":queue-core"))
+    implementation(project(":ui-common"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

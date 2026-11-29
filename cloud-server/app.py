@@ -5,10 +5,12 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 import unicodedata
 import urllib.request
 import warnings
+from collections import deque
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -16,7 +18,7 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
-from flask import Flask, Request, current_app, jsonify, make_response, request, send_file
+from flask import Flask, Request, current_app, g, jsonify, make_response, request, send_file
 
 
 PUBLIC_SCHEMA_VERSION = 8
@@ -49,6 +51,14 @@ PLAYER_PUBLIC_ID_PATTERN = re.compile(r"^[0-9]{6}$")
 PLAYER_AVATAR_REFERENCE_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 MOBILE_SESSION_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 PLAYER_ACCOUNT_SESSION_COOKIE = "maimai_q_session"
+# Who holds a player session. A WEB session lives in the browser's HttpOnly cookie and its
+# writes need the CSRF token; a MOBILE session is the player app's token, sent in the
+# Authorization header, which a browser never adds on its own, so it needs no CSRF token.
+# The two are kept apart: a web token is not accepted in the header, nor a mobile one in
+# the cookie.
+PLAYER_SESSION_CLIENT_WEB = "WEB"
+PLAYER_SESSION_CLIENT_MOBILE = "MOBILE"
+PLAYER_SESSION_CLIENTS = {PLAYER_SESSION_CLIENT_WEB, PLAYER_SESSION_CLIENT_MOBILE}
 PLAYER_ACCOUNT_PASSWORD_MIN_LENGTH = 8
 PLAYER_ACCOUNT_PASSWORD_MAX_LENGTH = 128
 PLAYER_ACCOUNT_SESSION_TOKEN_BYTES = 32
@@ -65,7 +75,7 @@ SEMANTIC_VERSION_PATTERN = re.compile(
 )
 # The version of this project server code, shown by /api/versions as 服务端. Raised with every
 # release (docs/releases/version-api-plan.md).
-SERVER_VERSION = "1.0.2"
+SERVER_VERSION = "1.1.0"
 # Where the project publishes its releases. A deployer running a fork sets QUEUE_RELEASE_REPOSITORY.
 DEFAULT_RELEASE_REPOSITORY = "tsuba-abcccc/maimai-queue-terminal"
 RELEASE_REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
@@ -77,9 +87,12 @@ RELEASE_CHECK_RETRY_SECONDS = 600
 RELEASE_CHECK_AHEAD_SECONDS = 60
 RELEASE_MANIFEST_MAX_BYTES = 64 * 1024
 RELEASE_API_MAX_BYTES = 2 * 1024 * 1024
-VERSION_COMPONENT_KEYS = ("terminal", "server", "website", "bot")
+VERSION_COMPONENT_KEYS = ("terminal", "mobile", "server", "website", "bot")
 VERSION_COMPONENT_NAMES = {
     "terminal": "现场终端",
+    # The player app (2026-11-28). Its version on a phone is not known here: the venue's version
+    # is the installation package it offers, which the app compares its own version with.
+    "mobile": "移动端",
     "server": "服务端",
     "website": "网页端",
     "bot": "QQ Bot",
@@ -87,6 +100,7 @@ VERSION_COMPONENT_NAMES = {
 BOT_UNAVAILABLE_NOTICE = "QQ Bot 正在重构，将随新版本恢复。"
 TERMINAL_UPDATE_OFFERED_NOTICE = "可在现场终端的“应用详情”中点击“检查更新”安装。"
 TERMINAL_UPDATE_NOT_OFFERED_NOTICE = "机厅部署新版本后，现场终端才能检查到这次更新。"
+MOBILE_NOT_OFFERED_NOTICE = "这个机厅尚未提供移动端安装包。"
 PREFERENCES = {"SOLO", "OPEN_TO_JOIN"}
 STOP_REASONS = {"NOT_POWERED_ON", "NETWORK_DISCONNECTED", "MAINTENANCE", "OTHER"}
 REGISTRATION_TYPES = {"TEMPORARY", "PLAYER_PROFILE"}
@@ -347,6 +361,9 @@ OPERATION_SOURCES = {
     "WEBSITE_REMOTE",
     "MOBILE_DEVICE",
     "MANAGEMENT_APP",
+    # 移动端 (the player app, design 3.8): its commands stay WEBSITE_REMOTE, which every terminal
+    # reads, and carry operation_client = MOBILE; a terminal that knows this logs them here.
+    "MOBILE_APP",
 }
 
 REQUIRED_DATABASE_COLUMNS = {
@@ -399,6 +416,7 @@ REQUIRED_DATABASE_COLUMNS = {
         "last_seen_at",
         "expires_at",
         "revoked_at",
+        "client",
     },
     "player_binding_session": {
         "binding_id",
@@ -768,6 +786,17 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         PLAYER_ACCOUNT_SESSION_TTL_SECONDS=int(
             os.getenv("QUEUE_PLAYER_SESSION_TTL_SECONDS", "2592000")
         ),
+        # The player app stays signed in while it is used: each use within this time moves
+        # the end forward (90 days by default, decided by the maintainer on 2026-11-28).
+        PLAYER_ACCOUNT_MOBILE_SESSION_TTL_SECONDS=int(
+            os.getenv("QUEUE_PLAYER_MOBILE_SESSION_TTL_SECONDS", "7776000")
+        ),
+        # The player app asks for its player's status every 5 to 15 seconds while the player
+        # has a registration; more than this many requests a minute from one session are
+        # refused (counted in each server process).
+        PLAYER_STATUS_LIMIT_PER_MINUTE=int(
+            os.getenv("QUEUE_PLAYER_STATUS_LIMIT_PER_MINUTE", "60")
+        ),
         PLAYER_BINDING_SESSION_TTL_SECONDS=int(
             os.getenv("QUEUE_PLAYER_BINDING_TTL_SECONDS", "600")
         ),
@@ -816,6 +845,11 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         TERMINAL_UPDATE_MANIFEST=os.getenv(
             "QUEUE_TERMINAL_UPDATE_MANIFEST",
             "/var/www/queue-site/terminal-updates/terminal-update.json",
+        ).strip(),
+        # The player app's package this venue offers, in the same format as the terminal's.
+        MOBILE_UPDATE_MANIFEST=os.getenv(
+            "QUEUE_MOBILE_UPDATE_MANIFEST",
+            "/var/www/queue-site/mobile-updates/mobile-update.json",
         ).strip(),
         # The project's latest release, asked from GitHub Releases. Venue terminals cannot reach
         # GitHub; this server can (the API answers in under a second, 2026-11-28).
@@ -1215,6 +1249,14 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             ON player_web_session(account_id, expires_at)
             """
         )
+        player_web_session_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(player_web_session)")
+        }
+        if "client" not in player_web_session_columns:
+            connection.execute(
+                "ALTER TABLE player_web_session "
+                "ADD COLUMN client TEXT NOT NULL DEFAULT 'WEB'"
+            )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS player_binding_session (
@@ -1829,6 +1871,10 @@ def register_routes(app: Flask) -> None:
     def player_account_logout():
         return logout_player_account()
 
+    @app.get("/api/player-account/status")
+    def player_account_status():
+        return read_current_player_account_status()
+
     @app.route("/api/queue-bot/players", methods=["GET", "POST"])
     def queue_bot_players():
         authorization_error = authorize_bot_link()
@@ -2282,22 +2328,29 @@ def clear_player_account_cookies(response) -> None:
     )
 
 
+def player_session_ttl_seconds(client: str) -> int:
+    if client == PLAYER_SESSION_CLIENT_MOBILE:
+        return max(300, current_app.config["PLAYER_ACCOUNT_MOBILE_SESSION_TTL_SECONDS"])
+    return max(300, current_app.config["PLAYER_ACCOUNT_SESSION_TTL_SECONDS"])
+
+
 def create_player_web_session(
     connection: sqlite3.Connection,
     *,
     account_id: str,
     now: int,
+    client: str = PLAYER_SESSION_CLIENT_WEB,
 ) -> tuple[str, str, int]:
     session_token = secrets.token_urlsafe(PLAYER_ACCOUNT_SESSION_TOKEN_BYTES)
     csrf_token = secrets.token_urlsafe(PLAYER_ACCOUNT_SESSION_TOKEN_BYTES)
-    ttl_seconds = max(300, current_app.config["PLAYER_ACCOUNT_SESSION_TTL_SECONDS"])
+    ttl_seconds = player_session_ttl_seconds(client)
     expires_at = now + ttl_seconds
     connection.execute(
         """
         INSERT INTO player_web_session
             (session_id, account_id, token_hash, csrf_hash, created_at,
-             last_seen_at, expires_at, revoked_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+             last_seen_at, expires_at, revoked_at, client)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
         """,
         (
             str(uuid4()),
@@ -2307,24 +2360,78 @@ def create_player_web_session(
             now,
             now,
             expires_at,
+            client,
         ),
     )
     return session_token, csrf_token, ttl_seconds
 
 
+def read_player_session_client(source: dict[str, Any]) -> str:
+    """The client a sign-in asks a session for: the website by default, or the app."""
+    client = source.get("client", PLAYER_SESSION_CLIENT_WEB)
+    if not isinstance(client, str) or client not in PLAYER_SESSION_CLIENTS:
+        raise ValidationError("登录客户端类型无效。", code="INVALID_SESSION_CLIENT")
+    return client
+
+
+def player_session_response(
+    payload: dict[str, Any],
+    *,
+    client: str,
+    session_token: str,
+    csrf_token: str,
+    ttl_seconds: int,
+    now: int,
+):
+    """The answer to a sign-in: cookies for the website, the token itself for the app."""
+    if client == PLAYER_SESSION_CLIENT_MOBILE:
+        return make_response(
+            jsonify(
+                {
+                    **payload,
+                    "session_token": session_token,
+                    "session_expires_at": now + ttl_seconds,
+                }
+            )
+        )
+    response = make_response(jsonify({**payload, "csrf_token": csrf_token}))
+    set_player_account_cookies(
+        response,
+        session_token=session_token,
+        csrf_token=csrf_token,
+        max_age=ttl_seconds,
+    )
+    return response
+
+
+def player_session_bearer_token() -> str | None:
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    token = token.strip()
+    return token if token else None
+
+
 def current_player_account_session(
     connection: sqlite3.Connection,
 ) -> tuple[sqlite3.Row, sqlite3.Row] | None:
-    session_token = request.cookies.get(PLAYER_ACCOUNT_SESSION_COOKIE, "")
+    bearer_token = player_session_bearer_token()
+    g.player_session_bearer = bearer_token is not None
+    if bearer_token is not None:
+        session_token, client = bearer_token, PLAYER_SESSION_CLIENT_MOBILE
+    else:
+        session_token = request.cookies.get(PLAYER_ACCOUNT_SESSION_COOKIE, "")
+        client = PLAYER_SESSION_CLIENT_WEB
     if not session_token or len(session_token) > 256:
         return None
     now = int(time.time())
     session = connection.execute(
         """
         SELECT * FROM player_web_session
-        WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
+        WHERE token_hash = ? AND client = ? AND revoked_at IS NULL AND expires_at > ?
         """,
-        (player_account_token_hash(session_token), now),
+        (player_account_token_hash(session_token), client, now),
     ).fetchone()
     if session is None:
         return None
@@ -2357,14 +2464,28 @@ def current_player_account_session(
     if account is None:
         return None
     if session["last_seen_at"] <= now - 300:
-        connection.execute(
-            "UPDATE player_web_session SET last_seen_at = ? WHERE session_id = ?",
-            (now, session["session_id"]),
-        )
+        if client == PLAYER_SESSION_CLIENT_MOBILE:
+            # The app stays signed in while it is used (sliding end, unlike the website).
+            connection.execute(
+                """
+                UPDATE player_web_session SET last_seen_at = ?, expires_at = ?
+                WHERE session_id = ?
+                """,
+                (now, now + player_session_ttl_seconds(client), session["session_id"]),
+            )
+        else:
+            connection.execute(
+                "UPDATE player_web_session SET last_seen_at = ? WHERE session_id = ?",
+                (now, session["session_id"]),
+            )
     return session, account
 
 
 def require_player_account_csrf(session: sqlite3.Row):
+    if session["client"] == PLAYER_SESSION_CLIENT_MOBILE and g.get("player_session_bearer"):
+        # The app's token travels in the Authorization header, which no other site can
+        # make a browser send, so a forged request cannot carry it.
+        return None
     header_token = request.headers.get("X-CSRF-Token", "")
     cookie_token = request.cookies.get(f"{PLAYER_ACCOUNT_SESSION_COOKIE}_csrf", "")
     if (
@@ -2680,6 +2801,7 @@ def complete_player_binding_session(binding_token: str):
         return jsonify({"ok": False, "error": "请求内容必须是 JSON 对象。"}), 400
     try:
         password = validate_player_account_password(source.get("password"))
+        client = read_player_session_client(source)
     except ValidationError as error:
         return jsonify(validation_error_payload(error)), 400
     now = int(time.time())
@@ -2760,29 +2882,21 @@ def complete_player_binding_session(binding_token: str):
             (now, binding["binding_id"]),
         )
         session_token, csrf_token, ttl_seconds = create_player_web_session(
-            connection, account_id=account_id, now=now
+            connection, account_id=account_id, now=now, client=client
         )
         clear_player_auth_failures(
             connection, action="binding", subject_hash=subject_hash
         )
         connection.commit()
         session_account = current_player_account_session_for_id(connection, account_id)
-    response = make_response(
-        jsonify(
-            {
-                "ok": True,
-                "account": serialize_player_account(session_account),
-                "csrf_token": csrf_token,
-            }
-        )
-    )
-    set_player_account_cookies(
-        response,
+    return player_session_response(
+        {"ok": True, "account": serialize_player_account(session_account)},
+        client=client,
         session_token=session_token,
         csrf_token=csrf_token,
-        max_age=ttl_seconds,
-    )
-    return response, 201
+        ttl_seconds=ttl_seconds,
+        now=now,
+    ), 201
 
 
 def cleanup_player_profile_creation_sessions(
@@ -3037,11 +3151,13 @@ def complete_player_profile_creation_session(session_token: str):
         "password_confirmation",
         *NOTIFICATION_FIELDS,
     }
-    if not isinstance(source, dict) or set(source) != required_fields:
+    # The player app also says which client the new session is for ("client").
+    if not isinstance(source, dict) or set(source) - {"client"} != required_fields:
         return jsonify(
             {"ok": False, "error": "请填写完整的网页玩家资料和账户密码。"}
         ), 400
     try:
+        client = read_player_session_client(source)
         nickname = read_player_name(source, "nickname", maximum_length=18)
         gender = read_choice(source, "gender", PLAYER_GENDERS)
         default_preference = read_choice(
@@ -3245,29 +3361,24 @@ def complete_player_profile_creation_session(session_token: str):
             (now, profile_id, account_id, session["session_id"]),
         )
         session_token_value, csrf_token, ttl_seconds = create_player_web_session(
-            connection, account_id=account_id, now=now
+            connection, account_id=account_id, now=now, client=client
         )
         full_account = current_player_account_session_for_id(connection, account_id)
         connection.commit()
 
-    response = make_response(
-        jsonify(
-            {
-                "ok": True,
-                "session_id": session["session_id"],
-                "profile_id": profile_id,
-                "account": serialize_player_account(full_account),
-                "csrf_token": csrf_token,
-            }
-        )
-    )
-    set_player_account_cookies(
-        response,
+    return player_session_response(
+        {
+            "ok": True,
+            "session_id": session["session_id"],
+            "profile_id": profile_id,
+            "account": serialize_player_account(full_account),
+        },
+        client=client,
         session_token=session_token_value,
         csrf_token=csrf_token,
-        max_age=ttl_seconds,
-    )
-    return response, 201
+        ttl_seconds=ttl_seconds,
+        now=now,
+    ), 201
 
 
 def current_player_account_session_for_id(
@@ -3369,6 +3480,10 @@ def login_player_account():
     source = request.get_json(silent=True)
     if not isinstance(source, dict):
         return jsonify({"ok": False, "error": "请求内容必须是 JSON 对象。"}), 400
+    try:
+        client = read_player_session_client(source)
+    except ValidationError as error:
+        return jsonify(validation_error_payload(error)), 400
     qq_number = str(source.get("qq", "")).strip()
     password = source.get("password")
     if QQ_NUMBER_PATTERN.fullmatch(qq_number) is None or not isinstance(password, str):
@@ -3430,28 +3545,20 @@ def login_player_account():
             connection, action="login", subject_hash=subject_hash
         )
         session_token, csrf_token, ttl_seconds = create_player_web_session(
-            connection, account_id=account["account_id"], now=now
+            connection, account_id=account["account_id"], now=now, client=client
         )
         full_account = current_player_account_session_for_id(
             connection, account["account_id"]
         )
         connection.commit()
-    response = make_response(
-        jsonify(
-            {
-                "ok": True,
-                "account": serialize_player_account(full_account),
-                "csrf_token": csrf_token,
-            }
-        )
-    )
-    set_player_account_cookies(
-        response,
+    return player_session_response(
+        {"ok": True, "account": serialize_player_account(full_account)},
+        client=client,
         session_token=session_token,
         csrf_token=csrf_token,
-        max_age=ttl_seconds,
+        ttl_seconds=ttl_seconds,
+        now=now,
     )
-    return response
 
 
 def read_current_player_account():
@@ -3472,8 +3579,12 @@ def read_current_player_account():
             )
             clear_player_account_cookies(response)
             return response
-        _, account = current
-        csrf_token = request.cookies.get(f"{PLAYER_ACCOUNT_SESSION_COOKIE}_csrf", "")
+        session, account = current
+        csrf_token = (
+            None
+            if session["client"] == PLAYER_SESSION_CLIENT_MOBILE
+            else request.cookies.get(f"{PLAYER_ACCOUNT_SESSION_COOKIE}_csrf", "")
+        )
         connection.commit()
     return jsonify(
         {
@@ -4011,10 +4122,26 @@ def read_current_player_account_queue():
         connection.commit()
 
     now = int(time.time())
-    terminal_online = (
+    return jsonify(
+        {
+            "ok": True,
+            "queue": serialize_account_queue_context(snapshot_row, snapshot, now),
+            "registrations": serialize_account_registrations(snapshot, contexts),
+        }
+    )
+
+
+def player_terminal_online(snapshot_row: sqlite3.Row, now: int) -> bool:
+    return (
         max(0, now - snapshot_row["received_at"])
         <= current_app.config["ONLINE_TIMEOUT_SECONDS"]
     )
+
+
+def serialize_account_queue_context(
+    snapshot_row: sqlite3.Row, snapshot: dict[str, Any], now: int
+) -> dict[str, Any]:
+    terminal_online = player_terminal_online(snapshot_row, now)
     remote_actions = bool(
         terminal_online and snapshot.get("website_remote_enabled", False)
     )
@@ -4022,6 +4149,28 @@ def read_current_player_account_queue():
         machine_id: serialize_remote_machine(machine_id, machine)
         for machine_id, machine in snapshot.get("machines", {}).items()
     }
+    return {
+        "queue_id": snapshot_row["queue_id"],
+        "revision": snapshot_row["revision"],
+        "machine_configuration_revision": snapshot.get(
+            "machine_configuration_revision", 1
+        ),
+        "received_at": snapshot_row["received_at"] * 1000,
+        "terminal_online": terminal_online,
+        "remote_actions": remote_actions,
+        # As capabilities.fixed_pair_passing_supported of the status API.
+        "fixed_pair_passing_supported": bool(
+            remote_actions and fixed_pair_passing_supported(snapshot)
+        ),
+        "queue_rules": snapshot.get("queue_rules")
+        or normalize_public_queue_rules(None),
+        "machines": list(machines.values()),
+    }
+
+
+def serialize_account_registrations(
+    snapshot: dict[str, Any], contexts: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     registrations = []
     for context in contexts:
         registration = context["registration"]
@@ -4048,6 +4197,10 @@ def read_current_player_account_queue():
                 "wait_minutes_if_online_missing": registration.get(
                     "wait_minutes_if_online_missing"
                 ),
+                # In the group that enters a playing position next (即将轮到); older terminals
+                # leave it out, and the app then does not remind.
+                "next_group": bool(registration.get("next_group", False))
+                and context["position"] != "PLAYING",
                 # Passing over a registration that plays alone; older terminals leave both out.
                 "allows_passing": bool(registration.get("allows_passing", False)),
                 "passing_over": list(registration.get("passing_over") or []),
@@ -4088,29 +4241,216 @@ def read_current_player_account_queue():
                 ),
                 "paired_machine_id": machine.get("paired_machine_id"),
                 "machine_capacity": machine_capacity(machine),
+                # When the registration was created and when its 30 minutes to check in began,
+                # for the player app's ongoing notification (its progress, and 请在 HH:mm 前
+                # 签到; design 4.4, 2026-11-28).
+                "created_at": registration.get("created_at"),
+                "online_check_in_started_at": registration.get(
+                    "online_check_in_started_at", registration.get("created_at")
+                ),
+                # In a playing position: since when the round runs, and the nicknames of the
+                # other registrations of the same group (已游玩 N 分钟, 与“小雨”共同游玩).
+                "playing_started_at": context.get("playing_started_at")
+                if context["position"] == "PLAYING"
+                else None,
+                "partner_display_ids": [
+                    other.get("display_id")
+                    for other in context.get("position_registrations", [])
+                    if isinstance(other, dict)
+                    and other.get("registration_id") != registration["registration_id"]
+                    and other.get("display_id")
+                ],
             }
         )
+    return registrations
+
+
+class SlidingWindowLimiter:
+    """At most [limit] requests per key in any [window] seconds, kept in this process only."""
+
+    def __init__(self, window: int = 60, max_keys: int = 10_000):
+        self.window = window
+        self.max_keys = max_keys
+        self.requests: dict[str, deque] = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key: str, limit: int, now: float) -> bool:
+        with self.lock:
+            if len(self.requests) > self.max_keys:
+                self.requests = {
+                    held_key: times
+                    for held_key, times in self.requests.items()
+                    if times and times[-1] > now - self.window
+                }
+            times = self.requests.setdefault(key, deque())
+            while times and times[0] <= now - self.window:
+                times.popleft()
+            if len(times) >= max(1, limit):
+                return False
+            times.append(now)
+            return True
+
+
+PLAYER_STATUS_LIMITER = SlidingWindowLimiter()
+
+
+def player_status_rate_limited() -> bool:
+    token = player_session_bearer_token() or request.cookies.get(
+        PLAYER_ACCOUNT_SESSION_COOKIE, ""
+    )
+    if not token:
+        return False
+    return not PLAYER_STATUS_LIMITER.allow(
+        player_account_token_hash(token[:256]),
+        current_app.config["PLAYER_STATUS_LIMIT_PER_MINUTE"],
+        time.monotonic(),
+    )
+
+
+def read_current_player_account_status():
+    """What the player app asks every few seconds while its player has a registration.
+
+    "since" is the version the app last saw: the queue batch and the terminal's revision of
+    it. While it is unchanged the answer is short and the snapshot is not even parsed.
+    "after_event" is the cursor of the last event the app handled for this player; the
+    answer lists the player's later events, which are the reminders the app may show. Without
+    it the answer gives only the latest cursor, so a fresh start does not replay old events.
+    """
+    since = request.args.get("since", "").strip()
+    after_text = request.args.get("after_event", "").strip()
+    after: int | None = None
+    if after_text:
+        try:
+            after = int(after_text)
+        except ValueError:
+            after = -1
+        if not 0 <= after <= SQLITE_INTEGER_MAXIMUM:
+            return jsonify({"ok": False, "error": "after_event 数值无效。"}), 400
+    if len(since) > 200:
+        return jsonify({"ok": False, "error": "since 数值无效。"}), 400
+    if player_status_rate_limited():
+        return jsonify(
+            {
+                "ok": False,
+                "code": "STATUS_RATE_LIMITED",
+                "error": "请求过于频繁，请稍后再试。",
+            }
+        ), 429
+
+    now = int(time.time())
+    with open_database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = current_player_account_session(connection)
+        if current is None:
+            connection.commit()
+            return jsonify(
+                {
+                    "ok": False,
+                    "code": "ACCOUNT_LOGIN_REQUIRED",
+                    "error": "请先登录玩家账户。",
+                }
+            ), 401
+        _, account = current
+        latest_cursor_row = connection.execute(
+            "SELECT COALESCE(MAX(id), 0) AS latest FROM queue_event"
+        ).fetchone()
+        latest_cursor = int(latest_cursor_row["latest"])
+        events: list[dict[str, Any]] = []
+        if after is not None and after < latest_cursor:
+            cleanup_expired_event_recipients(connection, now)
+            rows = connection.execute(
+                """
+                SELECT event.id, event.event_id, event.occurred_at, event.machine_id,
+                       event.machine_stable_id, event.machine_name, event.event_type,
+                       event.title, event.detail, event.operation_source,
+                       event.notification_categories, recipient.registration_id
+                FROM queue_event AS event
+                JOIN queue_event_recipient AS recipient
+                  ON recipient.queue_id = event.queue_id
+                 AND recipient.event_id = event.event_id
+                WHERE recipient.profile_id = ? AND event.id > ?
+                ORDER BY event.id ASC
+                LIMIT ?
+                """,
+                (account["profile_id"], after, MAX_LOG_PAGE_SIZE),
+            ).fetchall()
+            seen: set[str] = set()
+            for row in rows:
+                if row["event_id"] in seen:
+                    continue
+                seen.add(row["event_id"])
+                events.append(
+                    {
+                        "cursor": row["id"],
+                        "event_id": row["event_id"],
+                        "occurred_at": row["occurred_at"],
+                        "machine_id": row["machine_id"],
+                        "machine_stable_id": row["machine_stable_id"],
+                        "machine_name": compact_middle_dots(row["machine_name"]),
+                        "type": row["event_type"],
+                        "title": compact_middle_dots(row["title"]),
+                        "detail": compact_middle_dots(row["detail"]),
+                        "operation_source": row["operation_source"],
+                        "notification_categories": stored_event_notification_categories(row),
+                        "registration_id": row["registration_id"],
+                    }
+                )
+            if len(rows) == MAX_LOG_PAGE_SIZE:
+                # More are waiting: the app asks again from the last one it got.
+                latest_cursor = rows[-1]["id"]
+        snapshot_row = connection.execute(
+            "SELECT queue_id, revision, device_id, received_at FROM queue_snapshot WHERE id = 1"
+        ).fetchone()
+        if snapshot_row is None:
+            connection.commit()
+            return jsonify(
+                {
+                    "ok": True,
+                    "version": "",
+                    "changed": since != "",
+                    "terminal_online": False,
+                    "queue": None,
+                    "registrations": [],
+                    "events": events,
+                    "latest_event_cursor": latest_cursor,
+                }
+            )
+        version = f"{snapshot_row['queue_id']}:{snapshot_row['revision']}"
+        terminal_online = player_terminal_online(snapshot_row, now)
+        if since == version:
+            connection.commit()
+            return jsonify(
+                {
+                    "ok": True,
+                    "version": version,
+                    "changed": False,
+                    "terminal_online": terminal_online,
+                    "events": events,
+                    "latest_event_cursor": latest_cursor,
+                }
+            )
+        full_row = connection.execute(
+            """
+            SELECT queue_id, revision, payload, device_id, received_at
+            FROM queue_snapshot WHERE id = 1
+            """
+        ).fetchone()
+        snapshot = json.loads(full_row["payload"])
+        queue_storage_id, _ = snapshot_storage_context(full_row, snapshot)
+        contexts = find_profile_registration_contexts(
+            connection, queue_storage_id, snapshot, account["profile_id"]
+        )
+        connection.commit()
     return jsonify(
         {
             "ok": True,
-            "queue": {
-                "queue_id": snapshot_row["queue_id"],
-                "revision": snapshot_row["revision"],
-                "machine_configuration_revision": snapshot.get(
-                    "machine_configuration_revision", 1
-                ),
-                "received_at": snapshot_row["received_at"] * 1000,
-                "terminal_online": terminal_online,
-                "remote_actions": remote_actions,
-                # As capabilities.fixed_pair_passing_supported of the status API.
-                "fixed_pair_passing_supported": bool(
-                    remote_actions and fixed_pair_passing_supported(snapshot)
-                ),
-                "queue_rules": snapshot.get("queue_rules")
-                or normalize_public_queue_rules(None),
-                "machines": list(machines.values()),
-            },
-            "registrations": registrations,
+            "version": f"{full_row['queue_id']}:{full_row['revision']}",
+            "changed": True,
+            "terminal_online": player_terminal_online(full_row, now),
+            "queue": serialize_account_queue_context(full_row, snapshot, now),
+            "registrations": serialize_account_registrations(snapshot, contexts),
+            "events": events,
+            "latest_event_cursor": latest_cursor,
         }
     )
 
@@ -4168,11 +4508,13 @@ def create_player_account_queue_operation_command():
             return csrf_error
         actor_qq = account["qq_number"]
         actor_profile_id = account["profile_id"]
+        operation_client = session["client"]
         connection.commit()
     return create_queue_operation_command(
         {**source, "actor_qq": actor_qq},
         "WEBSITE_REMOTE",
         actor_profile_id=actor_profile_id,
+        operation_client=operation_client,
     )
 
 
@@ -5919,7 +6261,16 @@ def read_deployed_website_version() -> str | None:
 
 def read_offered_terminal_update() -> dict[str, Any] | None:
     """The terminal update this venue offers: its update manifest, the file the terminal reads."""
-    data = read_small_json_file(current_app.config.get("TERMINAL_UPDATE_MANIFEST") or "")
+    return read_offered_update("TERMINAL_UPDATE_MANIFEST")
+
+
+def read_offered_mobile_update() -> dict[str, Any] | None:
+    """The player app's package this venue offers, from the manifest the app reads."""
+    return read_offered_update("MOBILE_UPDATE_MANIFEST")
+
+
+def read_offered_update(config_key: str) -> dict[str, Any] | None:
+    data = read_small_json_file(current_app.config.get(config_key) or "")
     if not isinstance(data, dict):
         return None
     version = normalize_semantic_version(data.get("versionName"))
@@ -6138,7 +6489,7 @@ def version_component(
         "current": current,
         "published": published,
     }
-    if key == "terminal":
+    if key in ("terminal", "mobile"):
         component["offered"] = offered
     if notice:
         component["notice"] = notice
@@ -6197,6 +6548,26 @@ def read_versions():
         "PROJECT_UPDATE": TERMINAL_UPDATE_NOT_OFFERED_NOTICE,
     }.get(terminal_status)
 
+    # The player app: the venue's version is the package it offers (current and offered alike).
+    offered_mobile = read_offered_mobile_update()
+    if offered_mobile is not None:
+        mobile = version_component(
+            "mobile",
+            status=published_version_status(offered_mobile, published_components.get("mobile")),
+            current=offered_mobile,
+            published=published_components.get("mobile"),
+            offered=offered_mobile,
+        )
+    else:
+        mobile = version_component(
+            "mobile",
+            status="UNAVAILABLE",
+            current=None,
+            published=published_components.get("mobile"),
+            available=False,
+            notice=MOBILE_NOT_OFFERED_NOTICE,
+        )
+
     server_current = {"version": SERVER_VERSION}
     website_version = read_deployed_website_version() or (
         normalize_semantic_version(identity["website_version"])[0]
@@ -6254,6 +6625,7 @@ def read_versions():
                     offered=offered,
                     notice=terminal_notice,
                 ),
+                mobile,
                 version_component(
                     "server",
                     status=published_version_status(
@@ -6376,6 +6748,7 @@ def read_queue_logs():
         return jsonify({"ok": False, "error": "registration_id 登记编号无效。"}), 400
     allowed_sources = {
         "MOBILE_DEVICE",
+        "MOBILE_APP",
         "WEBSITE_REMOTE",
         "QQ_BOT",
         "ON_SITE_TERMINAL",
@@ -7089,7 +7462,17 @@ def create_website_join_command():
     normalized = dict(source)
     normalized["actor_qq"] = normalized.pop("qq", None)
     normalized["operation"] = "JOIN_QUEUE"
-    return create_queue_operation_command(normalized, "WEBSITE_REMOTE")
+    # The online join needs no account; the player app sends its token anyway, and a valid one
+    # marks the command as the app's for the log (移动端).
+    operation_client = None
+    if player_session_bearer_token() is not None:
+        with open_database() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = current_player_account_session(connection)
+            connection.commit()
+        if current is not None:
+            operation_client = current[0]["client"]
+    return create_queue_operation_command(normalized, "WEBSITE_REMOTE", operation_client=operation_client)
 
 
 def create_bot_queue_operation_command():
@@ -9212,6 +9595,7 @@ def create_queue_operation_command(
     operation_source: str,
     *,
     actor_profile_id: str | None = None,
+    operation_client: str | None = None,
 ):
     try:
         command_id = read_uuid(source, "request_id")
@@ -9420,6 +9804,9 @@ def create_queue_operation_command(
         request_identity["display_id"] = display_id
     if remember_preference:
         request_identity["remember_preference"] = True
+    # Sent by the player app's session only; terminals before 1.1.0 ignore it.
+    if operation_client == PLAYER_SESSION_CLIENT_MOBILE:
+        request_identity["operation_client"] = PLAYER_SESSION_CLIENT_MOBILE
 
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -9752,6 +10139,9 @@ def build_queue_operation_payload(
         "operation_source": operation_source,
         "_request": request_identity,
     }
+    # The player app's commands (design 3.8): terminals from 1.1.0 log them as 移动端.
+    if request_identity.get("operation_client"):
+        payload["operation_client"] = request_identity["operation_client"]
     if profile is not None:
         payload["profile_id"] = profile["profile_id"]
 
@@ -10430,6 +10820,16 @@ def read_mobile_registration_session(session_token: str):
             return jsonify({"ok": False, "code": code, "error": detail}), status_code
         snapshot_row, snapshot, machine = validation
         _, profile_scope_id = snapshot_storage_context(snapshot_row, snapshot)
+        # The player app signs in first and registers its own player only, so it is given
+        # that one profile and never the venue's profile library (2026-11-28).
+        own_profile_id = None
+        if player_session_bearer_token() is not None:
+            own_profile_error, own_profile_id = mobile_app_own_profile(
+                connection, profile_scope_id
+            )
+            if own_profile_error is not None:
+                connection.commit()
+                return own_profile_error
         profiles = connection.execute(
             """
             SELECT profile_id, nickname, gender, default_preference, qq_number,
@@ -10492,6 +10892,14 @@ def read_mobile_registration_session(session_token: str):
             profile
             for profile in canonical_profiles
         ]
+        if own_profile_id is not None:
+            profiles = [
+                profile for profile in profiles if profile["profile_id"] == own_profile_id
+            ]
+            profile_aliases = {}
+            public_player_id_aliases = {
+                own_profile_id: public_player_id_aliases.get(own_profile_id, [])
+            }
         identity = connection.execute(
             "SELECT bot_qq FROM service_identity WHERE profile_scope_id = ?",
             (profile_scope_id,),
@@ -10549,6 +10957,50 @@ def read_mobile_registration_session(session_token: str):
             },
         }
     )
+
+
+def mobile_app_own_profile(
+    connection: sqlite3.Connection, profile_scope_id: str
+):
+    """The signed-in profile of the player app, or the answer that refuses the request."""
+    current = current_player_account_session(connection)
+    if current is None:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "code": "ACCOUNT_LOGIN_REQUIRED",
+                    "error": "请先登录玩家账户。",
+                }
+            ),
+            401,
+        ), None
+    _, account = current
+    if account["profile_scope_id"] != profile_scope_id:
+        # A terminal in test sync keeps its own profiles (profile_scope_id_for_snapshot), so a
+        # player account, which belongs to the venue's real profiles, cannot register there.
+        if f"{current_app.config['PROFILE_SCOPE_ID']}:test:" in profile_scope_id:
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "code": "TEST_DATA",
+                        "error": "当前数据是测试数据，不能使用玩家账户登记。",
+                    }
+                ),
+                409,
+            ), None
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "code": "ACCOUNT_OTHER_VENUE",
+                    "error": "当前登录的玩家账户不属于这个机厅。",
+                }
+            ),
+            409,
+        ), None
+    return None, account["profile_id"]
 
 
 def mobile_session_paired_machine(
@@ -10765,6 +11217,31 @@ def submit_mobile_registration_session(session_token: str):
         if session is None:
             connection.commit()
             return jsonify({"ok": False, "error": "没有找到这次移动设备登记。"}), 404
+        if player_session_bearer_token() is not None:
+            # The player app registers its own player only (see the session read).
+            own_snapshot_row = connection.execute(
+                "SELECT queue_id, device_id, payload FROM queue_snapshot WHERE id = 1"
+            ).fetchone()
+            own_scope_id = (
+                snapshot_storage_context(own_snapshot_row)[1]
+                if own_snapshot_row is not None
+                else current_app.config["PROFILE_SCOPE_ID"]
+            )
+            own_profile_error, own_profile_id = mobile_app_own_profile(
+                connection, own_scope_id
+            )
+            if own_profile_error is not None:
+                connection.commit()
+                return own_profile_error
+            if new_profile_source is not None or profile_id_value != own_profile_id:
+                connection.commit()
+                return jsonify(
+                    {
+                        "ok": False,
+                        "code": "MOBILE_OWN_PROFILE_ONLY",
+                        "error": "移动端只能使用本人的玩家资料登记。",
+                    }
+                ), 403
         if session["status"] == "SUBMITTED":
             if session["command_id"] != command_id:
                 connection.commit()
@@ -14690,6 +15167,9 @@ def normalize_registration(source: Any, label: str) -> dict[str, Any]:
     # is checked in normalize_snapshot. Older terminals leave both out.
     preference = read_choice(source, "preference", PREFERENCES)
     allows_passing = read_optional_flag(source, "allows_passing")
+    # A waiting registration of the group that enters a playing position next, which the
+    # player app reminds (即将轮到, 2026-11-28). Older terminals leave it out.
+    next_group = read_optional_flag(source, "next_group")
     if preference != "SOLO" and not fixed_pair:
         allows_passing = False
     passing_over = read_passing_over(source)
@@ -14728,6 +15208,7 @@ def normalize_registration(source: Any, label: str) -> dict[str, Any]:
         "estimated_wait_here_minutes": estimated_wait_here_minutes,
         "estimated_wait_here_uncertain": estimated_wait_here_uncertain,
         "allows_passing": allows_passing,
+        "next_group": next_group,
         "passing_over": passing_over,
         "registration_type": registration_type,
         "created_at": created_at,

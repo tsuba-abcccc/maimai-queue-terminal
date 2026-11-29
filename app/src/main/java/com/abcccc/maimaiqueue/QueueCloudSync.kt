@@ -1621,6 +1621,7 @@ private fun parseQueueOperation(command: JSONObject?): RemoteQueueOperationComma
             source = RemoteQueueOperationSource.valueOf(
                 payload.getString("operation_source")
             ),
+            operationClient = payload.optionalNonBlankString("operation_client"),
             machineId = payload.optionalNonBlankString("machine_id"),
             machineStableId = payload.optionalNonBlankString("machine_stable_id"),
             targetMachineId = payload.optionalNonBlankString("target_machine_id"),
@@ -2696,6 +2697,17 @@ internal fun buildPublicQueueSnapshot(
     )
     // At background priority, and never at the same time as the terminal's own estimate.
     val waitEstimates = onWaitEstimateThread { publicWaitEstimates(state, displaySettings, capturedAtMillis) }
+    // The registrations that enter a playing position next, which the player app reminds
+    // (即将轮到, docs/releases/player-app-design.md 3.6). Asked as ending a round asks it, so
+    // the reminder names the same group the terminal then lets in; a stopped machine has none.
+    val nextGroupKeys = configuredMachineIds.flatMapTo(mutableSetOf()) { machineId ->
+        val machine = state.machine(machineId)
+        when {
+            !machine.status.isOperational -> emptySet()
+            pairedMachines != null -> pairedMachines.nextWaitingGroupKeys(machineId.name)
+            else -> machine.queue.nextWaitingGroup().mapTo(mutableSetOf()) { it.key }
+        }
+    }
     put(
         "machines",
         JSONObject().apply {
@@ -2707,6 +2719,7 @@ internal fun buildPublicQueueSnapshot(
                     buildPublicMachine(
                     pairedMachines = pairedMachines,
                     waitEstimates = waitEstimates,
+                    nextGroupKeys = nextGroupKeys,
                     queueId = state.queueId,
                     machineId = machineId.name,
                     machineName = publicMachineName(
@@ -2916,6 +2929,14 @@ private class PairedMachinePublication(
     fun arrangementOutlook(registrationKey: Int): PairedArrangementOutlook? =
         QueueEngine.pairedArrangementOutlook(state, policy, registrationKey)
 
+    /**
+     * Who enters the playing position of [machineId] next, counting registrations of the other
+     * machine of a pair that may be arranged there: the question ending the round asks.
+     */
+    fun nextWaitingGroupKeys(machineId: String): Set<Int> =
+        QueueEngine.nextWaitingGroup(state, policy, machineId, nowMillis)
+            .mapTo(mutableSetOf()) { it.key }
+
     companion object {
         fun create(
             state: PersistedQueueState,
@@ -2971,6 +2992,7 @@ private class PairedMachinePublication(
 private fun buildPublicMachine(
     pairedMachines: PairedMachinePublication?,
     waitEstimates: WaitEstimator.Result,
+    nextGroupKeys: Set<Int> = emptySet(),
     queueId: String,
     machineId: String,
     machineName: String,
@@ -3127,7 +3149,8 @@ private fun buildPublicMachine(
                                                 queueId,
                                                 registration,
                                                 pairedMachines?.arrangementOutlook(registration.key),
-                                                passingOverKeys = projectedPasses[registration.key].orEmpty()
+                                                passingOverKeys = projectedPasses[registration.key].orEmpty(),
+                                                nextGroup = registration.key in nextGroupKeys
                                             ).apply {
                                                 // A member of a shared position can have a different wait.
                                                 val own = if (status.isOperational && registrations.size == 2) {
@@ -3263,11 +3286,15 @@ private fun buildPublicRegistration(
      * The registrations this one passes over: in the playing position the pass of this round,
      * in the waiting order the pass the positions on screen show (docs/releases/solo-pass-plan-2026-11.md).
      */
-    passingOverKeys: List<Int> = emptyList()
+    passingOverKeys: List<Int> = emptyList(),
+    /** A waiting registration of the group that enters a playing position next. */
+    nextGroup: Boolean = false
 ): JSONObject =
     JSONObject().apply {
         put("registration_id", publicRegistrationId(queueId, registration.key))
         if (registration.letsOthersPass) put("allows_passing", true)
+        // Only sent when true, as allows_passing; older servers ignore the field.
+        if (nextGroup) put("next_group", true)
         if (passingOverKeys.isNotEmpty()) {
             put("passing_over", JSONArray(passingOverKeys.map { publicRegistrationId(queueId, it) }))
         }

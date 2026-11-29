@@ -37,6 +37,14 @@ internal enum class RemoteQueueOperationSource {
         }
 }
 
+/** Where the log says a queue command came from: the player app's website commands are 移动端. */
+internal val RemoteQueueOperationCommand.auditLogSource: AuditLogSource
+    get() = if (source == RemoteQueueOperationSource.WEBSITE_REMOTE && operationClient == "MOBILE") {
+        AuditLogSource.MOBILE_APP
+    } else {
+        source.auditLogSource
+    }
+
 internal enum class RemoteRegistrationPosition {
     WAITING,
     PLAYING
@@ -51,6 +59,8 @@ internal data class RemoteQueueOperationCommand(
     val profileIdentityVerified: Boolean = false,
     val operation: RemoteQueueOperation,
     val source: RemoteQueueOperationSource,
+    /** MOBILE for the player app's commands (servers from 1.1.0); they keep [source] WEBSITE_REMOTE. */
+    val operationClient: String? = null,
     val machineId: String? = null,
     val machineStableId: String? = null,
     val targetMachineId: String? = null,
