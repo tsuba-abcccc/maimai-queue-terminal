@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>已绑定网页账户的资料</title>
+<style>
+body{margin:0;padding:24px;background:#E5E5EA;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:#1D1D1F}
+h2{font-size:18px;font-weight:600;margin:28px 0 6px}
+p.note{font-size:13px;color:#48484A;margin:0 0 12px;max-width:1100px;line-height:1.6}
+.pair{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;gap:10px}
+.col > b{font-size:13px;color:#6E6E73;font-weight:600}
+.surface{background:#F5F5F7;border:1px solid #C7C7CC;padding:18px;box-sizing:border-box}
+.grid{display:grid;grid-template-columns:repeat(2,280px);gap:12px}
+.lib{min-height:72px;background:#fff;box-shadow:inset 0 0 0 1px #D2D2D7;border-radius:14px;display:flex;align-items:center;padding:10px 14px;box-sizing:border-box}
+.av{border-radius:50%;background:#EAF3FF;color:#007AFF;display:flex;align-items:center;justify-content:center;font-weight:600;flex:none}
+.lib .av{width:44px;height:44px;font-size:18px}
+.lib .txt{margin-left:12px;min-width:0;flex:1}
+.lib .n{font-size:16px;font-weight:600;line-height:21px;display:flex;gap:6px}
+.lib .c{font-size:12px;color:#6E6E73;margin-top:3px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f{color:#FF2D55}.m{color:#007AFF}
+.card{width:700px;background:#fff;box-shadow:inset 0 0 0 1px #D2D2D7;border-radius:16px;display:flex;align-items:center;padding:16px 18px;box-sizing:border-box}
+.card .av{width:60px;height:60px;font-size:24px}
+.card .txt{margin-left:16px;flex:1;min-width:0}
+.card .n{font-size:20px;font-weight:600;line-height:26px}
+.card .d{font-size:13px;color:#6E6E73;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .b{height:40px;padding:0 14px;border-radius:10px;background:#EAF3FF;color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;margin-left:8px;white-space:nowrap}
+.card .b.off{background:#EEEEF0;color:#AEAEB2}
+.hl{background:#FFF3BF;border-radius:3px;padding:0 2px}
+</style>
+</head>
+<body>
+<p class="note"><b>2026-11-28 修改：资料库卡片不再写“已绑定网页账户”（维护者：“玩家资料库首页，不再写‘已绑定网页账户’，因为会大量产生省略号”），第一节作废；第二节选中后的资料卡仍按此实现。</b>U6：玩家资料库里，看不出哪份资料已绑定网页账户。资料编辑页里 QQ 一栏现在已经置灰，并写明“这份资料已绑定网页账户，QQ 只能在网页玩家资料中修改。”；这一部分已经做完，不在本图内。黄色底纹只是标出改动的位置，实际界面没有。“网页账户”沿用现有叫法（这个叫法是否改为“网站账户”仍待定）。</p>
+
+<h2>一、玩家资料库的资料卡</h2>
+<p class="note">小字原来只写默认游玩偏好。建议在后面加“已绑定网页账户”，用中点隔开，样式不变。需要补全的资料、已在排队的资料仍按原样只写那一句。</p>
+<div class="pair">
+  <div class="col"><b>现在</b>
+    <div class="surface"><div class="grid">
+      <div class="lib"><div class="av">M</div><div class="txt"><div class="n">Mika <span class="f">♀</span></div><div class="c">允许他人加入</div></div></div>
+      <div class="lib"><div class="av">R</div><div class="txt"><div class="n">Rin</div><div class="c">每次询问</div></div></div>
+    </div></div>
+  </div>
+  <div class="col"><b>建议</b>
+    <div class="surface"><div class="grid">
+      <div class="lib"><div class="av">M</div><div class="txt"><div class="n">Mika <span class="f">♀</span></div><div class="c">允许他人加入<span class="hl">·已绑定网页账户</span></div></div></div>
+      <div class="lib"><div class="av">R</div><div class="txt"><div class="n">Rin</div><div class="c">每次询问</div></div></div>
+    </div></div>
+  </div>
+</div>
+
+<h2>二、选中资料后的资料卡（加入排队“确认加入排队”一步、资料详情）</h2>
+<p class="note">已绑定的资料现在只是不显示“绑定网页账户”按钮，看不出原因。建议在小字末尾同样加“已绑定网页账户”。终端不能编辑时，“编辑资料”按钮已经置灰并在点击时说明原因，不变。</p>
+<div class="col"><b>现在</b>
+  <div class="surface"><div class="card"><div class="av">M</div><div class="txt"><div class="n">Mika</div><div class="d">QQ：12345678·玩家编号 911123·默认游玩偏好：允许他人加入</div></div><div class="b">编辑资料</div></div></div>
+</div>
+<div class="col" style="margin-top:14px"><b>建议</b>
+  <div class="surface"><div class="card"><div class="av">M</div><div class="txt"><div class="n">Mika</div><div class="d">QQ：12345678·玩家编号 911123·默认游玩偏好：允许他人加入<span class="hl">·已绑定网页账户</span></div></div><div class="b">编辑资料</div></div></div>
+</div>
+</body>
+</html>

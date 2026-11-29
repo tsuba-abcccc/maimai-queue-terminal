@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>更改游玩偏好（示意图）</title>
+<style>
+body{margin:0;padding:24px;background:#E5E5EA;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:#1D1D1F}
+h2{font-size:18px;font-weight:600;margin:28px 0 6px}
+p.note{font-size:13px;color:#48484A;margin:0 0 12px;max-width:1280px;line-height:1.6}
+svg.i{display:block;fill:currentColor;flex:none}
+.frame{width:1280px;height:720px;background:#F5F5F7;position:relative;overflow:hidden;border:1px solid #C7C7CC;box-sizing:border-box}
+.frame img{display:block;width:1280px;height:720px}
+.ghost{position:absolute;left:32px;right:32px;height:280px;background:#fff;border-radius:16px;box-shadow:inset 0 0 0 1px #D2D2D7}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center}
+.dialog{width:680px;background:#fff;border-radius:20px;padding:22px 24px;box-sizing:border-box;box-shadow:0 8px 24px rgba(0,0,0,.18),inset 0 0 0 1px rgba(210,210,215,.48)}
+.dt{font-size:22px;font-weight:600;line-height:30px}
+.di{font-size:14px;color:#6E6E73;margin-top:8px;line-height:20px}
+.group{background:#fff;border-radius:16px;overflow:hidden;position:relative}
+.group:after{content:"";position:absolute;inset:0;border-radius:16px;box-shadow:inset 0 0 0 1px #D2D2D7;pointer-events:none}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:80px;position:relative;box-sizing:border-box}
+.row + .row:before{content:"";position:absolute;left:16px;right:0;top:0;height:1px;background:#E5E5EA}
+.row.sel{background:#F5F9FF}
+.txt{flex:1;min-width:0}
+.t{font-size:17px;font-weight:600;line-height:22px}
+.d{font-size:13px;color:#6E6E73;margin-top:4px;line-height:19px}
+.row.off .t,.row.off .d{color:#8E8E93}
+.radio{width:22px;height:22px;border-radius:50%;border:1.5px solid #A7A7AC;background:#fff;box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:center}
+.radio.on{border:2px solid #007AFF}
+.radio.on:after{content:"";width:10px;height:10px;border-radius:50%;background:#007AFF}
+.box{width:20px;height:20px;border-radius:6px;box-shadow:inset 0 0 0 1px #D2D2D7;background:#fff;box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:center;color:#fff}
+.box.on{background:#007AFF;box-shadow:none}
+.row.off .box{background:#F5F5F7;box-shadow:inset 0 0 0 1px #E1E1E6}
+.help{width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none;margin:-10px -10px -10px 0}
+.help span{width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px #007AFF;color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;line-height:18px}
+.tile{width:42px;height:42px;border-radius:12px;background:#EAF3FF;color:#007AFF;display:flex;align-items:center;justify-content:center;flex:none}
+.chev{color:#C7C7CC;flex:none}
+.or{font-size:12px;font-weight:600;color:#6E6E73;margin:16px 0 10px;display:flex;align-items:center;gap:10px;line-height:16px}
+.or:after{content:"";flex:1;height:1px;background:#E1E1E6}
+.cancel{height:48px;margin-top:18px;display:flex;align-items:center;justify-content:center;color:#007AFF;font-size:14px;font-weight:500}
+.cmp{border-collapse:collapse;font-size:13px;line-height:1.6;max-width:1280px;margin-top:6px;background:#fff}
+.cmp th,.cmp td{border:1px solid #D2D2D7;padding:6px 10px;text-align:left;vertical-align:top}
+.cmp th{background:#F5F5F7;font-weight:600}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-people" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V18c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-1.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05.02.01.03.03.04.04 1.14.83 1.93 1.94 1.93 3.41V18c0 .35-.07.69-.18 1H22c.55 0 1-.45 1-1v-1.5c0-2.33-4.67-3.5-7-3.5z"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+  </defs>
+</svg>
+
+<h2>现在</h2>
+<p class="note">灰底选项组、小字、选中用右侧对勾；下面的勾选条和说明是旧样式，与加入排队流程不一致。</p>
+<div class="frame"><img src="y2.png" alt="现在的更改游玩偏好"></div>
+
+<h2>新 · 一般情况（玩家资料登记 Rin，当前为允许他人加入，已勾选一对机台）</h2>
+<p class="note">
+  与加入排队流程“选择本次游玩偏好”同一套样式：单选圆点行、勾选行、“也可以”下面的“与朋友共同游玩”。点一项立即生效并关闭弹窗，与现在相同。
+  弹窗加宽到 680，让勾选行的标题排成一行。“推荐”小标签只用在加入排队时，这里不加。
+</p>
+<div class="frame">
+  <div class="ghost" style="top:128px"></div><div class="ghost" style="top:420px"></div>
+  <div class="scrim">
+    <div class="dialog">
+      <div class="dt">更改游玩偏好</div>
+      <div class="di">新的选择只用于本次排队，并会立即用于重新划分等待位置；玩家资料中的默认游玩偏好不会改变。</div>
+      <div class="group" style="margin-top:18px">
+        <div class="row"><div class="radio"></div><div class="txt"><div class="t">单人游玩</div><div class="d">这份登记将独自占用一个等待位置。</div></div></div>
+        <div class="row sel"><div class="radio on"></div><div class="txt"><div class="t">允许他人加入</div><div class="d">与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</div></div></div>
+      </div>
+      <div class="group" style="margin-top:12px">
+        <div class="row sel"><div class="box on"><svg class="i" width="14" height="14"><use href="#i-check"/></svg></div><div class="txt"><div class="t">允许系统在当前机台和 右侧·机台 B 之间安排登记</div><div class="d">开启后，这份登记将在符合条件时自动转至能够更早安排游玩的机台。</div></div><div class="help"><span>?</span></div></div>
+      </div>
+      <div class="or">也可以</div>
+      <div class="group">
+        <div class="row"><div class="tile"><svg class="i" width="24" height="24"><use href="#i-people"/></svg></div><div class="txt"><div class="t">与朋友共同游玩</div><div class="d">与朋友组成固定组合，不会延后其他登记应当取得的游玩机会。</div></div><svg class="i chev" width="24" height="24"><use href="#i-chev"/></svg></div>
+      </div>
+      <div class="cancel">取消</div>
+    </div>
+  </div>
+</div>
+
+<h2>新 · 固定组合（与 Yuki 组成固定组合）</h2>
+<p class="note">
+  两个单选圆点都不选；“与朋友共同游玩”一行浅蓝底，说明改为当前的组合，点按与现在相同，进入与朋友共同游玩。
+  标题下第二段原来以“当前与“Yuki”组成固定组合。”开头，这句移到了该行，第二段从“改为……”开始。
+  勾选行变灰，说明换成不能勾选的原因（现在只有原因文字，行本身不变灰）。
+</p>
+<div class="frame">
+  <div class="ghost" style="top:128px"></div><div class="ghost" style="top:420px"></div>
+  <div class="scrim">
+    <div class="dialog">
+      <div class="dt">更改游玩偏好</div>
+      <div class="di">新的选择只用于本次排队，并会立即用于重新划分等待位置；玩家资料中的默认游玩偏好不会改变。</div>
+      <div class="di">改为单人游玩或允许他人加入时，双方的固定组合会同时解除。</div>
+      <div class="group" style="margin-top:18px">
+        <div class="row"><div class="radio"></div><div class="txt"><div class="t">单人游玩</div><div class="d">这份登记将独自占用一个等待位置。</div></div></div>
+        <div class="row"><div class="radio"></div><div class="txt"><div class="t">允许他人加入</div><div class="d">与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</div></div></div>
+      </div>
+      <div class="group" style="margin-top:12px">
+        <div class="row off"><div class="box"></div><div class="txt"><div class="t">允许系统在当前机台和 右侧·机台 B 之间安排登记</div><div class="d">固定组合只能在当前机台游玩。</div></div><div class="help"><span>?</span></div></div>
+      </div>
+      <div class="or">也可以</div>
+      <div class="group">
+        <div class="row sel"><div class="tile"><svg class="i" width="24" height="24"><use href="#i-people"/></svg></div><div class="txt"><div class="t">与朋友共同游玩</div><div class="d">当前与“Yuki”组成固定组合。</div></div><svg class="i chev" width="24" height="24"><use href="#i-chev"/></svg></div>
+      </div>
+      <div class="cancel">取消</div>
+    </div>
+  </div>
+</div>
+
+<h2>改动一览</h2>
+<table class="cmp">
+  <tr><th>部分</th><th>现在</th><th>新</th></tr>
+  <tr><td>选项组</td><td>灰底，标题 14、说明 11，选中在右侧打勾</td><td>白底分组（圆角 16），每行最小高 80，标题 17、说明 13；左侧单选圆点，选中行浅蓝底</td></tr>
+  <tr><td>与朋友共同游玩</td><td>与另两项并列，像第三个单选项</td><td>放在“也可以”下面单独一组，有图标方块和箭头，表示会进入另一个流程</td></tr>
+  <tr><td>一对机台勾选</td><td>灰色勾选条（文字 12）+ 问号，说明 11 号写在条外</td><td>与加入排队流程相同的勾选行，说明在行内；不能勾选时整行变灰</td></tr>
+  <tr><td>标题下的说明</td><td>12 号</td><td>14 号，与其他弹窗正文一致</td></tr>
+  <tr><td>说明文字</td><td>允许他人加入：“这份登记可以与相邻的、允许他人加入的登记组成共同游玩位置。”<br>与朋友共同游玩：“与指定玩家组成固定组合，并在不延后其他玩家的前提下调整顺序。”</td><td>改用加入排队流程里的说法（见上图），两处一致</td></tr>
+  <tr><td>弹窗宽度</td><td>560</td><td>680</td></tr>
+  <tr><td>不变的</td><td colspan="2">点一项立即生效并关闭弹窗；取消；机台已停止使用时各项变灰、点按说明原因；机台只能容纳一人时只显示一句说明。</td></tr>
+</table>
+
+</body>
+</html>

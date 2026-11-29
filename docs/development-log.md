@@ -42,7 +42,7 @@
 - 文字集中在 `PairedMachineQueueNotices.kt`（`pairedPreviewIntro` 等），旧的 `PAIRED_MACHINE_PREVIEW_TITLE` 和 `pairedMachinePreviewExplanation` 删除；留在原机台的时间由新的 `shownWaitHere` 计算。
 - 快照：允许系统在两台机台之间安排的登记，在留在原机台的时间与自己的时间不同时，多发 `estimated_wait_here_minutes`／`estimated_wait_here_uncertain`；服务端校验并照传（其他登记不保留），协议版本不变。网页端点击预览后的详情显示同样的内容，“查看这份登记”切换到这份登记的详情。
 - 测试：排队核心 239；终端、本地、管理各 545（新增预览弹窗文字、进度和两边时间的三项，快照测试补充新字段）；服务端 292（新增一项）；网页端构建通过。模拟器 1280 × 720 上核对弹窗与示意图一致（实现后只把小节标题下的间距由 8 改为菜单统一的 10，示意图同步修改），“查看这份登记”打开原登记菜单且时间一致；本地网页端演示中核对桌面和手机宽度的详情及“查看这份登记”。
-- 示意图：`tmp/claude-work/ui-review/arrival-preview-mockup.html`。
+- 示意图：`docs/mockups/arrival-preview-mockup.html`。
 
 ## 2026-11-27（晚）· 1.0.0 第二次发布（同版本号）
 

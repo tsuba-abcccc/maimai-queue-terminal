@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>加入排队流程</title>
+<style>
+body{margin:0;padding:24px;background:#E5E5EA;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:#1D1D1F}
+h2{font-size:18px;font-weight:600;margin:28px 0 6px}
+p.note{font-size:13px;color:#48484A;margin:0 0 12px;max-width:1280px;line-height:1.6}
+.frame{width:1280px;height:720px;background:#F5F5F7;position:relative;overflow:hidden;border:1px solid #C7C7CC;box-sizing:border-box}
+.topbar{position:absolute;left:32px;right:32px;top:24px;height:48px;display:flex;align-items:center}
+.back{color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px}
+.back i{font-style:normal;font-size:22px;line-height:1}
+.clock{margin-left:auto;font-size:15px;font-weight:500}
+.col{position:absolute;left:280px;width:720px;top:92px}
+.steplabel{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#8E8E93}
+.bar{display:flex;gap:6px;margin-top:8px}
+.bar span{flex:1;height:4px;border-radius:2px;background:#D2D2D7}
+.bar span.on{background:#007AFF}
+.title{font-size:26px;font-weight:600;margin-top:22px}
+.subtitle{font-size:14px;color:#6E6E73;margin-top:6px}
+.group{background:#fff;border:1px solid #D2D2D7;border-radius:16px;margin-top:20px;overflow:hidden}
+.row{display:flex;align-items:center;gap:14px;padding:0 16px;min-height:76px;position:relative}
+.row + .row:before{content:"";position:absolute;left:70px;right:0;top:0;height:1px;background:#E5E5EA}
+.ico{width:40px;height:40px;border-radius:12px;background:#EAF3FF;color:#007AFF;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;flex:none}
+.txt{flex:1;min-width:0}
+.t{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
+.d{font-size:13px;color:#6E6E73;margin-top:3px;line-height:1.45}
+.chev{color:#C7C7CC;font-size:26px;line-height:1;flex:none}
+.est{text-align:right;flex:none}
+.est small{display:block;font-size:12px;color:#8E8E93}
+.est b{font-size:15px;font-weight:600}
+.row.off .t,.row.off .d{color:#AEAEB2}
+.row.off .ico{background:#F2F2F7;color:#AEAEB2}
+.pill{font-size:11px;color:#8E8E93;background:#F2F2F7;border-radius:100px;padding:3px 8px;font-weight:500}
+.rec{font-size:11px;color:#007AFF;background:#EAF3FF;border-radius:100px;padding:2px 8px;font-weight:600}
+.radio{width:20px;height:20px;border-radius:50%;border:2px solid #C7C7CC;box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:center}
+.radio.on{border-color:#007AFF}
+.radio.on:after{content:"";width:10px;height:10px;border-radius:50%;background:#007AFF}
+.row.sel{background:#F5F9FF}
+.or{font-size:12px;font-weight:600;color:#6E6E73;margin:18px 0 0;display:flex;align-items:center;gap:10px}
+.or:after{content:"";flex:1;height:1px;background:#E1E1E6}
+.actions{display:flex;justify-content:flex-end;margin-top:20px}
+.btn{height:48px;padding:0 28px;border-radius:12px;background:#007AFF;color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center}
+.field{height:56px;border:1px solid #A7A7AC;border-radius:12px;background:#fff;display:flex;align-items:center;padding:0 8px 0 16px;margin-top:22px;font-size:17px}
+.field .v{flex:1}
+.field .ph{flex:1;color:#AEAEB2}
+.tbtn{height:40px;padding:0 12px;border-radius:10px;color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;background:#EAF3FF}
+.help{font-size:12px;color:#6E6E73;margin:6px 0 0 16px}
+.stepper{display:flex;align-items:center;gap:0;margin-top:22px;background:#fff;border:1px solid #D2D2D7;border-radius:16px;padding:14px 16px}
+.stepper .lbl{flex:1}
+.sbtn{width:44px;height:44px;border-radius:12px;background:#EAF3FF;color:#007AFF;font-size:24px;display:flex;align-items:center;justify-content:center;font-weight:400}
+.num{width:72px;text-align:center;font-size:26px;font-weight:600}
+</style>
+</head>
+<body>
+
+<h2>第 1 步 · 选择机台</h2>
+<p class="note">内容收在屏幕中间一栏（宽 720）；每台机台是一行：左边机台字母，中间名称和登记数，右边新登记预计等待和箭头。整行可点。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="col">
+    <div class="steplabel"><span>加入排队</span><span>第 1 步，共 4 步</span></div>
+    <div class="bar"><span class="on"></span><span></span><span></span><span></span></div>
+    <div class="title">选择机台</div>
+    <div class="subtitle">2 台机台分别维护独立的等待顺序。</div>
+    <div class="group">
+      <div class="row"><div class="ico">A</div><div class="txt"><div class="t">左侧·机台 A</div><div class="d">现有 9 份有效登记。</div></div><div class="est"><small>新登记预计等待</small><b>约 45 分钟</b></div><div class="chev">›</div></div>
+      <div class="row"><div class="ico">B</div><div class="txt"><div class="t">右侧·机台 B</div><div class="d">现有 2 份有效登记。</div></div><div class="est"><small>新登记预计等待</small><b>很快可以游玩</b></div><div class="chev">›</div></div>
+    </div>
+  </div>
+</div>
+
+<h2>第 2 步 · 选择登记方式</h2>
+<p class="note">三种方式是同一组里的三行，各带一个图标；不能用的一行变灰，右边写原因标签。点哪一行就进入哪一种方式，没有额外的按钮。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="col">
+    <div class="steplabel"><span>加入排队</span><span>第 2 步，共 4 步</span></div>
+    <div class="bar"><span class="on"></span><span class="on"></span><span></span><span></span></div>
+    <div class="title">选择登记方式</div>
+    <div class="subtitle">选择一种可以确认身份的方式。登记只用于维护本次等待顺序。</div>
+    <div class="group">
+      <div class="row"><div class="ico">◉</div><div class="txt"><div class="t">使用玩家资料库</div><div class="d">从本机保存的玩家资料中选择，并沿用其默认游玩偏好。</div></div><div class="chev">›</div></div>
+      <div class="row off"><div class="ico">▯</div><div class="txt"><div class="t">使用移动设备登记</div><div class="d">扫码后，在移动设备上选择或创建玩家资料。</div></div><span class="pill">需要与服务端同步</span></div>
+      <div class="row"><div class="ico">✎</div><div class="txt"><div class="t">创建临时登记</div><div class="d">不保存玩家资料，只输入本次排队使用的昵称。</div></div><div class="chev">›</div></div>
+    </div>
+  </div>
+</div>
+
+<h2>第 3 步 · 填写昵称（临时登记）</h2>
+<p class="note">“生成随机昵称”收进输入框右侧；“下一步”是普通宽度的按钮，放在右下。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="col">
+    <div class="steplabel"><span>加入排队</span><span>第 3 步，共 4 步</span></div>
+    <div class="bar"><span class="on"></span><span class="on"></span><span class="on"></span><span></span></div>
+    <div class="title">填写昵称</div>
+    <div class="subtitle">临时登记不保存玩家资料，昵称只用于本次排队。</div>
+    <div class="field"><span class="ph">例如：Rin</span><span class="tbtn">↻ 随机昵称</span></div>
+    <div class="help">请使用现场玩家能够认出的昵称。</div>
+    <div class="actions"><div class="btn">下一步</div></div>
+  </div>
+</div>
+
+<h2>第 4 步 · 选择本次游玩偏好</h2>
+<p class="note">两种偏好是单选行，用单选圆点；“推荐”改成蓝色小标签。“与朋友共同游玩”会进入另一段流程，单独放在下面一组，带箭头。按钮靠右。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="col">
+    <div class="steplabel"><span>加入排队</span><span>第 4 步，共 4 步</span></div>
+    <div class="bar"><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span></div>
+    <div class="title">选择本次游玩偏好</div>
+    <div class="subtitle">这项选择会显示在登记中，并用于安排每一轮的游玩组合。</div>
+    <div class="group">
+      <div class="row"><div class="radio"></div><div class="txt"><div class="t">单人游玩</div><div class="d">这份登记将独自占用一个等待位置。</div></div></div>
+      <div class="row sel"><div class="radio on"></div><div class="txt"><div class="t">允许他人加入<span class="rec">推荐</span></div><div class="d">与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</div></div></div>
+    </div>
+    <div class="or">也可以</div>
+    <div class="group" style="margin-top:10px">
+      <div class="row"><div class="ico">♥</div><div class="txt"><div class="t">与朋友共同游玩</div><div class="d">与朋友组成固定组合，不会延后其他登记应当取得的游玩机会。</div></div><div class="chev">›</div></div>
+    </div>
+    <div class="actions"><div class="btn">完成并加入排队</div></div>
+  </div>
+</div>
+
+<h2>批量创建 · 第 2 步</h2>
+<p class="note">数量放在一行里：左边说明，右边“−  数量  ＋”；按钮靠右。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:44</div></div>
+  <div class="col">
+    <div class="steplabel"><span>批量创建</span><span>第 2 步，共 2 步</span></div>
+    <div class="bar"><span class="on"></span><span class="on"></span></div>
+    <div class="title">创建临时登记</div>
+    <div class="subtitle">这些登记将使用“允许他人加入”，并按创建先后排列在队尾。</div>
+    <div class="stepper">
+      <div class="lbl"><div class="t">登记数量</div><div class="d">当前机台还可以创建 18 份登记；每台机台最多 20 份登记。</div></div>
+      <div class="sbtn">−</div><div class="num">2</div><div class="sbtn">+</div>
+    </div>
+    <div class="actions"><div class="btn">创建 2 份登记</div></div>
+  </div>
+</div>
+
+<script>
+function fit(){var w=document.documentElement.clientWidth-48;var z=Math.min(1,w/1280);document.querySelectorAll('.frame').forEach(function(e){e.style.zoom=z;});}
+window.addEventListener('resize',fit);fit();
+</script>
+</body>
+</html>

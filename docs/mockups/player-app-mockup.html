@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>移动端示意图（初稿）</title>
+<style>
+/* Colours, radii and type sizes are the terminal's (QueueUiTokens.kt, docs/ui-guide.md). */
+:root{
+  --page:#F5F5F7;--card:#fff;--text:#1D1D1F;--text2:#6E6E73;--text3:#8E8E93;--sep:#D2D2D7;--hair:#E5E5EA;
+  --blue:#007AFF;--soft:#EAF3FF;--playBorder:#CFE3FF;--pos:#FAFAFC;--red:#FF3B30;--absence:#B85C00;--absenceBg:#FFF1DC;
+  --online:#087F73;--onlineBg:#E8F7F4;--success:#248A4B;--successBg:#EAF8EF;--disabled:#E8E8ED;--selRow:#F5F9FF;
+}
+body{margin:0;padding:24px 28px 60px;background:#E5E5EA;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--text)}
+h1{font-size:24px;margin:0 0 6px}
+h2{font-size:18px;font-weight:600;margin:36px 0 6px}
+p.note{font-size:13px;color:#48484A;margin:0 0 12px;max-width:1180px;line-height:1.65}
+p.note b{color:var(--text)}
+.draft{display:inline-block;font-size:11px;font-weight:600;color:var(--absence);background:var(--absenceBg);border-radius:6px;padding:2px 7px;margin-left:6px;vertical-align:2px}
+svg.i{display:block;flex:none}
+.row-of-frames{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+.cap{font-size:13px;color:#48484A;margin:10px 0 0;width:390px;line-height:1.6}
+.cap b{color:var(--text)}
+
+/* ---------- phone frame ---------- */
+.phone{width:390px;height:844px;background:var(--page);border-radius:44px;box-shadow:0 0 0 10px #1D1D1F,0 18px 40px rgba(0,0,0,.18);position:relative;overflow:hidden;margin:10px}
+.status{height:47px;display:flex;align-items:flex-end;justify-content:space-between;padding:0 30px 6px 34px;font-size:15px;font-weight:600;box-sizing:border-box}
+.status .r{display:flex;gap:6px;align-items:center}
+.status .bat{width:24px;height:11px;border-radius:3px;box-shadow:inset 0 0 0 1.5px currentColor;position:relative}
+.status .bat:after{content:"";position:absolute;left:2.5px;top:2.5px;bottom:2.5px;width:14px;background:currentColor;border-radius:1.5px}
+.scroll{position:absolute;left:0;right:0;top:47px;bottom:83px;overflow:hidden;padding:0 16px;box-sizing:border-box}
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:83px;background:rgba(255,255,255,.96);box-shadow:inset 0 1px 0 var(--sep);display:flex;padding:6px 8px 0;box-sizing:border-box}
+.tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--text3);font-size:11px;font-weight:500;line-height:14px}
+.tab.on{color:var(--blue)}
+.tab svg{width:26px;height:26px}
+
+/* ---------- queue page ---------- */
+.head{display:flex;align-items:center;margin-top:10px}
+.head .t{font-size:30px;font-weight:600;line-height:38px}
+.btn-sm{margin-left:auto;height:40px;padding:0 16px;border-radius:12px;background:var(--blue);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px}
+.venue{font-size:15px;color:var(--text2);margin-top:4px;line-height:20px;display:flex;align-items:center;gap:2px}
+.counts{font-size:13px;color:var(--text2);margin-top:2px;line-height:18px}
+.mine{margin-top:14px;background:#fff;border-radius:16px;box-shadow:inset 0 0 0 1px var(--sep);padding:13px 14px 13px 16px;display:flex;align-items:center;gap:12px}
+.mine .eye{font-size:12px;font-weight:600;color:var(--text2);line-height:16px}
+.mine .who{font-size:17px;font-weight:600;line-height:22px;margin-top:4px}
+.mine .mst{font-size:15px;font-weight:600;color:var(--blue);line-height:20px;margin-top:2px}
+.mine .facts{font-size:13px;color:var(--text2);line-height:18px;margin-top:2px}
+.chev{color:#C7C7CC;margin-left:auto}
+.mcard{margin-top:12px;background:#fff;border-radius:16px;padding:12px 16px 14px}
+.mhead{display:flex;align-items:flex-start}
+.mname{font-size:20px;font-weight:600;line-height:26px;display:flex;align-items:center;gap:4px}
+.mname .ar{font-size:20px;color:var(--text3);font-weight:400}
+.mcount{font-size:13px;color:var(--text2);line-height:18px;margin-top:2px}
+.mest{margin-left:auto;text-align:right}
+.mest small{display:block;font-size:12px;color:var(--text2);line-height:16px}
+.mest b{font-size:15px;font-weight:600;line-height:20px}
+.posc{margin-top:8px;border-radius:14px;padding:10px;background:var(--pos);box-shadow:inset 0 0 0 1px var(--sep)}
+.posc.play{background:var(--soft);box-shadow:inset 0 0 0 1px var(--playBorder)}
+.plab{display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--text2);line-height:22px;height:22px}
+.posc.play .plab{color:var(--blue)}
+.plab span{font-weight:400;color:var(--text2)}
+.tiles{display:flex;gap:8px;margin-top:8px}
+.tile{flex:1;min-width:96px;max-width:200px;background:rgba(255,255,255,.92);border-radius:12px;padding:10px 12px;display:flex;align-items:center;box-sizing:border-box}
+.tile .n{font-size:17px;font-weight:500;line-height:22px}
+.tile .s{font-size:12px;color:var(--text2);line-height:16px;margin-top:2px}
+.tile .s.o{color:var(--absence);font-weight:500}
+.tile .a{margin-left:auto;color:#C7C7CC;font-size:15px}
+.tile.me{box-shadow:inset 0 0 0 2px var(--blue)}
+.more{display:inline-flex;margin-top:10px;font-size:13px;color:var(--blue);background:var(--soft);border-radius:100px;padding:5px 12px;line-height:18px}
+
+/* ---------- sheet ---------- */
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.32)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:20px 20px 0 0;padding:8px 22px 34px;box-sizing:border-box}
+.handle{width:36px;height:5px;border-radius:3px;background:var(--sep);margin:0 auto 14px}
+.avatar{width:60px;height:60px;border-radius:50%;background:#DCE9FB;color:#2F6FD1;font-size:24px;font-weight:600;display:flex;align-items:center;justify-content:center;margin:0 auto}
+.sname{font-size:22px;font-weight:600;line-height:28px;text-align:center;margin-top:10px}
+.pills{display:flex;justify-content:center;gap:6px;margin-top:8px}
+.pill{font-size:12px;font-weight:500;line-height:16px;padding:4px 9px;border-radius:6px;background:#EEEEF0;color:var(--text2)}
+.facts2{display:flex;align-items:center;gap:8px;margin-top:12px}
+.facts2 .f{flex:1;font-size:12px;color:var(--text2);line-height:17px}
+.loglink{display:flex;align-items:center;gap:4px;color:var(--blue);font-size:14px;font-weight:500;white-space:nowrap}
+.circles{display:flex;justify-content:space-between;margin-top:20px}
+.circ{width:84px;display:flex;flex-direction:column;align-items:center}
+.circ .c{width:56px;height:56px;border-radius:50%;background:var(--soft);color:var(--blue);display:flex;align-items:center;justify-content:center}
+.circ.red .c{background:rgba(255,59,48,.075);color:var(--red)}
+.circ .l{font-size:13px;font-weight:600;color:var(--blue);text-align:center;line-height:17px;margin-top:8px}
+.circ.red .l{color:var(--red)}
+.textbtn{display:block;text-align:center;color:var(--blue);font-size:14px;font-weight:500;line-height:48px;margin-top:14px}
+
+/* ---------- flow page ---------- */
+.back{color:var(--blue);font-size:14px;font-weight:500;display:flex;align-items:center;gap:2px;height:44px;margin-left:-6px}
+.ft{font-size:26px;font-weight:600;line-height:34px;margin-top:2px}
+.fs{font-size:14px;color:var(--text2);line-height:20px;margin-top:4px}
+.pcard{margin-top:16px;background:#fff;border-radius:14px;box-shadow:inset 0 0 0 1px var(--sep);padding:12px 14px;display:flex;align-items:center;gap:12px}
+.pcard .avatar{width:48px;height:48px;font-size:19px;margin:0}
+.pcard .pn{font-size:17px;font-weight:600;line-height:22px}
+.pcard .pn i{font-style:normal;color:#3B7DD8;font-size:17px;margin-left:4px}
+.pcard .pd{font-size:13px;color:var(--text2);line-height:18px;margin-top:2px}
+.slabel{font-size:12px;font-weight:600;color:var(--text2);display:flex;align-items:center;gap:10px;margin-top:18px;line-height:16px}
+.slabel:after{content:"";flex:1;height:1px;background:#E1E1E6}
+.group{background:#fff;box-shadow:inset 0 0 0 1px var(--sep);border-radius:16px;margin-top:10px;overflow:hidden}
+.lr{display:flex;align-items:center;gap:12px;padding:11px 14px;min-height:64px;position:relative;box-sizing:border-box}
+.lr + .lr:before{content:"";position:absolute;left:48px;right:0;top:0;height:1px;background:var(--hair)}
+.lr.sel{background:var(--selRow)}
+.radio{width:22px;height:22px;border-radius:50%;border:1.5px solid #A7A7AC;background:#fff;box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:center}
+.radio.on{border:2px solid var(--blue)}
+.radio.on:after{content:"";width:10px;height:10px;border-radius:50%;background:var(--blue)}
+.lt{font-size:17px;font-weight:600;line-height:22px;display:flex;align-items:center;gap:6px}
+.ld{font-size:13px;color:var(--text2);line-height:18px;margin-top:2px}
+.meta{margin-left:auto;text-align:right;flex:none}
+.meta small{display:block;font-size:12px;color:var(--text3);line-height:16px}
+.meta b{font-size:15px;font-weight:600;line-height:20px}
+.rec{font-size:11px;color:var(--blue);background:var(--soft);border-radius:100px;padding:1px 7px;font-weight:600;line-height:15px}
+.tick{width:22px;height:22px;border-radius:6px;background:var(--blue);color:#fff;flex:none;display:flex;align-items:center;justify-content:center}
+.qm{width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--blue);color:var(--blue);font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none}
+.fnote{font-size:13px;color:var(--text2);line-height:19px;margin-top:12px}
+.bottombar{position:absolute;left:0;right:0;bottom:0;padding:12px 16px 34px;background:linear-gradient(rgba(245,245,247,0),var(--page) 22%)}
+.primary{height:52px;border-radius:12px;background:var(--blue);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.secondary{height:52px;border-radius:12px;background:#fff;box-shadow:inset 0 0 0 1px #B8D7FF;color:var(--blue);font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center}
+
+/* ---------- result ---------- */
+.okmark{width:56px;height:56px;border-radius:50%;background:var(--successBg);color:var(--success);display:flex;align-items:center;justify-content:center;margin:46px auto 0}
+.center{text-align:center}
+.drawn{margin-top:22px;background:#fff;border-radius:16px;padding:12px 14px 14px}
+
+/* ---------- scanner ---------- */
+.cam{position:absolute;inset:0;background:radial-gradient(120% 80% at 50% 45%,#3A3A3C,#111 75%)}
+.cam .vf{position:absolute;left:75px;top:230px;width:240px;height:240px}
+.cam .vf i{position:absolute;width:34px;height:34px;border-color:#fff;border-style:solid}
+.cam .t1{position:absolute;left:0;right:0;top:506px;text-align:center;color:#fff;font-size:17px;font-weight:600;line-height:22px}
+.cam .t2{position:absolute;left:40px;right:40px;top:536px;text-align:center;color:rgba(255,255,255,.72);font-size:13px;line-height:19px}
+.cam .bk{position:absolute;left:16px;top:52px;color:#fff;font-size:14px;font-weight:500;display:flex;align-items:center;gap:2px;height:44px}
+
+/* ---------- notifications ---------- */
+.lock{position:absolute;inset:0;background:linear-gradient(160deg,#5B6C8F,#2C3347)}
+.lock .clock{color:#fff;text-align:center;font-size:76px;font-weight:300;line-height:84px;margin-top:70px;letter-spacing:1px}
+.lock .date{color:rgba(255,255,255,.85);text-align:center;font-size:16px;font-weight:500;margin-top:2px}
+.ntf{margin:12px 12px 0;background:rgba(245,245,247,.94);border-radius:20px;padding:12px 14px}
+.ntf .app{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);line-height:16px}
+.ntf .app i{width:16px;height:16px;border-radius:4px;background:var(--blue);display:block}
+.ntf .app span{margin-left:auto}
+.ntf .nt{font-size:15px;font-weight:600;line-height:20px;margin-top:6px}
+.ntf .nb{font-size:14px;line-height:20px;margin-top:2px;color:#3A3A3C}
+.ntf .bar{height:6px;border-radius:3px;background:var(--disabled);margin-top:10px;overflow:hidden}
+.ntf .bar b{display:block;height:100%;width:68%;background:var(--blue);border-radius:3px}
+.ntf .ends{display:flex;justify-content:space-between;font-size:12px;color:var(--text2);margin-top:5px;line-height:16px}
+.ntf .acts{display:flex;gap:8px;margin-top:10px}
+.ntf .acts span{flex:1;height:36px;border-radius:10px;background:#fff;color:var(--blue);font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center}
+
+/* ---------- profile tab ---------- */
+.prof{margin-top:14px;background:#fff;border-radius:16px;padding:18px 16px;display:flex;flex-direction:column;align-items:center}
+.prof .pn{font-size:20px;font-weight:600;line-height:26px;margin-top:10px}
+.prof .pn i{font-style:normal;color:#3B7DD8;margin-left:4px}
+.prof .pd{font-size:13px;color:var(--text2);line-height:18px;margin-top:2px}
+.dr{display:flex;align-items:center;min-height:48px;padding:0 14px;position:relative;font-size:15px}
+.dr + .dr:before{content:"";position:absolute;left:14px;right:0;top:0;height:1px;background:var(--hair)}
+.dr .v{margin-left:auto;color:var(--text2);font-size:15px;display:flex;align-items:center;gap:2px}
+.dr.danger{color:var(--red);justify-content:center}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--blue);position:relative;margin-left:auto}
+.sw:after{content:"";position:absolute;right:2px;top:2px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+
+/* ---------- terminal ---------- */
+.tframe{width:1280px;height:720px;background:var(--page);position:relative;overflow:hidden;border:1px solid #C7C7CC;box-sizing:border-box;transform:scale(.72);transform-origin:0 0;margin-bottom:-200px}
+.twrap{width:922px;height:519px;overflow:hidden}
+.ttop{position:absolute;left:32px;right:32px;top:20px;height:48px;display:flex;align-items:center}
+.ttop .clock2{margin-left:auto;font-size:15px;font-weight:500}
+.side{position:absolute;left:32px;top:80px;bottom:24px;width:340px;background:#fff;box-shadow:inset 0 0 0 1px var(--sep);border-radius:16px;padding:18px 16px;box-sizing:border-box;display:flex;flex-direction:column}
+.side h3{margin:0;font-size:17px;font-weight:600;line-height:22px}
+.side .sub{font-size:12px;color:var(--text3);margin-top:4px;line-height:16px}
+.steps{margin-top:14px;display:flex;flex-direction:column;gap:4px}
+.st{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:12px;min-height:56px;box-sizing:border-box}
+.st.cur{background:var(--soft)}
+.num{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;background:#EEEEF0;color:var(--text3);box-sizing:border-box}
+.st.cur .num{background:#fff;color:var(--blue);border:2px solid var(--blue)}
+.st .lbl{font-size:12px;color:var(--text3);line-height:16px}
+.st.cur .lbl{color:var(--blue);font-weight:600}
+.st .val{font-size:15px;font-weight:500;line-height:20px;margin-top:2px;color:#C7C7CC}
+.qrbox{margin-top:auto;background:var(--page);border-radius:12px;padding:12px 14px;display:flex;gap:14px;align-items:center}
+.qrbox .qrt{font-size:15px;font-weight:600;line-height:20px}
+.qrbox .qrd{font-size:12px;color:var(--text2);line-height:17px;margin-top:4px}
+.tmain{position:absolute;left:396px;right:32px;top:80px;bottom:24px;display:flex;flex-direction:column}
+.tmain .title{font-size:26px;font-weight:600;line-height:34px}
+.tmain .subtitle{font-size:14px;color:var(--text2);margin-top:6px;line-height:20px}
+.trow{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:80px;position:relative;box-sizing:border-box}
+.trow + .trow:before{content:"";position:absolute;left:72px;right:0;top:0;height:1px;background:var(--hair)}
+.ttile{width:42px;height:42px;border-radius:12px;background:var(--soft);color:var(--blue);display:flex;align-items:center;justify-content:center;flex:none;font-size:18px;font-weight:600}
+.hometop{position:absolute;left:32px;right:32px;top:12px;height:96px;display:flex;align-items:center;gap:18px}
+.hometop .ht{font-size:30px;font-weight:600;line-height:38px}
+.hometop .hv{font-size:15px;color:var(--text2);margin-left:10px}
+.hometop .hc{font-size:13px;color:var(--text2);margin-top:4px}
+.hometop .time{font-size:20px;font-weight:500;margin-left:auto}
+.vbar{width:1px;height:40px;background:var(--sep)}
+.btngroup{display:flex;height:52px;border-radius:12px;overflow:hidden}
+.btngroup span{display:flex;align-items:center;padding:0 20px;font-size:15px;font-weight:600}
+.btngroup .a{background:var(--blue);color:#fff}
+.btngroup .b{background:var(--soft);color:var(--blue)}
+.homeqr{display:flex;align-items:center;gap:10px;background:#fff;border-radius:14px;box-shadow:inset 0 0 0 1px var(--sep);padding:8px 12px 8px 8px}
+.homeqr .t{font-size:13px;font-weight:600;line-height:18px}
+.homeqr .d{font-size:11px;color:var(--text2);line-height:15px;margin-top:2px;font-weight:500}
+.ghost{position:absolute;left:32px;right:32px;top:120px;bottom:24px;border-radius:16px;background:repeating-linear-gradient(135deg,#ECECF0 0 14px,#F2F2F5 14px 28px)}
+.ghost span{position:absolute;left:24px;top:20px;font-size:14px;color:var(--text3)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path fill="currentColor" d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><path fill="currentColor" d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v1c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-1c0-2.66-5.33-4-8-4z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path fill="currentColor" d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM16 18H8c-.55 0-1-.45-1-1V7c0-.55.45-1 1-1h8c.55 0 1 .45 1 1v10c0 .55-.45 1-1 1z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path fill="currentColor" d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+    <!-- Operation icons: the same path data as OperationIcons.kt / OperationIcon.vue. -->
+    <symbol id="op-pref" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6h9.5M17 6h3.5M3.5 12h2.5M10 12h10.5M3.5 18h11.5M19 18h1.5"/><circle cx="15" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></g></symbol>
+    <symbol id="op-transfer" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="11" width="6" height="10" rx="1.6" opacity=".45"/><rect x="16.5" y="11" width="6" height="10" rx="1.6"/><path d="M4.5 8.2C6.2 4.8 8.8 3.2 12 3.2s5.6 1.4 7 4.4M16.4 6.6l2.8 1.6 1-3"/></g></symbol>
+    <symbol id="op-postpone" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6M20.5 3.5v4.4h-4.4M12 8v4.2l2.8 1.7"/></g></symbol>
+    <symbol id="op-leave" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"/></g></symbol>
+    <symbol id="op-log" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h8l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M15 3v4h4M9 12h6M9 16h4"/></g></symbol>
+    <!-- Provisional tab icons (排队状态, 扫码): to be designed with candidates before anything is built. -->
+    <symbol id="tab-queue" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="2"/><path d="M3 15h18M3 20h12"/></g></symbol>
+    <symbol id="tab-scan" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 12h10"/></g></symbol>
+  </defs>
+</svg>
+
+<h1>maimai Q 移动端 · 示意图（初稿）<span class="draft">讨论用</span></h1>
+<p class="note">配套文档：<b>docs/releases/player-app-plan.md</b>。这一版用来讨论应用的结构和各画面放什么，不是定稿。颜色、字号、圆角、操作图标都取自现场终端（<code>QueueUiTokens.kt</code>、<code>OperationIcons.kt</code>），手机宽度按 390 画。<b>底部标签里“排队状态”“扫码”的图标是占位</b>，按图标规则需要另出候选；“操作日志”用已选定的记录纸图标，“玩家资料”用已选定的单人头像。带 <span class="draft">新文案</span> 标记的句子是新写的，其余句子沿用终端或网页端现有原句。</p>
+
+<h2>一、移动端主要画面</h2>
+<div class="row-of-frames">
+
+<!-- A. 排队状态 -->
+<div>
+<div class="phone">
+  <div class="status"><span>18:42</span><span class="r">5G <i class="bat"></i></span></div>
+  <div class="scroll">
+    <div class="head"><div class="t">排队登记</div><div class="btn-sm">加入排队</div></div>
+    <div class="venue">示例机厅<svg class="i" width="15" height="15"><use href="#i-chev"/></svg></div>
+    <div class="counts">2 台机台·当前共 7 份登记</div>
+
+    <div class="mine">
+      <div>
+        <div class="eye">我的排队</div>
+        <div class="who">北川</div>
+        <div class="mst">约 12 分钟后可以游玩</div>
+        <div class="facts">位置 A3·允许他人加入</div>
+      </div>
+      <svg class="i chev" width="20" height="20"><use href="#i-chev"/></svg>
+    </div>
+
+    <div class="mcard">
+      <div class="mhead">
+        <div><div class="mname">机台 A<span class="ar">›</span></div><div class="mcount">3 个等待位置·6 份登记</div></div>
+        <div class="mest"><small>新登记预计等待</small><b>约 24 分钟</b></div>
+      </div>
+      <div class="posc play">
+        <div class="plab">游玩位置 A<span>已游玩 8 分钟</span></div>
+        <div class="tiles"><div class="tile"><div><div class="n">星野</div><div class="s">单人游玩</div></div><span class="a">›</span></div></div>
+      </div>
+      <div class="posc">
+        <div class="plab">位置 A1<span>约 4 分钟后可以游玩</span></div>
+        <div class="tiles">
+          <div class="tile"><div><div class="n">小雨</div><div class="s">允许他人加入</div></div><span class="a">›</span></div>
+          <div class="tile"><div><div class="n">柚子</div><div class="s">允许他人加入</div></div><span class="a">›</span></div>
+        </div>
+      </div>
+      <div class="posc">
+        <div class="plab">位置 A2<span>约 8 分钟后可以游玩</span></div>
+        <div class="tiles"><div class="tile"><div><div class="n">青空列车</div><div class="s o">将暂缓一次</div></div><span class="a">›</span></div></div>
+      </div>
+      <div class="posc">
+        <div class="plab">位置 A3<span>约 12 分钟后可以游玩</span></div>
+        <div class="tiles"><div class="tile me"><div><div class="n">北川</div><div class="s">允许他人加入</div></div><span class="a">›</span></div></div>
+      </div>
+    </div>
+    <div class="mcard"><div class="mhead"><div><div class="mname">机台 B<span class="ar">›</span></div><div class="mcount">1 个等待位置·1 份登记</div></div><div class="mest"><small>新登记预计等待</small><b>约 12 分钟</b></div></div></div>
+  </div>
+  <div class="tabbar">
+    <div class="tab on"><svg class="i"><use href="#tab-queue"/></svg>排队状态</div>
+    <div class="tab"><svg class="i"><use href="#tab-scan"/></svg>扫码</div>
+    <div class="tab"><svg class="i"><use href="#op-log"/></svg>操作日志</div>
+    <div class="tab"><svg class="i"><use href="#i-person"/></svg>玩家资料</div>
+  </div>
+</div>
+<p class="cap"><b>A 排队状态。</b>与终端首页同一套位置卡片和登记块，手机上位置竖着排，每个位置里的登记横着排。顶部“我的排队”与网页端相同，登录后由账户自动找到本人的登记，不需要“标记为自己”。本人的登记块加蓝色描边。“加入排队”打开 D（扫码或线上登记）。数据每 10 秒刷新一次，与网页端相同；有本人的登记时由 F 的排队提醒负责及时更新。</p>
+</div>
+
+<!-- B. 登记菜单 -->
+<div>
+<div class="phone">
+  <div class="status"><span>18:42</span><span class="r">5G <i class="bat"></i></span></div>
+  <div class="scroll">
+    <div class="head"><div class="t">排队登记</div><div class="btn-sm">加入排队</div></div>
+    <div class="venue">示例机厅</div>
+    <div class="mine"><div><div class="eye">我的排队</div><div class="who">北川</div><div class="mst">约 12 分钟后可以游玩</div></div></div>
+  </div>
+  <div class="dim"></div>
+  <div class="sheet">
+    <div class="handle"></div>
+    <div class="avatar">北</div>
+    <div class="sname">北川</div>
+    <div class="pills"><span class="pill">玩家资料</span><span class="pill">位置 A3</span></div>
+    <div class="facts2"><div class="f">12 分钟前创建·尚未游玩·约 12 分钟后可以游玩</div><span class="loglink"><svg class="i" width="14" height="14"><use href="#op-log"/></svg>查看日志</span></div>
+    <div class="circles">
+      <div class="circ"><div class="c"><svg class="i" width="26" height="26"><use href="#op-pref"/></svg></div><div class="l">更改游玩偏好</div></div>
+      <div class="circ"><div class="c"><svg class="i" width="26" height="26"><use href="#op-transfer"/></svg></div><div class="l">转至 机台 B</div></div>
+      <div class="circ"><div class="c"><svg class="i" width="26" height="26"><use href="#op-postpone"/></svg></div><div class="l">延后这份登记</div></div>
+      <div class="circ red"><div class="c"><svg class="i" width="26" height="26"><use href="#op-leave"/></svg></div><div class="l">退出排队</div></div>
+    </div>
+    <span class="textbtn">关闭</span>
+  </div>
+</div>
+<p class="cap"><b>B 本人登记的菜单。</b>与终端登记菜单、网页端本人登记的操作相同：一排四个圆形按钮，“查看日志”在信息行末端。从下方弹出，点“关闭”或下滑收起。后续弹窗（三张对照卡片、确认页）沿用网页端已有的步骤和文字，只换成手机样式。他人的登记点开后只显示详情，没有这排按钮。</p>
+</div>
+
+<!-- C. 扫码 -->
+<div>
+<div class="phone">
+  <div class="cam"></div>
+  <div class="status" style="color:#fff;position:relative"><span>18:42</span><span class="r">5G <i class="bat"></i></span></div>
+  <div class="cam" style="background:none">
+    <div class="bk"><svg class="i" width="20" height="20"><use href="#i-back"/></svg>返回</div>
+    <div class="vf">
+      <i style="left:0;top:0;border-width:4px 0 0 4px;border-radius:12px 0 0 0"></i>
+      <i style="right:0;top:0;border-width:4px 4px 0 0;border-radius:0 12px 0 0"></i>
+      <i style="left:0;bottom:0;border-width:0 0 4px 4px;border-radius:0 0 0 12px"></i>
+      <i style="right:0;bottom:0;border-width:0 4px 4px 0;border-radius:0 0 12px 0"></i>
+    </div>
+    <div class="t1">扫描现场终端上的二维码<span class="draft">新文案</span></div>
+    <div class="t2">加入排队、签到、绑定网页账户和创建玩家资料时，现场终端会显示二维码。<span class="draft">新文案</span></div>
+  </div>
+</div>
+<p class="cap"><b>C 扫码。</b>一个扫码入口处理现场终端上的所有二维码：认出是哪种二维码后，直接打开对应的画面（加入排队→D，签到→签到确认，绑定网页账户→设置密码，创建玩家资料→填写资料）。扫到其他机厅的二维码时，先询问是否切换机厅。</p>
+</div>
+
+<!-- D. 加入排队 -->
+<div>
+<div class="phone">
+  <div class="status"><span>18:43</span><span class="r">5G <i class="bat"></i></span></div>
+  <div class="scroll" style="bottom:0">
+    <div class="back"><svg class="i" width="20" height="20"><use href="#i-back"/></svg>返回</div>
+    <div class="ft">确认加入排队</div>
+    <div class="fs">请确认机台和本次游玩偏好。完成后会加入所选机台。<span class="draft">新文案</span></div>
+    <div class="pcard"><div class="avatar">北</div><div><div class="pn">北川<i>♂</i></div><div class="pd">玩家编号 384021·QQ 12345678</div></div></div>
+
+    <div class="slabel">排队机台</div>
+    <div class="group">
+      <div class="lr sel"><span class="radio on"></span><div><div class="lt">机台 A</div><div class="ld">3 个等待位置·6 份登记</div></div><div class="meta"><small>新登记预计等待</small><b>约 24 分钟</b></div></div>
+      <div class="lr"><span class="radio"></span><div><div class="lt">机台 B</div><div class="ld">1 个等待位置·1 份登记</div></div><div class="meta"><small>新登记预计等待</small><b>约 12 分钟</b></div></div>
+    </div>
+
+    <div class="slabel">本次游玩偏好</div>
+    <div class="group">
+      <div class="lr"><span class="radio"></span><div><div class="lt">单人游玩</div><div class="ld">这份登记将独自占用一个等待位置。</div></div></div>
+      <div class="lr sel"><span class="radio on"></span><div><div class="lt">允许他人加入<span class="rec">推荐</span></div><div class="ld">与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</div></div></div>
+    </div>
+    <div class="group">
+      <div class="lr" style="align-items:flex-start"><span class="tick"><svg class="i" width="16" height="16"><use href="#i-check"/></svg></span><div><div class="lt" style="font-size:15px;line-height:20px">允许系统在当前机台和 机台 B 之间安排登记</div><div class="ld">开启后，这份登记将在符合条件时自动转至能够更早安排游玩的机台。</div></div><span class="qm">?</span></div>
+    </div>
+    <div class="fnote">这份登记在现场扫码创建，提交成功后无需签到。</div>
+  </div>
+  <div class="bottombar"><div class="primary">完成并加入排队</div></div>
+</div>
+<p class="cap"><b>D 扫码加入排队。</b>已登录，玩家资料自动带出，不再从资料库里找自己；机台在手机上选（二维码不绑定机台时），一页确认后提交。之后与现在的“使用移动设备登记”一样，由现场终端最终校验，手机显示“正在等待现场终端确认”。标题、选项说明、勾选框、底部说明和按钮都是终端或网页端原句。</p>
+</div>
+
+<!-- E. 已加入 -->
+<div>
+<div class="phone">
+  <div class="status"><span>18:43</span><span class="r">5G <i class="bat"></i></span></div>
+  <div class="scroll" style="bottom:0">
+    <div class="okmark"><svg class="i" width="30" height="30"><use href="#i-check"/></svg></div>
+    <div class="ft center" style="margin-top:16px">已加入排队</div>
+    <div class="fs center">这份登记在 机台 A，约 24 分钟后可以游玩。<span class="draft">新文案</span></div>
+    <div class="drawn">
+      <div class="mname" style="font-size:17px;line-height:22px">机台 A</div>
+      <div class="posc" style="margin-top:8px">
+        <div class="plab">位置 A4<span>约 24 分钟后可以游玩</span></div>
+        <div class="tiles"><div class="tile me"><div><div class="n">北川</div><div class="s">允许他人加入</div></div><span class="a">›</span></div></div>
+      </div>
+    </div>
+    <div class="group" style="margin-top:16px">
+      <div class="lr" style="align-items:flex-start;min-height:0"><span class="tick"><svg class="i" width="16" height="16"><use href="#i-check"/></svg></span><div><div class="lt" style="font-size:15px;line-height:20px">排队期间在这台手机上提醒<span class="draft">新文案</span></div><div class="ld">轮到这份登记前、进入游玩位置时和登记状态变化时，在通知栏提醒。<span class="draft">新文案</span></div></div></div>
+    </div>
+  </div>
+  <div class="bottombar"><div class="primary">查看排队状态</div></div>
+</div>
+<p class="cap"><b>E 终端确认之后。</b>与“结束本轮”弹窗一样，直接画出这份登记所在的位置卡片。同一时刻，现场终端回到首页并高亮新登记（现有行为）。第一次加入排队时询问是否开启 F 的排队提醒，之后在“玩家资料”里修改。</p>
+</div>
+
+<!-- F. 通知 -->
+<div>
+<div class="phone">
+  <div class="lock"></div>
+  <div class="status" style="color:#fff;position:relative"><span></span><span class="r">5G <i class="bat"></i></span></div>
+  <div style="position:absolute;left:0;right:0;top:47px">
+    <div class="lock" style="position:relative;background:none;height:0"></div>
+    <div class="clock" style="color:#fff;text-align:center;font-size:76px;font-weight:300;line-height:84px;margin-top:30px">18:51</div>
+    <div class="date" style="color:rgba(255,255,255,.85);text-align:center;font-size:16px;font-weight:500">11月28日 星期六</div>
+    <div style="height:40px"></div>
+    <div class="ntf">
+      <div class="app"><i></i>maimai Q<span>现在</span></div>
+      <div class="nt">北川·即将轮到这份登记<span class="draft">新文案</span></div>
+      <div class="nb">这份登记当前在位置 A1，约 4 分钟后可以游玩。请回到 机台 A 附近。<span class="draft">新文案</span></div>
+    </div>
+    <div class="ntf">
+      <div class="app"><i></i>maimai Q·排队中<span>持续显示</span></div>
+      <div class="nt">位置 A1·约 4 分钟后可以游玩</div>
+      <div class="nb">北川·示例机厅 机台 A</div>
+      <div class="bar"><b></b></div>
+      <div class="ends"><span>18:30 创建</span><span>约 18:55 游玩</span></div>
+      <div class="acts"><span>查看排队状态</span><span>延后这份登记</span></div>
+    </div>
+    <div class="ntf" style="opacity:.86">
+      <div class="app"><i></i>maimai Q<span>2 分钟后</span></div>
+      <div class="nt">北川·现在轮到本人游玩</div>
+      <div class="nb">这份登记已进入游玩位置 A，请前往 机台 A。<span class="draft">新文案</span></div>
+    </div>
+  </div>
+</div>
+<p class="cap"><b>F 排队提醒。</b>有本人的有效登记时，通知栏常驻一条“排队中”（位置、预计时间、进度），并在关键时刻另发一条带声音和振动的提醒：即将轮到、进入游玩位置、自动转至另一机台、被标记为未到场、线上登记签到时限将到、登记被移除。登记结束后常驻通知自动消失。第三条是 2 分钟后的样子，画在这里只为说明。“即将轮到”何时发出属于内部判断，不写给玩家。</p>
+</div>
+
+<!-- G. 玩家资料 -->
+<div>
+<div class="phone">
+  <div class="status"><span>18:42</span><span class="r">5G <i class="bat"></i></span></div>
+  <div class="scroll">
+    <div class="head"><div class="t">玩家资料</div></div>
+    <div class="prof"><div class="avatar">北</div><div class="pn">北川<i>♂</i></div><div class="pd">玩家编号 384021·示例机厅</div></div>
+    <div class="slabel">资料设置</div>
+    <div class="group">
+      <div class="dr">昵称<span class="v">北川<svg class="i" width="18" height="18"><use href="#i-chev"/></svg></span></div>
+      <div class="dr">默认游玩偏好<span class="v">每次询问<svg class="i" width="18" height="18"><use href="#i-chev"/></svg></span></div>
+      <div class="dr">QQ 号<span class="v">12345678<svg class="i" width="18" height="18"><use href="#i-chev"/></svg></span></div>
+    </div>
+    <div class="slabel">通知与隐私</div>
+    <div class="group">
+      <div class="dr">排队通知<span class="v">已开启：全部 5 项<svg class="i" width="18" height="18"><use href="#i-chev"/></svg></span></div>
+      <div class="dr">排队期间在这台手机上提醒<span class="sw"></span></div>
+      <div class="dr">允许现场终端编辑资料<span class="sw" style="background:#E9E9EB"></span></div>
+    </div>
+    <div class="slabel">账户安全</div>
+    <div class="group">
+      <div class="dr">修改密码<span class="v"><svg class="i" width="18" height="18"><use href="#i-chev"/></svg></span></div>
+      <div class="dr danger">退出登录</div>
+    </div>
+  </div>
+  <div class="tabbar">
+    <div class="tab"><svg class="i"><use href="#tab-queue"/></svg>排队状态</div>
+    <div class="tab"><svg class="i"><use href="#tab-scan"/></svg>扫码</div>
+    <div class="tab"><svg class="i"><use href="#op-log"/></svg>操作日志</div>
+    <div class="tab on"><svg class="i"><use href="#i-person"/></svg>玩家资料</div>
+  </div>
+</div>
+<p class="cap"><b>G 玩家资料。</b>内容与网页端“玩家资料”的四个标签相同（概览、资料设置、通知与隐私、账户安全），手机上合成一页分组列表；点头像修改头像。下面还有“机厅与系统”（切换机厅、版本信息、检查更新），图中未画出。“排队通知”的五项分类不变，QQ Bot 恢复后，同一组设置同时用于 Bot 私信和这台手机的提醒。</p>
+</div>
+
+</div>
+
+<h2>二、现场终端的配合（第二期）</h2>
+<p class="note">第一期终端不改：移动端认得终端现有的三种二维码（使用移动设备登记、绑定网页账户、创建网页玩家资料），扫码后走 D 或对应画面。第二期让终端出示一张<b>不绑定机台、每分钟更换一次</b>的“加入排队”二维码，机台在手机上选。下面是两种放法，<b>推荐乙</b>。二维码里的内容每分钟变化，照片转给不在现场的人，很快就会失效。</p>
+<div class="row-of-frames">
+<div>
+<div class="twrap"><div class="tframe">
+  <div class="ttop"><span class="back"><svg class="i" width="20" height="20"><use href="#i-back"/></svg>返回</span><span class="clock2">18:42</span></div>
+  <div class="side">
+    <h3>创建登记并加入排队</h3>
+    <div class="sub">第 1 步，共 4 步</div>
+    <div class="steps">
+      <div class="st cur"><div class="num">1</div><div><div class="lbl">机台</div><div class="val">请选择</div></div></div>
+      <div class="st"><div class="num">2</div><div><div class="lbl">登记方式</div><div class="val">—</div></div></div>
+      <div class="st"><div class="num">3</div><div><div class="lbl">玩家资料</div><div class="val">—</div></div></div>
+      <div class="st"><div class="num">4</div><div><div class="lbl">确认加入</div><div class="val">—</div></div></div>
+    </div>
+    <div class="qrbox"><div class="qr" data-size="116"></div><div><div class="qrt">使用移动设备扫码</div><div class="qrd">扫码后，在移动设备上选择机台和玩家资料，无需在终端上输入。<span class="draft">新文案</span></div></div></div>
+  </div>
+  <div class="tmain">
+    <div class="title">选择机台</div>
+    <div class="subtitle">2 台机台分别维护独立的等待顺序。</div>
+    <div class="group" style="margin-top:18px">
+      <div class="trow"><div class="ttile">A</div><div><div class="lt">机台 A</div><div class="ld">3 个等待位置·6 份登记</div></div><div class="meta"><small>新登记预计等待</small><b>约 24 分钟</b></div><svg class="i chev" width="24" height="24" style="margin-left:6px"><use href="#i-chev"/></svg></div>
+      <div class="trow"><div class="ttile">B</div><div><div class="lt">机台 B</div><div class="ld">1 个等待位置·1 份登记</div></div><div class="meta"><small>新登记预计等待</small><b>约 12 分钟</b></div><svg class="i chev" width="24" height="24" style="margin-left:6px"><use href="#i-chev"/></svg></div>
+    </div>
+  </div>
+</div></div>
+<p class="cap" style="width:900px"><b>乙（推荐）加入排队第 1 步的左栏底部。</b>点“加入排队”后立即看到二维码，终端上只点一次。没有选择机台之前，左栏底部本来没有读数，放二维码不挤占其他内容；选定机台后换回“新登记预计等待”。没有装移动端的手机扫这张码，打开网页端的扫码登记页，也是在手机上选机台。第 2 步“使用移动设备”的卡片保留（那时机台已经选定）。左栏步骤名、标题和副标题都是终端现有文字。</p>
+</div>
+
+<div>
+<div class="twrap" style="height:150px"><div class="tframe" style="height:200px">
+  <div class="hometop">
+    <div><div style="display:flex;align-items:baseline"><span class="ht">排队登记</span><span class="hv">示例机厅</span></div><div class="hc">2 台机台·当前共 7 份登记</div></div>
+    <div class="homeqr" style="margin-left:auto"><div class="qr" data-size="72"></div><div><div class="t">使用移动设备扫码</div><div class="d">加入排队或签到<span class="draft">新文案</span></div></div></div>
+    <span class="time" style="margin-left:0">18:42</span><span class="vbar"></span>
+    <div class="btngroup"><span class="a">加入排队</span><span class="b">更多</span></div>
+  </div>
+</div></div>
+<p class="cap" style="width:900px"><b>甲 首页顶栏常驻。</b>终端上一次都不用点，但顶栏要让出约 220 的宽度，反馈横幅出现时会被盖住；二维码只有 72（约 1.2 厘米），手机要贴近才扫得出。</p>
+</div>
+</div>
+
+<script>
+// A stand-in QR pattern (not a real code): three finder squares and seeded random modules.
+document.querySelectorAll('.qr').forEach((el, idx) => {
+  const n = 29, size = +el.dataset.size, m = size / n
+  let seed = 7 + idx * 131
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  let rects = ''
+  const finder = (x, y) => {
+    rects += `<rect x="${x*m}" y="${y*m}" width="${7*m}" height="${7*m}" fill="#1D1D1F"/>` +
+      `<rect x="${(x+1)*m}" y="${(y+1)*m}" width="${5*m}" height="${5*m}" fill="#fff"/>` +
+      `<rect x="${(x+2)*m}" y="${(y+2)*m}" width="${3*m}" height="${3*m}" fill="#1D1D1F"/>`
+  }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const inFinder = (x < 8 && y < 8) || (x > n - 9 && y < 8) || (x < 8 && y > n - 9)
+    if (!inFinder && rnd() < .48) rects += `<rect x="${x*m}" y="${y*m}" width="${m+.2}" height="${m+.2}" fill="#1D1D1F"/>`
+  }
+  finder(0, 0); finder(n - 7, 0); finder(0, n - 7)
+  el.innerHTML = `<svg width="${size}" height="${size}" style="display:block;background:#fff;border-radius:4px;padding:6px;box-sizing:content-box">${rects}</svg>`
+})
+</script>
+</body>
+</html>

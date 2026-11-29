@@ -291,7 +291,7 @@ internal fun ManagementApp() {
                     // Five tabs share a phone's width, so each label sits on one line without the
                     // default side padding of 16, and 操作日志 has no icon: with the padding, it and
                     // 玩家资料 broke into columns of single characters at 393dp (maintainer, 2026-11-28,
-                    // chose 乙 in tmp/claude-work/ui-review/management-tabs-candidates.png).
+                    // chose 乙 in docs/mockups/management-tabs-candidates.png).
                     Tab(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },

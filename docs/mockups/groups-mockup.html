@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>机台分组示意图</title>
+<style>
+/* Colours from QueueUiTokens.kt; sizes from the app as it is (1280 × 720) and docs/ui-guide.md. */
+:root{--page:#F5F5F7;--card:#fff;--text:#1D1D1F;--sec:#6E6E73;--ter:#8E8E93;--sep:#D2D2D7;--blue:#007AFF;--softblue:#EAF3FF;
+--playbg:#EAF3FF;--playborder:#CFE3FF;--playtile:#F8FBFF;--posbg:#FAFAFC;--orange:#B85C00;--orangebg:#FFF1DC;--warntext:#9A5B00;--warnbg:#FFF4E5;
+--joinbg:#F4F9FF;--joinline:#9CC3F5;--disabled:#E8E8ED;--input:#A7A7AC;--preview:#EDEDF1}
+body{margin:0;padding:24px;background:#E5E5EA;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--text)}
+h2{font-size:18px;font-weight:600;margin:32px 0 6px}
+p.note{font-size:13px;color:#48484A;margin:0 0 12px;max-width:1280px;line-height:1.65}
+.frame{width:1280px;height:720px;background:var(--page);position:relative;overflow:hidden;border:1px solid #C7C7CC;box-sizing:border-box}
+/* header (高 96) */
+.top{position:absolute;left:32px;right:32px;top:22px;height:74px;display:flex;align-items:flex-start;gap:16px}
+.title{font-size:30px;font-weight:600;line-height:36px;display:flex;align-items:baseline;gap:14px}
+.title span{font-size:15px;color:var(--sec);font-weight:500}
+.sub{font-size:13px;color:var(--sec);margin-top:9px}
+.clock{font-size:20px;font-weight:500;margin-top:33px}
+.vsep{width:1px;height:28px;background:var(--sep);margin-top:32px}
+.grp{display:flex;height:52px;margin-top:20px}
+.grp .j{background:var(--blue);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px;padding:0 20px;border-radius:12px 0 0 12px}
+.grp .m{width:50px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;border-radius:0 12px 12px 0;background:var(--softblue);color:var(--blue);border:1px solid #B9D7FF;border-left:none;box-sizing:border-box}
+/* machine card */
+.machine{position:absolute;left:32px;width:1216px;background:var(--card);border:1px solid var(--sep);border-radius:16px;padding:12px 16px 14px;box-sizing:border-box;display:flex;flex-direction:column}
+.mhead{display:flex;align-items:center;height:52px;gap:16px;flex:none}
+.mname{font-size:20px;font-weight:600}
+.mname span{color:var(--sec);font-weight:400}
+.mname i{font-style:normal;color:var(--ter);font-weight:400;margin-left:2px;font-size:17px}
+.count{font-size:13px;color:var(--sec);margin-top:6px}
+.estimate{font-size:12px;color:var(--sec);text-align:right;line-height:1.35}
+.estimate b{display:block;font-size:15px;color:var(--text);font-weight:600}
+.end{height:52px;padding:0 18px;border-radius:11px;background:var(--blue);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px}
+.rows{flex:1;display:flex;flex-direction:column;gap:20px;margin-top:12px;min-height:0}
+.row{flex:1;display:flex;gap:10px;position:relative;min-height:0;overflow:hidden}
+.pos{border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;flex:none;box-sizing:border-box}
+.pos.playing{background:var(--playbg);border:1px solid var(--playborder)}
+.pos.wait{background:var(--posbg);border:1px solid var(--sep)}
+.plabel{font-size:12px;font-weight:600;color:var(--sec);display:flex;align-items:center;gap:6px;height:22px}
+.playing .plabel{color:var(--blue)}
+.plabel .grow{flex:1}
+.plabel .time{color:var(--sec);font-weight:500}
+.tiles{display:flex;gap:8px;flex:1;min-height:0}
+.tile{background:rgba(255,255,255,.72);border-radius:11px;padding:12px;display:flex;flex-direction:column;justify-content:center;gap:8px;box-sizing:border-box;flex:1}
+.playing .tile{background:rgba(248,251,255,.72)}
+.nick{font-size:17px;font-weight:500;display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap}
+.nick small{color:var(--ter);font-size:15px}
+.playing .nick small{color:#7FB4FF}
+.status{font-size:12px;color:var(--sec);white-space:nowrap}
+.status.pair{color:var(--blue);font-weight:600}
+.join{border:1.5px dashed var(--joinline);background:var(--joinbg);color:var(--blue);border-radius:14px;flex:none;width:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:14px;font-weight:600;box-sizing:border-box}
+.join .plus{font-size:28px;font-weight:300;line-height:1}
+.fade{position:absolute;right:0;top:0;bottom:0;width:160px;background:linear-gradient(90deg,rgba(255,255,255,0),#fff 60%);display:flex;align-items:center;justify-content:flex-end}
+.more-chip{background:#fff;border:1px solid var(--sep);border-radius:100px;padding:10px 14px;font-size:13px;color:var(--blue);font-weight:600}
+/* group bar (proposal): 高 56, 组名 15 SemiBold, 第二行 12 */
+.gbar{position:absolute;left:32px;right:32px;bottom:20px;height:56px;border-radius:14px;background:#E9E9EC;padding:4px;box-sizing:border-box;display:flex;gap:4px}
+.gtab{flex:1;border-radius:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+.gtab b{font-size:15px;font-weight:600;color:var(--sec)}
+.gtab span{font-size:12px;color:var(--ter)}
+.gtab.on{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.gtab.on b{color:var(--text)}
+.gtab.on span{color:var(--sec)}
+/* annotation */
+.ann{position:absolute;border:2px dashed #FF2D55;border-radius:10px;pointer-events:none}
+.annt{position:absolute;background:#FF2D55;color:#fff;font-size:12px;font-weight:600;padding:3px 8px;border-radius:6px;white-space:nowrap}
+/* settings */
+.stop{position:absolute;left:32px;right:32px;top:24px;height:56px;display:flex;align-items:flex-start;gap:20px}
+.back{color:var(--blue);font-size:15px;font-weight:600;margin-top:12px}
+.stitle{font-size:26px;font-weight:600}
+.ssub{font-size:12px;color:var(--sec);margin-top:4px}
+.saved{font-size:12px;color:var(--warntext);margin-top:14px}
+.nav{position:absolute;left:32px;top:90px;width:224px;height:542px;background:#fff;border:1px solid var(--sep);border-radius:16px;padding:6px;box-sizing:border-box}
+.navi{padding:12px 14px 12px 26px;border-radius:11px;position:relative;margin-bottom:2px}
+.navi b{display:block;font-size:14px;font-weight:500}
+.navi span{font-size:11px;color:var(--sec)}
+.navi.on{background:var(--softblue)}
+.navi.on b{color:var(--blue);font-weight:600}
+.navi.on:before{content:"";position:absolute;left:12px;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--blue)}
+.content{position:absolute;left:274px;right:32px;top:90px;height:542px;overflow:hidden}
+.ctitle{font-size:28px;font-weight:600}
+.csub{font-size:12px;color:var(--sec);margin:6px 0 16px}
+.scard{background:#fff;border:1px solid var(--sep);border-radius:16px;padding:18px 18px 14px;box-sizing:border-box;margin-bottom:12px}
+.scard h3{margin:0;font-size:17px;font-weight:600}
+.scard .d{font-size:12px;color:var(--sec);margin:6px 0 12px;line-height:1.6}
+table{border-collapse:collapse;width:100%}
+th{font-size:12px;font-weight:600;color:var(--sec);text-align:center;padding:0 0 8px;border-bottom:1px solid #E5E5EA}
+th:first-child{text-align:left}
+td{height:58px;border-bottom:1px solid #EFEFF2;text-align:center}
+td:first-child{text-align:left}
+tr:last-child td{border-bottom:none}
+.field{width:220px;height:40px;border:1px solid var(--input);border-radius:9px;display:flex;align-items:center;padding:0 12px;box-sizing:border-box;font-size:15px}
+.radio{display:inline-block;width:22px;height:22px;border-radius:50%;border:2px solid #C7C7CC;box-sizing:border-box;vertical-align:middle;position:relative}
+.radio.on{border-color:var(--blue)}
+.radio.on:after{content:"";position:absolute;left:4px;top:4px;width:10px;height:10px;border-radius:50%;background:var(--blue)}
+.tbtn{font-size:14px;font-weight:600;color:var(--blue)}
+.tbtn.grey{color:var(--ter)}
+.addrow{display:flex;align-items:center;gap:6px;height:44px;color:var(--blue);font-size:14px;font-weight:600}
+.warn{background:var(--orangebg);color:var(--orange);font-size:12px;line-height:1.6;border-radius:12px;padding:10px 13px;margin-top:6px}
+.hint{font-size:12px;color:var(--sec);margin-top:8px}
+.seg{display:flex;background:#F2F2F5;border:1px solid #E5E5EA;border-radius:11px;padding:3px;gap:3px;height:44px;box-sizing:border-box;margin-top:12px}
+.seg div{width:86px;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--sec);border-radius:9px}
+.seg .on{background:#fff;color:var(--blue);font-weight:600;border:1px solid #B9D7FF}
+.sbottom{position:absolute;left:32px;right:32px;bottom:22px;height:52px;display:flex;align-items:center}
+.sbottom span{font-size:12px;color:var(--sec);flex:1}
+.save{width:220px;height:52px;border-radius:11px;background:var(--blue);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.btn2{height:44px;padding:0 16px;border-radius:11px;background:var(--disabled);color:var(--ter);font-size:14px;font-weight:600;display:flex;align-items:center}
+</style>
+</head>
+<body>
+
+<h2>一、首页：分组里只有一台机台（1F · 机台 A）</h2>
+<p class="note">现在：卡片占满高度，但位置只排一行，上下各空出一大块。<br>
+改为：机台卡片的可用高度够放两行时（单台机台的分组），位置像文字一样排满第一行再接第二行，游玩位置仍在第一行最前；两行都放不下时，第二行末尾显示“还有 N 个位置 ›”。<br>
+怎样让人按“从左到右、再到下一行”读（维护者问，2026-11-25）：行内位置之间隔 10，两行之间隔 20——靠得近的读成一行，像文字的行；第一行排满到右边缘才换行；位置编号依次递增；蓝色的游玩位置固定在左上角开头，“还有 N 个位置 ›”固定在第二行末尾。不加箭头等装饰。每行高度按现有规则（154～240），两台机台同一页时仍是一行。<br>
+底部分组栏：高 56，组名 15 号粗体，第二行 12 号写“机台 A·11 份登记”，选中的一格白底。分组栏、顶栏和反馈横幅的位置都不变。</p>
+<div class="frame">
+  <div class="top"><div><div class="title">排队登记<span>Demo</span></div><div class="sub">2 台机台·当前共 14 份登记</div></div><div style="flex:1"></div><div class="clock">08:35</div><div class="vsep"></div><div class="grp"><div class="j">＋ 加入排队</div><div class="m">⋮</div></div></div>
+  <div class="machine" style="top:128px;height:504px">
+    <div class="mhead">
+      <div><div class="mname"><span>左侧·</span>机台 A<i>›</i></div><div class="count">5 个等待位置·11 份登记</div></div>
+      <div style="flex:1"></div>
+      <div class="estimate">新登记预计等待<b>约 60 分钟</b></div>
+      <div class="end">↵ 结束本轮</div>
+    </div>
+    <div class="rows">
+      <div class="row">
+        <div class="pos playing" style="width:278px">
+          <div class="plabel">游玩位置 A<span class="grow"></span><span class="time">已游玩 6 分钟</span>›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">路过的汽水<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">认真的月亮<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:278px">
+          <div class="plabel">位置 A1<span class="grow"></span>≡ ›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">发光的猫咪<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">安静的团子<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:278px">
+          <div class="plabel">位置 A2<span class="grow"></span>≡ ›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">悠闲的星星<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">悠闲的音符<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:278px">
+          <div class="plabel">位置 A3<span class="grow"></span>≡ ›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">迷路的企鹅<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">认真的云朵<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="pos wait" style="width:278px">
+          <div class="plabel">位置 A4<span class="grow"></span>≡ ›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">Rin<small>›</small></div><div class="status pair">可能转至 机台 B</div></div>
+            <div class="tile"><div class="nick">晚睡的海盐<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:146px">
+          <div class="plabel">位置 A5<span class="grow"></span>›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">幸运的橘子<small>›</small></div><div class="status">单人游玩</div></div>
+          </div>
+        </div>
+        <div class="join"><div class="plus">＋</div>加入 机台 A</div>
+      </div>
+    </div>
+  </div>
+  <div class="gbar">
+    <div class="gtab on"><b>1F</b><span>机台 A·11 份登记</span></div>
+    <div class="gtab"><b>2F</b><span>机台 B·3 份登记</span></div>
+  </div>
+</div>
+
+<h2>二、首页：位置较少时（2F · 机台 B）</h2>
+<p class="note">现在：位置较少时整行居中，与 1F 页和两台机台同页时的靠左不一致。<br>
+改为：一律靠左。第二行空着时就留空，不把第一行拉高（行高与 1F 页相同，切换分组时位置卡片的大小不跳变）。</p>
+<div class="frame">
+  <div class="top"><div><div class="title">排队登记<span>Demo</span></div><div class="sub">2 台机台·当前共 14 份登记</div></div><div style="flex:1"></div><div class="clock">08:35</div><div class="vsep"></div><div class="grp"><div class="j">＋ 加入排队</div><div class="m">⋮</div></div></div>
+  <div class="machine" style="top:128px;height:504px">
+    <div class="mhead">
+      <div><div class="mname"><span>右侧·</span>机台 B<i>›</i></div><div class="count">1 个等待位置·3 份登记</div></div>
+      <div style="flex:1"></div>
+      <div class="estimate">新登记预计等待<b>约 13 分钟</b></div>
+      <div class="end">↵ 结束本轮</div>
+    </div>
+    <div class="rows">
+      <div class="row">
+        <div class="pos playing" style="width:246px">
+          <div class="plabel">游玩位置 B<span class="grow"></span><span class="time">已游玩 9 分钟</span>›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">Mika<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">Yuki<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:146px">
+          <div class="plabel">位置 B1<span class="grow"></span>›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">幸运的星星<small>›</small></div><div class="status">单人游玩</div></div>
+          </div>
+        </div>
+        <div class="join"><div class="plus">＋</div>加入 机台 B</div>
+      </div>
+      <div class="row"></div>
+    </div>
+  </div>
+  <div class="gbar">
+    <div class="gtab"><b>1F</b><span>机台 A·11 份登记</span></div>
+    <div class="gtab on"><b>2F</b><span>机台 B·3 份登记</span></div>
+  </div>
+</div>
+
+<h2>三、首页：一个分组里有两台机台（1F · 机台 A、B；2F · 机台 C）</h2>
+<p class="note">两台机台同一页时与现在相同，每台一行；分组栏占去 56 高后，每张卡片约 246 高，位置行约 154（规则的下限），仍放得下。三台以上同一页时，卡片纵向滚动（现有规则）。<br>
+没有登记的分组，第二行写“当前空闲”。</p>
+<div class="frame">
+  <div class="top"><div><div class="title">排队登记<span>Demo</span></div><div class="sub">3 台机台·当前共 14 份登记</div></div><div style="flex:1"></div><div class="clock">08:35</div><div class="vsep"></div><div class="grp"><div class="j">＋ 加入排队</div><div class="m">⋮</div></div></div>
+  <div class="machine" style="top:128px;height:246px">
+    <div class="mhead">
+      <div><div class="mname"><span>左侧·</span>机台 A<i>›</i></div><div class="count">5 个等待位置·11 份登记</div></div>
+      <div style="flex:1"></div>
+      <div class="estimate">新登记预计等待<b>约 60 分钟</b></div>
+      <div class="end">↵ 结束本轮</div>
+    </div>
+    <div class="rows">
+      <div class="row">
+        <div class="pos playing" style="width:278px">
+          <div class="plabel">游玩位置 A<span class="grow"></span><span class="time">已游玩 6 分钟</span>›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">路过的汽水<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">认真的月亮<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:278px">
+          <div class="plabel">位置 A1<span class="grow"></span>≡ ›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">发光的猫咪<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">安静的团子<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:278px">
+          <div class="plabel">位置 A2<span class="grow"></span>≡ ›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">悠闲的星星<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">悠闲的音符<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:278px">
+          <div class="plabel">位置 A3<span class="grow"></span>≡ ›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">迷路的企鹅<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">认真的云朵<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="fade"><div class="more-chip">还有 2 个位置 ›</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="machine" style="top:386px;height:246px">
+    <div class="mhead">
+      <div><div class="mname"><span>右侧·</span>机台 B<i>›</i></div><div class="count">1 个等待位置·3 份登记</div></div>
+      <div style="flex:1"></div>
+      <div class="estimate">新登记预计等待<b>约 13 分钟</b></div>
+      <div class="end">↵ 结束本轮</div>
+    </div>
+    <div class="rows">
+      <div class="row">
+        <div class="pos playing" style="width:246px">
+          <div class="plabel">游玩位置 B<span class="grow"></span><span class="time">已游玩 9 分钟</span>›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">Mika<small>›</small></div><div class="status">允许他人加入</div></div>
+            <div class="tile"><div class="nick">Yuki<small>›</small></div><div class="status">允许他人加入</div></div>
+          </div>
+        </div>
+        <div class="pos wait" style="width:146px">
+          <div class="plabel">位置 B1<span class="grow"></span>›</div>
+          <div class="tiles">
+            <div class="tile"><div class="nick">幸运的星星<small>›</small></div><div class="status">单人游玩</div></div>
+          </div>
+        </div>
+        <div class="join"><div class="plus">＋</div>加入 机台 B</div>
+      </div>
+    </div>
+  </div>
+  <div class="gbar">
+    <div class="gtab on"><b>1F</b><span>机台 A、B·14 份登记</span></div>
+    <div class="gtab"><b>2F</b><span>机台 C·当前空闲</span></div>
+  </div>
+</div>
+
+<h2>四、应用设置 · 机台与分组</h2>
+<p class="note">现在：分组夹在每台机台的设置里——先选机台，再在“首页分组”里点组名把它移过去；“创建分组”会把当前选中的机台悄悄移进新分组；移空的分组立即消失；新分组按数量编号，会出现两个“分组 2”。<br>
+改为：分组单独放在页面最上方的“首页分组”卡片里，一张表看全部：每行一个分组（组名直接改），每列一台机台，每台机台只能在一行里选中；最后一列选本终端默认显示的分组。<br>
+“＋ 新建分组”只加一行空分组，不移动任何机台；新分组取未用过的最小编号（“分组 3”）。没有机台的分组，行末是“删除”；还有机台的分组，“删除”为灰色，点了说明“请先把机台移到其他分组”。保存时仍有空分组的，提示“分组 3 没有机台，保存后会删除”。<br>
+一对机台分在不同分组时，表格下方显示橙色说明（玩家在一页上看不到另一台机台的队列），只提醒，不阻止。机台本身的设置（备注、类型、容量等）放在下面的“机台”卡片里，不再夹着分组。</p>
+<div class="frame">
+  <div class="stop"><div class="back">← 返回</div><div><div class="stitle">应用设置</div><div class="ssub">修改内容会在点击“保存设置”后统一生效。</div></div><div style="flex:1"></div><div class="saved">有未保存的修改</div></div>
+  <div class="nav">
+    <div class="navi"><b>机厅与终端</b><span>机厅名称、终端名称与机厅 ID</span></div>
+    <div class="navi"><b>服务端与联动</b><span>服务器连接、同步、线上登记与 QQ Bot</span></div>
+    <div class="navi"><b>营业时间</b><span>机厅共用的开闭店时间与每周安排</span></div>
+    <div class="navi"><b>排队规则</b><span>暂缓一次、暂时离开与共同游玩预览</span></div>
+    <div class="navi on"><b>机台与分组</b><span>首页分组、机台管理与详细配置</span></div>
+  </div>
+  <div class="content">
+    <div class="ctitle">机台与分组</div>
+    <div class="csub">首页分组、机台管理与详细配置</div>
+    <div class="scard">
+      <h3>首页分组</h3>
+      <div class="d">分组只改变首页的分页显示，不改变各机台的独立队列。每台机台属于一个分组；只有一个分组时，首页不显示分组栏。</div>
+      <table>
+        <tr><th style="width:250px">分组名称</th><th>机台 A</th><th>机台 B</th><th>默认显示</th><th style="width:80px"></th></tr>
+        <tr><td><div class="field">1F</div></td><td><span class="radio on"></span></td><td><span class="radio"></span></td><td><span class="radio on"></span></td><td><span class="tbtn grey">删除</span></td></tr>
+        <tr><td><div class="field">2F</div></td><td><span class="radio"></span></td><td><span class="radio on"></span></td><td><span class="radio"></span></td><td><span class="tbtn grey">删除</span></td></tr>
+      </table>
+      <div class="addrow">＋ 新建分组</div>
+      <div class="warn">机台 A 和机台 B 是一对机台，但分在不同分组。玩家在一个分组的页面上看不到另一台机台的队列，建议放在同一分组。</div>
+      <div class="hint">应用启动或 30 秒无操作后，首页回到默认显示的分组。</div>
+    </div>
+    <div class="scard">
+      <div style="display:flex;align-items:center;gap:8px"><h3 style="flex:1">机台</h3><div class="btn2">添加机台</div><div class="btn2">删除当前机台</div></div>
+      <div class="d" style="margin-bottom:0">按现场实际情况添加或删除机台。机台编号始终从 A 开始连续排列，最多支持到 J。</div>
+      <div class="seg"><div class="on">机台 A</div><div>机台 B</div></div>
+    </div>
+  </div>
+  <div class="sbottom"><span>切换分类不会丢失本次修改。</span><div class="save">保存设置</div></div>
+</div>
+
+<h2>附：还要一起改的文字</h2>
+<p class="note">使用手册第 32 行“可以左右滑动切换分组，底部圆点表示当前页”改为“可以左右滑动或点击底部的分组栏切换分组”。设置导航里“机台与分组”的说明由“机台管理、分组与详细配置”改为“首页分组、机台管理与详细配置”。</p>
+
+</body>
+</html>

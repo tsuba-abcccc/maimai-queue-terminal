@@ -232,7 +232,7 @@ internal const val PAIRED_ARRANGEMENT_PAUSED_REASON =
  * The dialog that the grey entry standing for a registration of the other machine opens. It
  * tells that registration's own case instead of the same sentences for every one (maintainer,
  * 2026-11-28: “只是显示固定的文字太生硬了”; mockup approved as drawn, 甲 in
- * tmp/claude-work/ui-review/arrival-preview-mockup.html). Its title is the nickname, as in the
+ * docs/mockups/arrival-preview-mockup.html). Its title is the nickname, as in the
  * registration menu. [homeMachineName] is where the registration waits, [previewMachineName]
  * the machine that shows the preview; positions are named as the screen numbers them (A3, B1).
  */

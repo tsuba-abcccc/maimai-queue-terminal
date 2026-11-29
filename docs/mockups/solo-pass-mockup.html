@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>单人游玩允许越过（示意图）</title>
+<style>
+body{margin:0;padding:24px;background:#E5E5EA;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:#1D1D1F}
+h2{font-size:18px;font-weight:600;margin:28px 0 6px}
+p.note{font-size:13px;color:#48484A;margin:0 0 12px;max-width:1280px;line-height:1.6}
+svg.i{display:block;fill:currentColor;flex:none}
+.frame{width:1280px;height:720px;background:#F5F5F7;position:relative;overflow:hidden;border:1px solid #C7C7CC;box-sizing:border-box}
+/* step page */
+.topbar{position:absolute;left:32px;right:32px;top:20px;height:48px;display:flex;align-items:center}
+.back{color:#007AFF;font-size:14px;font-weight:500;display:flex;align-items:center;gap:4px;height:48px;padding:0 12px 0 6px}
+.clock{margin-left:auto;font-size:15px;font-weight:500}
+.side{position:absolute;left:32px;top:80px;bottom:24px;width:340px;background:#fff;box-shadow:inset 0 0 0 1px #D2D2D7;border-radius:16px;padding:18px 16px;box-sizing:border-box;display:flex;flex-direction:column}
+.side h3{margin:0;font-size:17px;font-weight:600;line-height:22px}
+.side .sub{font-size:12px;color:#8E8E93;margin-top:4px;line-height:16px}
+.steps{margin-top:14px;display:flex;flex-direction:column;gap:4px}
+.st{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:12px;min-height:56px;box-sizing:border-box}
+.st.cur{background:#EAF3FF}
+.num{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;background:#EEEEF0;color:#8E8E93;box-sizing:border-box}
+.st.done .num{background:#007AFF;color:#fff}
+.st.cur .num{background:#fff;color:#007AFF;border:2px solid #007AFF}
+.st .lbl{font-size:12px;color:#8E8E93;line-height:16px}
+.st.cur .lbl{color:#007AFF;font-weight:600}
+.st .val{font-size:15px;font-weight:600;line-height:20px;margin-top:2px}
+.st .val.empty{color:#C7C7CC;font-weight:500}
+.st .edit{margin-left:auto;color:#007AFF;font-size:13px;font-weight:600;height:40px;display:flex;align-items:center;padding:0 4px}
+.main{position:absolute;left:396px;right:32px;top:80px;bottom:24px;display:flex;flex-direction:column}
+.title{font-size:26px;font-weight:600;line-height:34px}
+.subtitle{font-size:14px;color:#6E6E73;margin-top:6px;line-height:20px}
+.section{font-size:12px;font-weight:600;color:#6E6E73;margin:16px 0 10px;display:flex;align-items:center;gap:10px;line-height:16px}
+.section:after{content:"";flex:1;height:1px;background:#E1E1E6}
+.profile{background:#fff;box-shadow:inset 0 0 0 1px #D2D2D7;border-radius:16px;padding:14px 18px;margin-top:16px;display:flex;align-items:center;gap:16px}
+.av{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;font-size:22px;flex:none;background:#A0584F}
+.pn{font-size:20px;font-weight:600;line-height:26px}
+.pm{font-size:13px;color:#6E6E73;margin-top:3px;line-height:18px}
+.pillbtn{height:40px;padding:0 14px;border-radius:10px;background:#EAF3FF;color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;margin-left:auto}
+/* list rows */
+.group{background:#fff;border-radius:16px;overflow:hidden;position:relative}
+.group:after{content:"";position:absolute;inset:0;border-radius:16px;box-shadow:inset 0 0 0 1px #D2D2D7;pointer-events:none}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:80px;position:relative;box-sizing:border-box}
+.row + .row:before,.row + .opt:before,.opt + .row:before{content:"";position:absolute;left:16px;right:0;top:0;height:1px;background:#E5E5EA}
+.row.sel,.opt.sel{background:#F5F9FF}
+.txt{flex:1;min-width:0}
+.t{font-size:17px;font-weight:600;line-height:22px;display:flex;align-items:center;gap:8px}
+.d{font-size:13px;color:#6E6E73;margin-top:4px;line-height:19px}
+.rec{font-size:11px;color:#007AFF;background:#EAF3FF;border-radius:100px;padding:2px 8px;font-weight:600;line-height:15px}
+.radio{width:22px;height:22px;border-radius:50%;border:1.5px solid #A7A7AC;background:#fff;box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:center}
+.radio.on{border:2px solid #007AFF}
+.radio.on:after{content:"";width:10px;height:10px;border-radius:50%;background:#007AFF}
+/* an option row that holds the nested tick */
+.opt{position:relative;padding:12px 16px 14px}
+.opt .head{display:flex;align-items:center;gap:14px;min-height:56px}
+.nested{display:flex;gap:10px;margin:10px 0 0 36px;padding-top:12px;border-top:1px solid #E1E8F3}
+.box{width:20px;height:20px;border-radius:6px;box-shadow:inset 0 0 0 1px #D2D2D7;background:#fff;box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;margin-top:0}
+.box.on{background:#007AFF;box-shadow:none}
+.body{font-size:14px;line-height:20px;color:#1D1D1F}
+.nested .d{margin-top:4px}
+.help{width:44px;height:44px;display:flex;align-items:center;justify-content:center;flex:none;margin:-12px -10px 0 0}
+.help span{width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px #007AFF;color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:center;line-height:18px}
+.check{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:14px;line-height:20px;background:#F5F5F7;border-radius:12px;padding:11px 13px}
+.actions{display:flex;justify-content:flex-end;margin-top:16px}
+.btn{height:48px;padding:0 28px;border-radius:12px;background:#007AFF;color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center}
+/* dialog */
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center}
+.dialog{width:680px;background:#fff;border-radius:20px;padding:22px 24px;box-sizing:border-box;box-shadow:0 8px 24px rgba(0,0,0,.18),inset 0 0 0 1px rgba(210,210,215,.48)}
+.dt{font-size:22px;font-weight:600;line-height:30px}
+.di{font-size:14px;color:#6E6E73;margin-top:8px;line-height:20px}
+.or{font-size:12px;font-weight:600;color:#6E6E73;margin:16px 0 10px;display:flex;align-items:center;gap:10px;line-height:16px}
+.or:after{content:"";flex:1;height:1px;background:#E1E1E6}
+.tile-ico{width:42px;height:42px;border-radius:12px;background:#EAF3FF;color:#007AFF;display:flex;align-items:center;justify-content:center;flex:none}
+.chev{color:#C7C7CC;flex:none}
+.cancel{height:48px;margin-top:16px;display:flex;align-items:center;justify-content:center;color:#007AFF;font-size:14px;font-weight:500}
+/* home */
+.top{position:absolute;left:32px;right:32px;top:28px;display:flex;align-items:center}
+.venue{font-size:30px;font-weight:600}
+.venue small{font-size:15px;color:#6E6E73;font-weight:500;margin-left:12px}
+.hsub{font-size:14px;color:#6E6E73;margin-top:4px}
+.machine{position:absolute;left:32px;right:32px;background:#fff;border:1px solid #D2D2D7;border-radius:16px;padding:12px 16px 14px;box-sizing:border-box;display:flex;flex-direction:column}
+.mhead{display:flex;align-items:center;height:48px;gap:12px}
+.mname{font-size:20px;font-weight:600}
+.mname span{color:#6E6E73;font-weight:500}
+.count{font-size:12px;color:#6E6E73;margin-top:2px}
+.estimate{font-size:12px;color:#6E6E73;text-align:right;line-height:1.4}
+.estimate b{display:block;font-size:14px;color:#1D1D1F;font-weight:600}
+.small{height:52px;padding:0 18px;border-radius:12px;background:#007AFF;color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px}
+.lane{flex:1;display:flex;gap:10px;margin-top:8px;min-height:0}
+.pos{border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;flex:none;box-sizing:border-box}
+.pos.playing{background:#EAF3FF;border:1px solid #CFE3FF}
+.pos.wait{background:#FAFAFC;border:1px solid #D2D2D7}
+.plabel{font-size:12px;font-weight:600;color:#6E6E73;display:flex;align-items:center;gap:6px;height:22px}
+.playing .plabel{color:#007AFF}
+.plabel .grow{flex:1}
+.tiles{display:flex;gap:8px;flex:1;min-height:0}
+.ptile{background:#fff;border-radius:12px;padding:12px;display:flex;flex-direction:column;justify-content:center;gap:8px;box-sizing:border-box}
+.playing .ptile{background:#F8FBFF}
+.nick{font-size:17px;font-weight:500;display:flex;justify-content:space-between;align-items:center;gap:8px;white-space:nowrap}
+.nick small{color:#8E8E93;font-size:15px}
+.status{font-size:12px;color:#6E6E73;white-space:nowrap}
+.status.pass{color:#007AFF;font-weight:500}
+/* menu */
+.menu{width:560px;background:#fff;border-radius:20px;padding:22px 24px;box-sizing:border-box;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.mt{font-size:22px;font-weight:600;line-height:30px}
+.pills{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.pill{font-size:12px;color:#6E6E73;background:#F2F2F5;border-radius:100px;padding:5px 10px}
+.mline{font-size:12px;color:#6E6E73;margin-top:9px;line-height:18px}
+.mline em{font-style:normal;color:#007AFF;font-weight:500}
+.facts{font-size:12px;color:#6E6E73;margin-top:12px;line-height:17px}
+.mhdr{font-size:12px;font-weight:600;color:#6E6E73;margin:16px 0 8px;display:flex;align-items:center;gap:10px}
+.mhdr:after{content:"";flex:1;height:1px;background:#E1E1E6}
+.mbtns{display:flex;gap:8px}
+.mbtn{flex:1;height:52px;border-radius:12px;box-shadow:inset 0 0 0 1px #B8D7FF;color:#007AFF;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.mbtn.red{box-shadow:inset 0 0 0 1px #FFC9C5;color:#FF3B30}
+.cmp{border-collapse:collapse;font-size:13px;line-height:1.6;max-width:1280px;margin-top:6px;background:#fff}
+.cmp th,.cmp td{border:1px solid #D2D2D7;padding:6px 10px;text-align:left;vertical-align:top}
+.cmp th{background:#F5F5F7;font-weight:600}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-people" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V18c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-1.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05.02.01.03.03.04.04 1.14.83 1.93 1.94 1.93 3.41V18c0 .35-.07.69-.18 1H22c.55 0 1-.45 1-1v-1.5c0-2.33-4.67-3.5-7-3.5z"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+  </defs>
+</svg>
+
+<h2>一 · 确认加入排队（选了单人游玩）</h2>
+<p class="note">勾选框放在“单人游玩”这一行里面，只在选中单人游玩时展开；选“允许他人加入”时收起。正文是完整的句子，常规字重、带句号；下面一行是小字。临时登记默认不勾选（本图即这种状态）；玩家资料从这名玩家上一次的选择开始（维护者，2026-11-26）。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><svg class="i" width="26" height="26"><use href="#i-back"/></svg>返回</div><div class="clock">21:30</div></div>
+  <div class="side">
+    <h3>创建登记并加入排队</h3><div class="sub">第 4 步，共 4 步</div>
+    <div class="steps">
+      <div class="st done"><div class="num"><svg class="i" width="16" height="16"><use href="#i-check"/></svg></div><div><div class="lbl">机台</div><div class="val">左侧·机台 A</div></div><div class="edit">修改</div></div>
+      <div class="st done"><div class="num"><svg class="i" width="16" height="16"><use href="#i-check"/></svg></div><div><div class="lbl">登记方式</div><div class="val">使用玩家资料库</div></div><div class="edit">修改</div></div>
+      <div class="st done"><div class="num"><svg class="i" width="16" height="16"><use href="#i-check"/></svg></div><div><div class="lbl">玩家资料</div><div class="val">小王</div></div><div class="edit">修改</div></div>
+      <div class="st cur"><div class="num">4</div><div><div class="lbl">确认加入</div><div class="val">单人游玩</div></div></div>
+    </div>
+  </div>
+  <div class="main">
+    <div class="title">确认加入排队</div>
+    <div class="subtitle">请确认玩家资料和本次游玩偏好。完成后会加入 左侧·机台 A。</div>
+    <div class="profile"><div class="av">王</div><div><div class="pn">小王</div><div class="pm">QQ：10002000·玩家编号 605617·默认游玩偏好：每次询问</div></div><div class="pillbtn">编辑</div></div>
+    <div class="section">本次游玩偏好</div>
+    <div class="group">
+      <div class="opt sel">
+        <div class="head"><div class="radio on"></div><div class="txt"><div class="t">单人游玩</div><div class="d">这份登记将独自占用一个等待位置。</div></div></div>
+        <div class="nested"><div class="box"></div><div class="txt"><div class="body">前方的登记允许他人加入，却因这份登记单人游玩而独自占用一个等待位置时，允许后方的登记越过这份登记与前方的登记共同游玩。</div><div class="d">后方的登记也允许他人加入时，可以越过这份登记与前方的登记组成共同游玩，使队列加速推进。越过不会推迟这份登记及其他登记的游玩轮次，但这份登记可能因前方一轮改为两人游玩而稍晚进入游玩位置。</div></div></div>
+      </div>
+      <div class="row"><div class="radio"></div><div class="txt"><div class="t">允许他人加入<span class="rec">推荐</span></div><div class="d">与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</div></div></div>
+    </div>
+    <div class="check"><div class="box"></div>将本次选择保存为默认偏好，以后不再询问。</div>
+    <div class="actions"><div class="btn">完成并加入排队</div></div>
+  </div>
+</div>
+
+<h2>二 · 登记菜单里的“更改游玩偏好”（单人游玩，已勾选）</h2>
+<p class="note">与确认登记页相同的行。切到“允许他人加入”时，这项选择自动取消。弹窗变高约 110，在 720p 下仍放得下。选中行与下一行之间保留细线，与其他列表一致（维护者，2026-11-26）。</p>
+<div class="frame">
+  <div class="scrim">
+    <div class="dialog">
+      <div class="dt">更改游玩偏好</div>
+      <div class="di">新的选择只用于本次排队，并会立即用于重新划分等待位置；玩家资料中的默认游玩偏好不会改变。</div>
+      <div class="group" style="margin-top:18px">
+        <div class="opt sel">
+          <div class="head"><div class="radio on"></div><div class="txt"><div class="t">单人游玩</div><div class="d">这份登记将独自占用一个等待位置。</div></div></div>
+          <div class="nested"><div class="box on"><svg class="i" width="14" height="14"><use href="#i-check"/></svg></div><div class="txt"><div class="body">前方的登记允许他人加入，却因这份登记单人游玩而独自占用一个等待位置时，允许后方的登记越过这份登记与前方的登记共同游玩。</div><div class="d">后方的登记也允许他人加入时，可以越过这份登记与前方的登记组成共同游玩，使队列加速推进。越过不会推迟这份登记及其他登记的游玩轮次，但这份登记可能因前方一轮改为两人游玩而稍晚进入游玩位置。</div></div></div>
+        </div>
+        <div class="row"><div class="radio"></div><div class="txt"><div class="t">允许他人加入</div><div class="d">与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</div></div></div>
+      </div>
+      <div class="or">也可以</div>
+      <div class="group"><div class="row"><div class="tile-ico"><svg class="i" width="24" height="24"><use href="#i-people"/></svg></div><div class="txt"><div class="t">与朋友共同游玩</div><div class="d">与朋友组成固定组合，不会延后其他登记应当取得的游玩机会。</div></div><svg class="i chev" width="24" height="24"><use href="#i-chev"/></svg></div></div>
+      <div class="cancel">取消</div>
+    </div>
+  </div>
+</div>
+
+<h2>三 · 首页：越过排定之后</h2>
+<p class="note">真实顺序是小林、小王、小张、小陈。小王允许越过，小张越过他与小林组成位置 A1，小王显示在 A2。越过的一方小张，小字由“允许他人加入”换成蓝色的“将越过“小王””，说明他为什么排在小王前面；被越过的小王照常显示“单人游玩”，不另加标记（避免“允许越过”这类自造简称），详情在他的菜单里。长按调整时仍按真实顺序逐份列出。</p>
+<div class="frame">
+  <div class="top"><div><div class="venue">排队登记<small>Demo</small></div><div class="hsub">2 台机台·当前共 6 份登记</div></div></div>
+  <div class="machine" style="top:110px;height:296px">
+    <div class="mhead">
+      <div><div class="mname"><span>左侧·</span>机台 A</div><div class="count">3 个等待位置·6 份登记</div></div>
+      <div style="flex:1"></div>
+      <div class="estimate">新登记预计等待<b>约 40 分钟</b></div>
+      <div class="small">↵ 结束本轮</div>
+    </div>
+    <div class="lane">
+      <div class="pos playing" style="width:300px"><div class="plabel">游玩位置 A<span class="grow"></span>已游玩 6 分钟 ›</div>
+        <div class="tiles"><div class="ptile" style="width:136px"><div class="nick">迷路的企鹅<small>›</small></div><div class="status">允许他人加入</div></div><div class="ptile" style="width:136px"><div class="nick">认真的云朵<small>›</small></div><div class="status">允许他人加入</div></div></div></div>
+      <div class="pos wait" style="width:250px"><div class="plabel">位置 A1<span class="grow"></span>≡ ›</div>
+        <div class="tiles"><div class="ptile" style="width:108px"><div class="nick">小林<small>›</small></div><div class="status">允许他人加入</div></div><div class="ptile" style="width:118px"><div class="nick">小张<small>›</small></div><div class="status pass">将越过“小王”</div></div></div></div>
+      <div class="pos wait" style="width:128px"><div class="plabel">位置 A2<span class="grow"></span>≡ ›</div>
+        <div class="tiles"><div class="ptile" style="width:108px"><div class="nick">小王<small>›</small></div><div class="status">单人游玩</div></div></div></div>
+      <div class="pos wait" style="width:128px"><div class="plabel">位置 A3<span class="grow"></span>≡ ›</div>
+        <div class="tiles"><div class="ptile" style="width:108px"><div class="nick">小陈<small>›</small></div><div class="status">单人游玩</div></div></div></div>
+    </div>
+  </div>
+</div>
+
+<h2>四 · 小王的登记菜单：三种情况</h2>
+<p class="note">说明放在标签下面一行，与“允许系统在两台机台之间安排登记”开启后的那一行同样位置、同样样式；“将越过”“正在”的部分用蓝色标出。被越过的那一组玩完后，回到第一种。</p>
+<div class="frame" style="height:auto;padding:24px 32px;display:flex;gap:24px;align-items:flex-start;background:#C9C9CE">
+  <div class="menu" style="width:390px">
+    <div class="mt">小王</div>
+    <div class="pills"><span class="pill">单人游玩</span><span class="pill">玩家资料·编辑</span></div>
+    <div class="mline">已允许后方的登记越过这份登记与前方的登记共同游玩。可以在“更改游玩偏好”中取消。</div>
+    <div class="facts">21:20 创建·尚未游玩·约 24 分钟后可以游玩</div>
+    <div class="mhdr">游玩方式</div><div class="mbtns"><div class="mbtn">更改游玩偏好</div><div class="mbtn">转至 右侧·机台 B</div></div>
+  </div>
+  <div class="menu" style="width:390px">
+    <div class="mt">小王</div>
+    <div class="pills"><span class="pill">单人游玩</span><span class="pill">玩家资料·编辑</span></div>
+    <div class="mline">前方的“小林”与后方的“小张”均允许他人加入，<em>“小张”将越过这份登记与“小林”共同游玩</em>，这份登记的游玩轮次不会推迟。可以在“更改游玩偏好”中取消。</div>
+    <div class="facts">21:20 创建·尚未游玩·约 27 分钟后可以游玩</div>
+    <div class="mhdr">游玩方式</div><div class="mbtns"><div class="mbtn">更改游玩偏好</div><div class="mbtn">转至 右侧·机台 B</div></div>
+  </div>
+  <div class="menu" style="width:390px">
+    <div class="mt">小王</div>
+    <div class="pills"><span class="pill">单人游玩</span><span class="pill">玩家资料·编辑</span></div>
+    <div class="mline">前方的“小林”与后方的“小张”均允许他人加入，<em>“小张”越过这份登记，正在与“小林”共同游玩</em>，这份登记的游玩轮次未推迟。可以在“更改游玩偏好”中取消。</div>
+    <div class="facts">21:20 创建·尚未游玩·约 12 分钟后可以游玩</div>
+    <div class="mhdr">游玩方式</div><div class="mbtns"><div class="mbtn">更改游玩偏好</div><div class="mbtn">转至 右侧·机台 B</div></div>
+  </div>
+</div>
+
+<h2>文字一览</h2>
+<table class="cmp">
+  <tr><th>位置</th><th>文字</th></tr>
+  <tr><td>勾选框正文</td><td>前方的登记允许他人加入，却因这份登记单人游玩而独自占用一个等待位置时，允许后方的登记越过这份登记与前方的登记共同游玩。</td></tr>
+  <tr><td>勾选框小字</td><td>后方的登记也允许他人加入时，可以越过这份登记与前方的登记组成共同游玩，使队列加速推进。越过不会推迟这份登记及其他登记的游玩轮次，但这份登记可能因前方一轮改为两人游玩而稍晚进入游玩位置。</td></tr>
+  <tr><td>首页越过一方的小字</td><td>将越过“小王”</td></tr>
+  <tr><td>菜单：已开启</td><td>已允许后方的登记越过这份登记与前方的登记共同游玩。可以在“更改游玩偏好”中取消。</td></tr>
+  <tr><td>菜单：已排定</td><td>前方的“小林”与后方的“小张”均允许他人加入，“小张”将越过这份登记与“小林”共同游玩，这份登记的游玩轮次不会推迟。可以在“更改游玩偏好”中取消。</td></tr>
+  <tr><td>菜单：正在游玩</td><td>前方的“小林”与后方的“小张”均允许他人加入，“小张”越过这份登记，正在与“小林”共同游玩，这份登记的游玩轮次未推迟。可以在“更改游玩偏好”中取消。</td></tr>
+</table>
+
+</body>
+</html>

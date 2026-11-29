@@ -12,7 +12,7 @@ import com.abcccc.maimaiqueue.strokeIcon
 
 /**
  * The player app's own icons, with the path data of the approved mockup
- * (tmp/claude-work/ui-review/player-app-mockup-2.html): the tab icons are candidate 甲 of each
+ * (docs/mockups/player-app-mockup-2.html): the tab icons are candidate 甲 of each
  * (maintainer, 2026-11-28: “就这样做”), 操作日志 keeps its chosen icon (OperationIcon.LOG).
  */
 object AppIcons {

@@ -1,6 +1,6 @@
 <script setup>
 // The icons of the key queue operations, chosen by the maintainer on 2026-11-28 (mockups
-// tmp/claude-work/ui-review/operation-icons-mockup.html and operation-icons-final.html). The path
+// docs/mockups/operation-icons-mockup.html and operation-icons-final.html). The path
 // data is the same as the terminal's (app/src/main/java/com/abcccc/maimaiqueue/OperationIcons.kt),
 // so the two cannot differ; only the operations the website offers are here.
 //

@@ -8,8 +8,8 @@
 
 - **现在**：代码里的取值。**建议**：改成多少。**理由**：为什么。
 - 已定稿示意图里的取值，一律标“保留”。
-  - 首页示意图：`tmp/claude-work/ui-review/home-mockup-b.html`。
-  - 分步页示意图：`tmp/claude-work/ui-review/join-flow-mockup-3.html`。
+  - 首页示意图：`docs/mockups/home-mockup-b.html`。
+  - 分步页示意图：`docs/mockups/join-flow-mockup-3.html`。
   - 规范要求实现与示意图一致，所以这些地方不跟着通用字号表走。
 - 同一类的地方合成一行，括号里是涉及的画面，共几处。逐行确认即可；某一行不同意，其余照改。
 

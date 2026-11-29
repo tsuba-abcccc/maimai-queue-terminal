@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>加入排队流程（两栏）</title>
+<style>
+body{margin:0;padding:24px;background:#E5E5EA;font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:#1D1D1F}
+h2{font-size:18px;font-weight:600;margin:28px 0 6px}
+p.note{font-size:13px;color:#48484A;margin:0 0 12px;max-width:1280px;line-height:1.6}
+.frame{width:1280px;height:720px;background:#F5F5F7;position:relative;overflow:hidden;border:1px solid #C7C7CC;box-sizing:border-box}
+.topbar{position:absolute;left:32px;right:32px;top:20px;height:48px;display:flex;align-items:center}
+.back{color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px}
+.back i{font-style:normal;font-size:22px;line-height:1}
+.clock{margin-left:auto;font-size:15px;font-weight:500}
+.side{position:absolute;left:32px;top:80px;bottom:24px;width:340px;background:#fff;border:1px solid #D2D2D7;border-radius:16px;padding:18px 16px;box-sizing:border-box;display:flex;flex-direction:column}
+.side h3{margin:0;font-size:17px;font-weight:600}
+.side .sub{font-size:12px;color:#8E8E93;margin-top:4px}
+.steps{margin-top:14px;display:flex;flex-direction:column;gap:4px}
+.st{display:flex;align-items:center;gap:12px;padding:10px 10px;border-radius:12px;min-height:44px}
+.st.cur{background:#EAF3FF}
+.num{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;background:#F2F2F7;color:#8E8E93}
+.st.done .num{background:#007AFF;color:#fff}
+.st.cur .num{background:#fff;color:#007AFF;border:2px solid #007AFF;box-sizing:border-box}
+.st .lbl{font-size:12px;color:#8E8E93}
+.st.cur .lbl{color:#007AFF;font-weight:600}
+.st .val{font-size:15px;font-weight:600;margin-top:1px}
+.st .val.empty{color:#C7C7CC;font-weight:500}
+.st .edit{margin-left:auto;color:#007AFF;font-size:13px;font-weight:600}
+.info{margin-top:auto;background:#F5F5F7;border-radius:12px;padding:12px 14px}
+.info small{display:block;font-size:12px;color:#6E6E73}
+.info b{display:block;font-size:20px;font-weight:600;margin-top:2px}
+.info span{display:block;font-size:12px;color:#6E6E73;margin-top:4px;line-height:1.5}
+.main{position:absolute;left:396px;right:32px;top:80px;bottom:24px;display:flex;flex-direction:column}
+.title{font-size:26px;font-weight:600;margin-top:6px}
+.subtitle{font-size:14px;color:#6E6E73;margin-top:6px}
+.group{background:#fff;border:1px solid #D2D2D7;border-radius:16px;margin-top:18px;overflow:hidden}
+.row{display:flex;align-items:center;gap:14px;padding:0 16px;min-height:80px;position:relative}
+.row + .row:before{content:"";position:absolute;left:72px;right:0;top:0;height:1px;background:#E5E5EA}
+.ico{width:42px;height:42px;border-radius:12px;background:#EAF3FF;color:#007AFF;display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:700;flex:none}
+.txt{flex:1;min-width:0}
+.t{font-size:17px;font-weight:600;display:flex;align-items:center;gap:8px}
+.d{font-size:13px;color:#6E6E73;margin-top:4px;line-height:1.45}
+.meta{display:flex;gap:18px;flex:none;text-align:right}
+.meta div small{display:block;font-size:12px;color:#8E8E93}
+.meta div b{font-size:15px;font-weight:600}
+.chev{color:#C7C7CC;font-size:28px;line-height:1;flex:none}
+.row.off .t,.row.off .d{color:#AEAEB2}
+.row.off .ico{background:#F2F2F7;color:#AEAEB2}
+.pill{font-size:11px;color:#8E8E93;background:#F2F2F7;border-radius:100px;padding:3px 8px;font-weight:500}
+.rec{font-size:11px;color:#007AFF;background:#EAF3FF;border-radius:100px;padding:2px 8px;font-weight:600}
+.radio{width:22px;height:22px;border-radius:50%;border:2px solid #C7C7CC;box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:center}
+.radio.on{border-color:#007AFF}
+.radio.on:after{content:"";width:11px;height:11px;border-radius:50%;background:#007AFF}
+.row.sel{background:#F5F9FF}
+.or{font-size:12px;font-weight:600;color:#6E6E73;margin:16px 0 0;display:flex;align-items:center;gap:10px}
+.or:after{content:"";flex:1;height:1px;background:#E1E1E6}
+.actions{display:flex;justify-content:flex-end;margin-top:18px}
+.btn{height:48px;padding:0 28px;border-radius:12px;background:#007AFF;color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center}
+.field{height:60px;border:1px solid #A7A7AC;border-radius:12px;background:#fff;display:flex;align-items:center;padding:0 10px 0 18px;margin-top:20px;font-size:18px}
+.field .ph{flex:1;color:#AEAEB2}
+.tbtn{height:42px;padding:0 14px;border-radius:10px;color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;background:#EAF3FF}
+.help{font-size:12px;color:#6E6E73;margin:6px 0 0 18px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chips span{font-size:14px;padding:8px 14px;border-radius:100px;background:#fff;border:1px solid #D2D2D7;color:#1D1D1F}
+.chips-label{font-size:12px;color:#8E8E93;margin-top:18px}
+.stepper{display:flex;align-items:center;margin-top:18px;background:#fff;border:1px solid #D2D2D7;border-radius:16px;padding:16px 18px}
+.stepper .lbl{flex:1}
+.sbtn{width:46px;height:46px;border-radius:12px;background:#EAF3FF;color:#007AFF;font-size:24px;display:flex;align-items:center;justify-content:center}
+.bignum{width:80px;text-align:center;font-size:28px;font-weight:600}
+.cards{display:flex;gap:14px;margin-top:18px}
+.card{flex:1;background:#fff;border:1px solid #D2D2D7;border-radius:16px;padding:18px 18px 16px;min-height:168px;display:flex;flex-direction:column;box-sizing:border-box}
+.card.primary{border:2px solid #007AFF;background:#F5F9FF;padding:17px 17px 15px}
+.card .head{display:flex;align-items:center;gap:10px}
+.bigico{width:48px;height:48px;border-radius:14px;background:#EAF3FF;color:#007AFF;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;flex:none}
+.card.primary .bigico{background:#007AFF;color:#fff}
+.card .ct{font-size:19px;font-weight:600;margin-top:14px;display:flex;align-items:center;gap:8px}
+.card .cd{font-size:13px;color:#6E6E73;margin-top:6px;line-height:1.5;flex:1}
+.card .go{display:flex;align-items:center;justify-content:flex-end;color:#007AFF;font-size:14px;font-weight:600;gap:2px}
+.card .go i{font-style:normal;font-size:22px;line-height:1}
+.toolbar{display:flex;gap:10px;margin-top:16px;align-items:center}
+.search{flex:1;height:44px;border:1px solid #A7A7AC;border-radius:12px;background:#fff;display:flex;align-items:center;padding:0 14px;color:#AEAEB2;font-size:15px;gap:8px}
+.seg{display:flex;background:#E8E8ED;border-radius:10px;padding:3px;height:44px;box-sizing:border-box}
+.seg span{padding:0 14px;display:flex;align-items:center;font-size:13px;color:#6E6E73;border-radius:8px}
+.seg span.on{background:#fff;color:#1D1D1F;font-weight:600}
+.sbtn2{height:44px;padding:0 16px;border-radius:12px;border:1px solid #B9D7FF;background:#fff;color:#007AFF;font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.pc{background:#fff;border:1px solid #D2D2D7;border-radius:14px;padding:12px 12px;display:flex;align-items:center;gap:12px;min-height:72px;box-sizing:border-box}
+.av{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;font-size:17px;flex:none}
+.pn{font-size:16px;font-weight:600;display:flex;align-items:center;gap:6px}
+.pn .g{font-size:14px}
+.pm{font-size:12px;color:#6E6E73;margin-top:3px}
+.recent{font-size:11px;color:#248A4B;background:#EAF8EF;border-radius:100px;padding:1px 7px;font-weight:600}
+.secthead{font-size:12px;font-weight:600;color:#6E6E73;margin-top:16px;display:flex;align-items:center;gap:10px}
+.secthead:after{content:"";flex:1;height:1px;background:#E1E1E6}
+.profile{background:#fff;border:1px solid #D2D2D7;border-radius:16px;padding:16px 18px;margin-top:18px;display:flex;align-items:center;gap:16px}
+.profile .av{width:60px;height:60px;font-size:24px}
+.profile .pn{font-size:20px}
+.profile .pm{font-size:13px;margin-top:5px}
+.profile .links{margin-left:auto;display:flex;gap:6px}
+.tlink{color:#007AFF;font-size:14px;font-weight:600;padding:10px 12px;border-radius:10px;background:#EAF3FF}
+.tlink.plain{background:none}
+</style>
+</head>
+<body>
+
+<h2>第 1 步 · 选择机台</h2>
+<p class="note">左栏“创建登记并加入排队”列出全部步骤，当前一步高亮，已完成的一步显示所选内容并可点“修改”回去；右栏是这一步本身。机台每行显示游玩位置、等待位置和新登记预计等待，便于比较后选择。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="side">
+    <h3>创建登记并加入排队</h3><div class="sub">第 1 步，共 4 步</div>
+    <div class="steps">
+      <div class="st cur"><div class="num">1</div><div><div class="lbl">机台</div><div class="val empty">请选择</div></div></div>
+      <div class="st"><div class="num">2</div><div><div class="lbl">登记方式</div><div class="val empty">—</div></div></div>
+      <div class="st"><div class="num">3</div><div><div class="lbl">昵称</div><div class="val empty">—</div></div></div>
+      <div class="st"><div class="num">4</div><div><div class="lbl">游玩偏好</div><div class="val empty">—</div></div></div>
+    </div>
+  </div>
+  <div class="main">
+    <div class="title">选择机台</div>
+    <div class="subtitle">2 台机台分别维护独立的等待顺序。</div>
+    <div class="group">
+      <div class="row"><div class="ico">A</div><div class="txt"><div class="t">左侧·机台 A</div><div class="d">游玩位置 2 人·4 个等待位置·9 份登记</div></div><div class="meta"><div><small>新登记预计等待</small><b>约 45 分钟</b></div></div><div class="chev">›</div></div>
+      <div class="row"><div class="ico">B</div><div class="txt"><div class="t">右侧·机台 B</div><div class="d">游玩位置 1 人·1 个等待位置·2 份登记</div></div><div class="meta"><div><small>新登记预计等待</small><b>很快可以游玩</b></div></div><div class="chev">›</div></div>
+    </div>
+  </div>
+</div>
+
+<h2>第 2 步 · 选择登记方式</h2>
+<p class="note">玩家资料库是默认方式，最突出（蓝色描边、浅蓝底、实心图标）；移动设备登记同为推荐方式，两张大卡片并排，都带“推荐”标签。没有连接服务端时，移动设备一张变灰并写明原因。临时登记退为下方的一行。选好机台后，左栏底部显示这台机台的新登记预计等待。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="side">
+    <h3>创建登记并加入排队</h3><div class="sub">第 2 步，共 4 步</div>
+    <div class="steps">
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">机台</div><div class="val">左侧·机台 A</div></div><div class="edit">修改</div></div>
+      <div class="st cur"><div class="num">2</div><div><div class="lbl">登记方式</div><div class="val empty">请选择</div></div></div>
+      <div class="st"><div class="num">3</div><div><div class="lbl">昵称</div><div class="val empty">—</div></div></div>
+      <div class="st"><div class="num">4</div><div><div class="lbl">游玩偏好</div><div class="val empty">—</div></div></div>
+    </div>
+    <div class="info"><small>新登记预计等待</small><b>约 45 分钟</b><span>按当前队列估算，实际以轮到时为准。</span></div>
+  </div>
+  <div class="main">
+    <div class="title">选择登记方式</div>
+    <div class="subtitle">选择一种可以确认身份的方式。登记只用于维护本次等待顺序。</div>
+    <div class="cards">
+      <div class="card primary"><div class="head"><div class="bigico">◉</div></div><div class="ct">使用玩家资料库<span class="rec">推荐</span></div><div class="cd">从本机保存的玩家资料中选择，并沿用其默认游玩偏好。第一次使用时，可以在资料库中创建玩家资料。</div><div class="go">选择资料<i>›</i></div></div>
+      <div class="card"><div class="head"><div class="bigico">▯</div></div><div class="ct">使用移动设备登记<span class="rec">推荐</span></div><div class="cd">扫码后，在移动设备上选择或创建玩家资料，无需在终端上输入。</div><div class="go">显示二维码<i>›</i></div></div>
+    </div>
+    <div class="or">也可以</div>
+    <div class="group" style="margin-top:10px">
+      <div class="row"><div class="ico">✎</div><div class="txt"><div class="t">创建临时登记</div><div class="d">不保存玩家资料，只输入本次排队使用的昵称。</div></div><div class="chev">›</div></div>
+    </div>
+  </div>
+</div>
+
+<h2>第 3 步 · 填写昵称（临时登记）</h2>
+<p class="note">输入框和“随机昵称”占满右栏宽度；下方列出几个可直接点选的随机昵称，减少输入。按钮靠右。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="side">
+    <h3>创建登记并加入排队</h3><div class="sub">第 3 步，共 4 步</div>
+    <div class="steps">
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">机台</div><div class="val">左侧·机台 A</div></div><div class="edit">修改</div></div>
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">登记方式</div><div class="val">创建临时登记</div></div><div class="edit">修改</div></div>
+      <div class="st cur"><div class="num">3</div><div><div class="lbl">昵称</div><div class="val empty">请填写</div></div></div>
+      <div class="st"><div class="num">4</div><div><div class="lbl">游玩偏好</div><div class="val empty">—</div></div></div>
+    </div>
+    <div class="info"><small>新登记预计等待</small><b>约 45 分钟</b><span>按当前队列估算，实际以轮到时为准。</span></div>
+  </div>
+  <div class="main">
+    <div class="title">填写昵称</div>
+    <div class="subtitle">临时登记不保存玩家资料，昵称只用于本次排队，应便于现场辨认。</div>
+    <div class="field"><span class="ph">例如：Rin</span><span class="tbtn">↻ 换一个随机昵称</span></div>
+    <div class="help">昵称最多 18 个字，不能与当前队列中的登记重复。</div>
+    <div class="chips-label">也可以直接选择一个随机昵称</div>
+    <div class="chips"><span>迷路的海豚</span><span>认真的星星</span><span>晚睡的团子</span><span>安静的音符</span><span>路过的月亮</span></div>
+    <div class="actions"><div class="btn">下一步</div></div>
+  </div>
+</div>
+
+<h2>第 4 步 · 选择本次游玩偏好</h2>
+<p class="note">两种偏好是单选行；“与朋友共同游玩”进入另一段流程，单独一组。按钮靠右。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="side">
+    <h3>创建登记并加入排队</h3><div class="sub">第 4 步，共 4 步</div>
+    <div class="steps">
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">机台</div><div class="val">左侧·机台 A</div></div><div class="edit">修改</div></div>
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">登记方式</div><div class="val">创建临时登记</div></div><div class="edit">修改</div></div>
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">昵称</div><div class="val">安静的音符</div></div><div class="edit">修改</div></div>
+      <div class="st cur"><div class="num">4</div><div><div class="lbl">游玩偏好</div><div class="val">允许他人加入</div></div></div>
+    </div>
+    <div class="info"><small>新登记预计等待</small><b>约 45 分钟</b><span>按当前队列估算，实际以轮到时为准。</span></div>
+  </div>
+  <div class="main">
+    <div class="title">选择本次游玩偏好</div>
+    <div class="subtitle">这项选择会显示在登记中，并用于安排每一轮的游玩组合。</div>
+    <div class="group">
+      <div class="row"><div class="radio"></div><div class="txt"><div class="t">单人游玩</div><div class="d">这份登记将独自占用一个等待位置。</div></div></div>
+      <div class="row sel"><div class="radio on"></div><div class="txt"><div class="t">允许他人加入<span class="rec">推荐</span></div><div class="d">与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</div></div></div>
+    </div>
+    <div class="or">也可以</div>
+    <div class="group" style="margin-top:10px">
+      <div class="row"><div class="ico">♥</div><div class="txt"><div class="t">与朋友共同游玩</div><div class="d">与朋友组成固定组合，不会延后其他登记应当取得的游玩机会。</div></div><div class="chev">›</div></div>
+    </div>
+    <div class="actions"><div class="btn">完成并加入排队</div></div>
+  </div>
+</div>
+
+
+<h2>第 3 步（玩家资料路径）· 玩家资料库</h2>
+<p class="note">选“使用玩家资料库”后，左栏的后两步变为“玩家资料”“确认加入”。右栏上方一行是搜索框（可按昵称、QQ 号或玩家编号搜索）、排序和“创建玩家资料”；资料卡三列排列，每张显示头像、昵称和性别符号、默认游玩偏好和玩家编号，最近使用过的带绿色小标签。一屏可以看到十几份资料，再多就在右栏内滚动。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="side">
+    <h3>创建登记并加入排队</h3><div class="sub">第 3 步，共 4 步</div>
+    <div class="steps">
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">机台</div><div class="val">左侧·机台 A</div></div><div class="edit">修改</div></div>
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">登记方式</div><div class="val">使用玩家资料库</div></div><div class="edit">修改</div></div>
+      <div class="st cur"><div class="num">3</div><div><div class="lbl">玩家资料</div><div class="val empty">请选择</div></div></div>
+      <div class="st"><div class="num">4</div><div><div class="lbl">确认加入</div><div class="val empty">—</div></div></div>
+    </div>
+    <div class="info"><small>新登记预计等待</small><b>约 45 分钟</b><span>按当前队列估算，实际以轮到时为准。</span></div>
+  </div>
+  <div class="main">
+    <div class="title">选择玩家资料</div>
+    <div class="subtitle">选择玩家资料后，确认本次游玩偏好即可加入排队。</div>
+    <div class="toolbar"><div class="search">⌕ 搜索昵称、QQ 号或玩家编号</div><div class="seg"><span class="on">推荐排序</span><span>首字母排序</span></div><div class="sbtn2">＋ 创建玩家资料</div></div>
+    <div class="grid"><div class="pc"><div class="av" style="background:#7A8F3B">M</div><div style="min-width:0"><div class="pn">Mika<span class="g" style="color:#E04B87">♀</span><span class="recent">最近使用</span></div><div class="pm">每次询问·编号 559650</div></div></div><div class="pc"><div class="av" style="background:#A0584F">R</div><div style="min-width:0"><div class="pn">Rin<span class="g" style="color:#E04B87">♀</span><span class="recent">最近使用</span></div><div class="pm">允许他人加入·编号 605616</div></div></div><div class="pc"><div class="av" style="background:#4F7FA0">K</div><div style="min-width:0"><div class="pn">Kai<span class="g" style="color:"></span></div><div class="pm">单人游玩·编号 731204</div></div></div><div class="pc"><div class="av" style="background:#8B5FA8">A</div><div style="min-width:0"><div class="pn">Ann<span class="g" style="color:#1479D1">♂</span></div><div class="pm">允许他人加入·编号 412887</div></div></div><div class="pc"><div class="av" style="background:#C07A2F">小</div><div style="min-width:0"><div class="pn">小林<span class="g" style="color:#1479D1">♂</span></div><div class="pm">每次询问·编号 208311</div></div></div><div class="pc"><div class="av" style="background:#3E8F7A">阿</div><div style="min-width:0"><div class="pn">阿杰<span class="g" style="color:#1479D1">♂</span></div><div class="pm">允许他人加入·编号 993120</div></div></div><div class="pc"><div class="av" style="background:#5A6FC0">星</div><div style="min-width:0"><div class="pn">幸运的星星<span class="g" style="color:#E04B87">♀</span></div><div class="pm">单人游玩·编号 301772</div></div></div><div class="pc"><div class="av" style="background:#B0577E">团</div><div style="min-width:0"><div class="pn">安静的团子<span class="g" style="color:"></span></div><div class="pm">允许他人加入·编号 554019</div></div></div><div class="pc"><div class="av" style="background:#6C8A4E">音</div><div style="min-width:0"><div class="pn">晚睡的音符<span class="g" style="color:#1479D1">♂</span></div><div class="pm">每次询问·编号 870245</div></div></div></div>
+  </div>
+</div>
+
+<h2>第 4 步（玩家资料路径）· 确认加入</h2>
+<p class="note">右栏上方是所选玩家资料：头像、昵称、QQ 和玩家编号，右侧是“编辑”和“绑定网页账户”。资料设为“每次询问”时，下面是本次游玩偏好的单选行；“将本次选择保存为默认偏好”放在其下。按钮靠右。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:43</div></div>
+  <div class="side">
+    <h3>创建登记并加入排队</h3><div class="sub">第 4 步，共 4 步</div>
+    <div class="steps">
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">机台</div><div class="val">左侧·机台 A</div></div><div class="edit">修改</div></div>
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">登记方式</div><div class="val">使用玩家资料库</div></div><div class="edit">修改</div></div>
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">玩家资料</div><div class="val">Mika</div></div><div class="edit">修改</div></div>
+      <div class="st cur"><div class="num">4</div><div><div class="lbl">确认加入</div><div class="val">允许他人加入</div></div></div>
+    </div>
+    <div class="info"><small>新登记预计等待</small><b>约 45 分钟</b><span>按当前队列估算，实际以轮到时为准。</span></div>
+  </div>
+  <div class="main">
+    <div class="title">确认加入排队</div>
+    <div class="subtitle">请确认玩家资料和本次游玩偏好。完成后会加入 左侧·机台 A。</div>
+    <div class="profile"><div class="av" style="background:#7A8F3B">M</div><div><div class="pn">Mika<span class="g" style="color:#E04B87">♀</span></div><div class="pm">QQ：10001000·玩家编号 559650·默认游玩偏好：每次询问</div></div><div class="links"><span class="tlink">编辑</span><span class="tlink plain">绑定网页账户</span></div></div>
+    <div class="secthead">本次游玩偏好</div>
+    <div class="group" style="margin-top:10px">
+      <div class="row"><div class="radio"></div><div class="txt"><div class="t">单人游玩</div><div class="d">这份登记将独自占用一个等待位置。</div></div></div>
+      <div class="row sel"><div class="radio on"></div><div class="txt"><div class="t">允许他人加入<span class="rec">推荐</span></div><div class="d">与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</div></div></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:14px;font-size:14px"><span style="width:20px;height:20px;border-radius:6px;border:2px solid #C7C7CC;box-sizing:border-box;display:inline-block"></span>将本次选择保存为默认偏好，以后不再询问。</div>
+    <div class="actions"><div class="btn">完成并加入排队</div></div>
+  </div>
+</div>
+
+<h2>批量创建 · 第 2 步</h2>
+<p class="note">同样两栏：左栏是机台和数量两步。</p>
+<div class="frame">
+  <div class="topbar"><div class="back"><i>←</i>返回</div><div class="clock">00:44</div></div>
+  <div class="side">
+    <h3>批量创建登记</h3><div class="sub">第 2 步，共 2 步</div>
+    <div class="steps">
+      <div class="st done"><div class="num">✓</div><div><div class="lbl">机台</div><div class="val">左侧·机台 A</div></div><div class="edit">修改</div></div>
+      <div class="st cur"><div class="num">2</div><div><div class="lbl">数量</div><div class="val">2 份</div></div></div>
+    </div>
+    <div class="info"><small>当前机台</small><b>10 份登记</b><span>每台机台最多 20 份登记。</span></div>
+  </div>
+  <div class="main">
+    <div class="title">创建临时登记</div>
+    <div class="subtitle">这些登记将使用“允许他人加入”，并按创建先后排列在队尾。</div>
+    <div class="stepper">
+      <div class="lbl"><div class="t">登记数量</div><div class="d">当前机台还可以创建 10 份登记。</div></div>
+      <div class="sbtn">−</div><div class="bignum">2</div><div class="sbtn">+</div>
+    </div>
+    <div class="actions"><div class="btn">创建 2 份登记</div></div>
+  </div>
+</div>
+
+<script>
+function fit(){var w=document.documentElement.clientWidth-48;var z=Math.min(1,w/1280);document.querySelectorAll('.frame').forEach(function(e){e.style.zoom=z;});}
+window.addEventListener('resize',fit);fit();
+</script>
+</body>
+</html>

@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.dp
 
 /*
  * The icons of the key queue operations (maintainer, 2026-11-28; chosen one by one from
- * tmp/claude-work/ui-review/operation-icons-mockup.html and operation-icons-final.html).
+ * docs/mockups/operation-icons-mockup.html and operation-icons-final.html).
  *
  * Rules the maintainer set with them:
  * - every icon is designed and chosen, never picked at random;

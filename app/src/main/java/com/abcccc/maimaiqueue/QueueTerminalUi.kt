@@ -13466,7 +13466,7 @@ private fun HomeBannerTextAction(text: String, onClick: () -> Unit) {
 
 /**
  * What the grey preview of a registration of the other machine opens (approved mockup,
- * 2026-11-28: tmp/claude-work/ui-review/arrival-preview-mockup.html, 甲). The registration's
+ * 2026-11-28: docs/mockups/arrival-preview-mockup.html, 甲). The registration's
  * nickname, the place it holds and the place it may go to side by side, when the move may
  * happen with a bar that fills up to the earliest moment, and the way to its own menu.
  * [progress] null leaves the bar out; [homeLines] and [destinationLines] are the small lines
@@ -16239,7 +16239,7 @@ private fun HomeFeedbackStatusIcon(
     }
 }
 
-// ---- Two-pane step flows (docs/ui-guide.md, 分步填写; mockup tmp/claude-work/ui-review/join-flow-mockup-3.html) ----
+// ---- Two-pane step flows (docs/ui-guide.md, 分步填写; mockup docs/mockups/join-flow-mockup-3.html) ----
 
 private enum class FlowStepState { DONE, CURRENT, PENDING }
 
