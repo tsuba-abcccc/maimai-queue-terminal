@@ -2,26 +2,168 @@ package com.abcccc.maimaiqueue.player.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.abcccc.maimaiqueue.PageBackground
+import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
+import com.abcccc.maimaiqueue.player.app.reminders.ReminderService
+import com.abcccc.maimaiqueue.player.app.ui.AppState
+import com.abcccc.maimaiqueue.player.app.ui.AppTab
+import com.abcccc.maimaiqueue.player.app.ui.AppTabBar
+import com.abcccc.maimaiqueue.player.app.ui.LoginScreen
+import com.abcccc.maimaiqueue.player.app.ui.PageGutter
+import com.abcccc.maimaiqueue.player.app.ui.QueueStatusTab
+import com.abcccc.maimaiqueue.player.app.ui.QueueView
+import com.abcccc.maimaiqueue.player.app.ui.ScanScreen
+import com.abcccc.maimaiqueue.player.app.ui.Screen
+import com.abcccc.maimaiqueue.player.app.ui.TabPageHeader
+import com.abcccc.maimaiqueue.player.app.ui.VenueAddressScreen
+import com.abcccc.maimaiqueue.player.app.ui.WelcomeScreen
+import com.abcccc.maimaiqueue.ui.theme.MaimaiQueueTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/**
- * The app's only activity. The screens (排队状态, 扫码, 操作日志, 玩家资料) come with step 4 of the
- * plan, built from the components shared with the terminal (step 3); until then it shows the name.
- */
+/** The app's only activity: the pages of design 二, the four tabs, and the sheets over them. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("maimai Q")
+            // Always light (design 1.1): colours carry states and have no dark version yet.
+            MaimaiQueueTheme(darkTheme = false, dynamicColor = false) {
+                val context = LocalContext.current
+                val state = remember { AppState(context) }
+                PlayerApp(state)
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerApp(state: AppState) {
+    when (val screen = state.screen) {
+        Screen.Welcome -> WelcomeScreen(
+            onScan = { state.screen = Screen.Scan(Screen.Welcome) },
+            onEnterAddress = { state.screen = Screen.VenueAddress }
+        )
+        Screen.VenueAddress -> {
+            BackHandler { state.screen = if (state.venue == null) Screen.Welcome else Screen.Main }
+            VenueAddressScreen(state, onBack = { state.screen = if (state.venue == null) Screen.Welcome else Screen.Main })
+        }
+        Screen.Login -> {
+            val leave = { state.screen = if (state.venue == null) Screen.Welcome else Screen.Main }
+            BackHandler(onBack = leave)
+            LoginScreen(state, onBack = leave, onScan = { state.screen = Screen.Scan(Screen.Login) })
+        }
+        is Screen.Scan -> {
+            BackHandler { state.screen = screen.returnTo }
+            ScanScreen(onBack = { state.screen = screen.returnTo }, onText = state::handleScannedText)
+        }
+        Screen.Main -> MainTabs(state)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainTabs(state: AppState) {
+    val repository = state.repository
+    val data by (repository?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(VenueScreenData()) }).collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var selectedGroupId by remember { mutableStateOf<String?>(null) }
+
+    // Read every 10 seconds while the app is in front (design 3.1); the clock of the page moves
+    // with each minute only, so the page is not drawn again every second (design 10.3).
+    LaunchedEffect(repository, lifecycle) {
+        repository ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch {
+                while (true) {
+                    nowMillis = System.currentTimeMillis()
+                    delay(60_000L - nowMillis % 60_000L)
+                }
+            }
+            repository.poll(this)
+        }
+    }
+    // Reminders start once the player has a registration and the app is in front (design 3.5).
+    val hasRegistration = !data.accountQueue?.registrations.isNullOrEmpty()
+    LaunchedEffect(hasRegistration) {
+        if (hasRegistration && context.appGraph.preferences.remindersEnabled && ReminderService.canNotify(context)) {
+            ReminderService.start(context)
+        }
+    }
+    if (state.tab == AppTab.SCAN) {
+        state.tab = AppTab.QUEUE
+        state.screen = Screen.Scan(Screen.Main)
+        return
+    }
+    Column(Modifier.fillMaxSize().background(PageBackground)) {
+        Box(Modifier.weight(1f).statusBarsPadding()) {
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = {
+                    scope.launch {
+                        refreshing = true
+                        repository?.refresh()
+                        refreshing = false
+                    }
+                }
+            ) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageGutter)) {
+                    when (state.tab) {
+                        AppTab.QUEUE -> {
+                            val view = remember(data, nowMillis, state.signedIn) {
+                                QueueView(data, nowMillis, state.signedIn, state.venue?.name.orEmpty(), data.newRegistrationWaits)
+                            }
+                            QueueStatusTab(
+                                view = view,
+                                onSignIn = { state.screen = Screen.Login },
+                                onJoin = { },
+                                onVenue = { state.screen = Screen.VenueAddress },
+                                onOwnAction = { },
+                                onOpenOwn = { },
+                                onRegistration = { _, _ -> },
+                                onMachine = { },
+                                selectedGroupId = selectedGroupId,
+                                onSelectGroup = { selectedGroupId = it }
+                            )
+                        }
+                        AppTab.LOGS -> TabPageHeader("操作日志")
+                        AppTab.PROFILE -> TabPageHeader("玩家资料")
+                        AppTab.SCAN -> Unit
+                    }
+                }
+            }
+        }
+        AppTabBar(state.tab) { tab -> state.tab = tab }
     }
 }

@@ -32,8 +32,27 @@ data class VenueScreenData(
     val account: PlayerAccount? = null,
     val accountQueue: AccountQueue? = null,
     /** 登录已失效 (design 3.4): the server no longer knows the saved token. */
-    val sessionExpired: Boolean = false
+    val sessionExpired: Boolean = false,
+    /** 新登记预计等待 by machine, as the terminal sends it in the snapshot. */
+    val newRegistrationWaits: Map<String, Int?> = emptyMap()
 )
+
+/** new_registration_estimated_wait_minutes of each machine of a raw snapshot. */
+internal fun newRegistrationWaits(raw: JSONObject): Map<String, Int?> {
+    val machines = raw.opt("machines")
+    val entries: List<Pair<String, JSONObject>> = when (machines) {
+        is JSONObject -> machines.keys().asSequence().mapNotNull { key ->
+            machines.optJSONObject(key)?.let { (it.optString("id").ifEmpty { key }).uppercase() to it }
+        }.toList()
+        is org.json.JSONArray -> (0 until machines.length()).mapNotNull { index ->
+            machines.optJSONObject(index)?.let { it.optString("id").uppercase() to it }
+        }
+        else -> emptyList()
+    }
+    return entries.associate { (id, machine) ->
+        id to (machine.opt("new_registration_estimated_wait_minutes") as? Number)?.toInt()?.coerceAtLeast(0)
+    }
+}
 
 /**
  * The public queue and the signed-in player's registrations of one venue (design 3.1): read every
@@ -56,15 +75,18 @@ class VenueRepository(
     suspend fun restore() = withContext(Dispatchers.IO) {
         val cached = runCatching { JSONObject(cacheFile.readText()) }.getOrNull() ?: return@withContext
         val snapshot = runCatching { QueueSnapshot.read(cached, clock()) }.getOrNull() ?: return@withContext
-        mutableState.update { if (it.snapshot == null) it.copy(snapshot = snapshot) else it }
+        val waits = newRegistrationWaits(cached)
+        mutableState.update { if (it.snapshot == null) it.copy(snapshot = snapshot, newRegistrationWaits = waits) else it }
     }
 
     /** One reading of the queue and, when signed in, of the player's account and registrations. */
     suspend fun refresh() = mutex.withLock {
         withContext(Dispatchers.IO) {
+            var waits: Map<String, Int?>? = null
             val queue = try {
                 val raw = api.readQueueStatus()
                 val read = withContext(Dispatchers.Default) { QueueSnapshot.read(raw, clock()) }
+                waits = newRegistrationWaits(raw)
                 runCatching { cacheFile.writeText(raw.toString()) }
                 read
             } catch (_: Exception) {
@@ -97,7 +119,8 @@ class VenueRepository(
                     loading = false,
                     account = account,
                     accountQueue = accountQueue,
-                    sessionExpired = expired
+                    sessionExpired = expired,
+                    newRegistrationWaits = waits ?: it.newRegistrationWaits
                 )
             }
         }

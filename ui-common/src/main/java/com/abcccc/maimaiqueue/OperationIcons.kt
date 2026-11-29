@@ -34,7 +34,8 @@ const val CJK_CENTRE_ABOVE_BASELINE = 0.38f
 /** One line of an icon: SVG path data, and how strongly it is drawn (the origin of 转至 is faint). */
 class OperationIconPath(val pathData: String, val alpha: Float = 1f)
 
-private fun strokeIcon(name: String, vararg paths: OperationIconPath): ImageVector {
+/** An icon of lines 2 wide on a 24 grid, as every operation icon (also for the player app's tab icons). */
+fun strokeIcon(name: String, vararg paths: OperationIconPath): ImageVector {
     val builder = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
