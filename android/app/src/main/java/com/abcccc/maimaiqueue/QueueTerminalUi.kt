@@ -196,7 +196,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.zIndex
 import com.abcccc.maimaiqueue.ui.theme.MaimaiQueueTheme
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import java.text.SimpleDateFormat
 import java.time.DayOfWeek
 import java.util.Date
@@ -538,6 +540,10 @@ internal fun RegistrationApp() {
     var mobileRegistrationSession by remember {
         mutableStateOf<MobileRegistrationSession?>(null)
     }
+    // The on-site codes (S7): what the server says is needed to draw them, and whether step 2's
+    // code is shown enlarged.
+    var onSiteCodes by remember { mutableStateOf<OnSiteCodes?>(null) }
+    var onSiteCodeEnlarged by remember { mutableStateOf(false) }
     var mobileRegistrationLoading by remember { mutableStateOf(false) }
     var mobileRegistrationFailureDetail by remember { mutableStateOf<String?>(null) }
     var playerProfileCreationSession by remember {
@@ -5656,15 +5662,22 @@ internal fun RegistrationApp() {
                                                 it.id == command.profileId
                                             }?.nickname
                                             showHomeOperationFeedback(
-                                                title = remoteQueueOperationFeedbackTitle(
-                                                    command.operation
-                                                ),
+                                                title = if (
+                                                    command.operation == RemoteQueueOperation.CHECK_IN &&
+                                                    command.onSite
+                                                ) {
+                                                    // The player read the on-site code (design T2).
+                                                    "现场签到已完成"
+                                                } else {
+                                                    remoteQueueOperationFeedbackTitle(command.operation)
+                                                },
                                                 detail = buildString {
                                                     if (nickname != null) append("“$nickname”：")
                                                     append(result.detail)
                                                 },
                                                 contextLabel = buildString {
-                                                    append(remoteQueueOperationSourceLabel(command.source))
+                                                    // 移动端 for the player app's commands, as in the log.
+                                                    append(auditLogSourceLabel(command.auditLogSource))
                                                     if (changedMachineLabels.isNotEmpty()) {
                                                         append("·")
                                                         append(changedMachineLabels.joinToString("、"))
@@ -6226,6 +6239,29 @@ internal fun RegistrationApp() {
         }
     }
 
+    // The on-site codes (S7, design T1): shown where 使用移动设备 can be used, once the server has
+    // said what they need; asked again every half hour (every minute until it answers).
+    val onSiteCodesUsable = cloudSyncAvailable &&
+        queueRuleSettings.websiteSyncEnabled &&
+        queueCommandClient.isConfigured &&
+        queueRuleSettings.allowOnlineRegistration &&
+        terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint)
+    LaunchedEffect(queueCommandClient, onSiteCodesUsable, terminalInstallation.expectedServerVenueId) {
+        if (!onSiteCodesUsable) {
+            onSiteCodes = null
+            return@LaunchedEffect
+        }
+        while (true) {
+            queueCommandClient.fetchOnSiteCodes(terminalInstallation.expectedServerVenueId)
+                ?.let { onSiteCodes = it }
+            delay(if (onSiteCodes == null) 60_000L else 30 * 60_000L)
+        }
+    }
+    val debugOnSiteCodes = remember {
+        if (BuildConfig.DEBUG && OnSiteCodes.debugPreview) OnSiteCodes.debugCodes() else null
+    }
+    val shownOnSiteCodes = debugOnSiteCodes ?: onSiteCodes?.takeIf { onSiteCodesUsable }
+
     val inactivityNeedsFormWarning = when (screen) {
         Screen.ONBOARDING,
         Screen.SETTINGS,
@@ -6477,6 +6513,7 @@ internal fun RegistrationApp() {
                         )
 
                         Screen.HOME -> HomeScreen(
+                            onSiteCodes = shownOnSiteCodes,
                             newRegistrationWaits = homeNewRegistrationWaits,
                             pairedArrangementNotices = { machineId -> registrationTileNotices(machineId) },
                             pairedPreview = { machineId, queue ->
@@ -6692,6 +6729,7 @@ internal fun RegistrationApp() {
                             batch = isBatchFlow,
                             summary = if (isBatchFlow) batchFlowSummary(0) else joinFlowSummary(JoinFlowPage.MACHINE),
                             newRegistrationWaits = homeNewRegistrationWaits,
+                            onSiteCodes = shownOnSiteCodes,
                             onBack = {
                                 if (joiningFromProfileLibrary) {
                                     joiningFromProfileLibrary = false
@@ -6759,6 +6797,9 @@ internal fun RegistrationApp() {
                             // A temporary registration cannot be arranged between two machines.
                             pairedQueueOption = null,
                             onMobileRegistration = ::requestMobileRegistrationSession,
+                            onSiteCodes = shownOnSiteCodes,
+                            machineId = selectedMachine,
+                            onEnlargeCode = { onSiteCodeEnlarged = true },
                             onBack = {
                                 if (temporarySelected) temporarySelected = false
                                 else screen = Screen.MACHINE
@@ -9653,6 +9694,22 @@ internal fun RegistrationApp() {
 
                 }
                 DialogBlock {
+                val enlargedCodeMachine = selectedMachine
+                if (
+                    onSiteCodeEnlarged &&
+                    shownOnSiteCodes != null &&
+                    enlargedCodeMachine != null &&
+                    screen == Screen.CREATE_REGISTRATION
+                ) {
+                    OnSiteCodeDialog(
+                        codes = shownOnSiteCodes,
+                        machineId = enlargedCodeMachine,
+                        machineName = configuredMachineName(enlargedCodeMachine),
+                        onDismiss = { onSiteCodeEnlarged = false }
+                    )
+                } else if (onSiteCodeEnlarged) {
+                    LaunchedEffect(Unit) { onSiteCodeEnlarged = false }
+                }
                 mobileRegistrationSession?.let { session ->
                     val machineId = selectedMachine
                     if (machineId != null) {
@@ -12530,13 +12587,6 @@ private fun remoteQueueOperationFeedbackTitle(operation: RemoteQueueOperation): 
         RemoteQueueOperation.RENAME_REGISTRATION -> "登记昵称已修改"
     }
 
-private fun remoteQueueOperationSourceLabel(source: RemoteQueueOperationSource): String =
-    when (source) {
-        RemoteQueueOperationSource.QQ_BOT -> "QQ Bot"
-        RemoteQueueOperationSource.WEBSITE_REMOTE -> "网页端"
-        RemoteQueueOperationSource.MANAGEMENT_APP -> "管理端"
-    }
-
 private fun formatAuditLogTimestamp(timestampMillis: Long): String =
     SimpleDateFormat("yyyy 年 M 月 d 日 HH:mm:ss", Locale.CHINA).format(Date(timestampMillis))
 
@@ -12556,6 +12606,8 @@ private fun terminalContentMaxWidth(
 
 @Composable
 private fun HomeScreen(
+    /** The on-site code of the top bar (S7, design T1); null where the terminal shows none. */
+    onSiteCodes: OnSiteCodes? = null,
     /** Waits for a new registration on machines of a pair, from the forecast over both. */
     newRegistrationWaits: Map<MachineId, Long?> = emptyMap(),
     pairedPreview: (MachineId, MachineQueue) -> Pair<MachineQueue, Set<Int>> = { _, queue -> queue to emptySet() },
@@ -12811,7 +12863,8 @@ private fun HomeScreen(
                 terminalNeedsAttention = terminalNeedsAttention,
                 onJoin = onJoin,
                 onMore = onMore,
-                onVenueDetails = onVenueDetails
+                onVenueDetails = onVenueDetails,
+                onSiteCodes = onSiteCodes
             )
             Spacer(Modifier.height(QueueSpacing.M))
             if (!registrationOpen && !hasStoppedMachine) {
@@ -13228,7 +13281,9 @@ private fun AppHeader(
     terminalNeedsAttention: Boolean,
     onJoin: () -> Unit,
     onMore: () -> Unit,
-    onVenueDetails: () -> Unit
+    onVenueDetails: () -> Unit,
+    /** The on-site code beside the clock (design T1); null where the terminal shows none. */
+    onSiteCodes: OnSiteCodes? = null
 ) {
     Row(Modifier.fillMaxWidth().height(HomeHeaderHeight), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(
@@ -13295,6 +13350,14 @@ private fun AppHeader(
                         }
                     }
                     Spacer(Modifier.width(QueueSpacing.L))
+                    if (onSiteCodes != null) {
+                        // Next to the clock, with the same thin line as between the clock and
+                        // the buttons (mockup join-qr 一).
+                        HomeOnSiteCode(onSiteCodes)
+                        Spacer(Modifier.width(QueueSpacing.L))
+                        Box(Modifier.width(1.dp).height(28.dp).background(Separator))
+                        Spacer(Modifier.width(QueueSpacing.L))
+                    }
                     Text(
                         SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(nowMillis)),
                         color = PrimaryText,
@@ -16704,6 +16767,8 @@ private fun MachineSelectionScreen(
     batch: Boolean,
     summary: FlowSummary,
     newRegistrationWaits: Map<MachineId, Long?> = emptyMap(),
+    /** 也可以 the on-site code under the machines (design T1); null where there is none. */
+    onSiteCodes: OnSiteCodes? = null,
     onBack: () -> Unit,
     onSelect: (MachineId) -> Unit
 ) {
@@ -16768,6 +16833,7 @@ private fun MachineSelectionScreen(
                 )
             }
         }
+        if (onSiteCodes != null && !batch) MachineStepOnSiteCode(onSiteCodes)
     }
 }
 
@@ -16858,6 +16924,13 @@ private fun CreateRegistrationScreen(
     onMobileRegistration: () -> Unit,
     /** 批量创建登记 for the chosen machine; null where the page offers no batch. */
     onBatchCreate: (() -> Unit)? = null,
+    /**
+     * The on-site codes (S7): 使用移动设备 then shows the code of [machineId] on the card and
+     * [onEnlargeCode] opens it larger. Null with a server before 1.1.0: 显示二维码 as before.
+     */
+    onSiteCodes: OnSiteCodes? = null,
+    machineId: MachineId? = null,
+    onEnlargeCode: () -> Unit = {},
     onBack: () -> Unit,
     onContinue: () -> Unit
 ) {
@@ -16910,7 +16983,15 @@ private fun CreateRegistrationScreen(
                 onClick = onPlayerLibrary,
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
-            RegistrationMethodCard(
+            if (onSiteCodes != null && machineId != null && (mobileRegistrationEnabled || OnSiteCodes.debugPreview)) {
+                MobileCodeMethodCard(
+                    codes = onSiteCodes,
+                    machineId = machineId,
+                    description = "扫码后，在移动设备上选择或创建玩家资料，无需在终端上输入。",
+                    onEnlarge = onEnlargeCode,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            } else RegistrationMethodCard(
                 title = "使用移动设备",
                 description = "扫码后，在移动设备上选择或创建玩家资料，无需在终端上输入。",
                 actionLabel = "显示二维码",
@@ -22591,8 +22672,14 @@ private fun QrCodeImage(content: String, contentDescription: String, size: Dp) {
     }
 }
 
-private fun createQrCodeBitmap(content: String, dimension: Int = 640): Bitmap? = runCatching {
-    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, dimension, dimension)
+private fun createQrCodeBitmap(content: String, dimension: Int = 640, margin: Int? = null): Bitmap? = runCatching {
+    // The small on-site codes keep a margin of one module and the lowest error correction, so
+    // that the modules are as large as the space allows.
+    val hints = if (margin == null) emptyMap() else mapOf(
+        EncodeHintType.MARGIN to margin,
+        EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L
+    )
+    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, dimension, dimension, hints)
     val foreground = android.graphics.Color.BLACK
     val background = android.graphics.Color.WHITE
     val pixels = IntArray(dimension * dimension) { index ->
@@ -22602,6 +22689,168 @@ private fun createQrCodeBitmap(content: String, dimension: Int = 640): Bitmap? =
         setPixels(pixels, 0, dimension, 0, 0, dimension, dimension)
     }
 }.getOrNull()
+
+/**
+ * The link of this minute's on-site code (S7). Only the composable that asks for it is drawn
+ * again when the minute changes, never the page around it (terminal-performance review).
+ */
+@Composable
+private fun rememberOnSiteLink(codes: OnSiteCodes, machineId: MachineId?): String {
+    var step by remember(codes) { mutableLongStateOf(codes.step(System.currentTimeMillis())) }
+    LaunchedEffect(codes) {
+        while (true) {
+            delay(codes.millisUntilNextStep(System.currentTimeMillis()) + 200L)
+            step = codes.step(System.currentTimeMillis())
+        }
+    }
+    return remember(codes, step, machineId) { codes.link(step, machineId) }
+}
+
+/** An on-site code: white, with a thin border, the code nearly filling it (mockup join-qr). */
+@Composable
+private fun OnSiteQrImage(codes: OnSiteCodes, machineId: MachineId?, size: Dp, padding: Dp = 5.dp) {
+    val link = rememberOnSiteLink(codes, machineId)
+    val bitmap = remember(link) { createQrCodeBitmap(link, margin = 1) }
+    val shape = RoundedCornerShape(if (size > 100.dp) 10.dp else 8.dp)
+    Box(
+        Modifier.size(size + padding * 2).clip(shape).background(Color.White)
+            .border(1.dp, Separator.copy(alpha = .7f), shape).padding(padding)
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = panguSpacing("移动设备登记二维码"),
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+/** The on-site code of the home page's top bar (design T1, mockup join-qr 一). */
+@Composable
+private fun HomeOnSiteCode(codes: OnSiteCodes) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OnSiteQrImage(codes, machineId = null, size = 68.dp, padding = 4.dp)
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text("使用移动设备扫码", color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            Text("加入排队或签到", color = SecondaryText, fontSize = 12.sp)
+        }
+    }
+}
+
+/** 也可以: the on-site code under the machines of step 1, for no machine (mockup join-qr 二, 甲). */
+@Composable
+private fun MachineStepOnSiteCode(codes: OnSiteCodes) {
+    FlowSectionLabel("也可以")
+    Spacer(Modifier.height(10.dp))
+    FlowListGroup {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OnSiteQrImage(codes, machineId = null, size = 124.dp)
+            Spacer(Modifier.width(20.dp))
+            Column(Modifier.weight(1f)) {
+                Text("使用移动设备扫码", color = PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(5.dp))
+                // Two lines, one sentence each, so that no line ends with one or two characters.
+                Text(
+                    "扫码后，在移动设备上选择机台和玩家资料，无需在终端上输入。\n已有线上登记的玩家扫码后直接完成签到。",
+                    color = SecondaryText,
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 使用移动设备 of step 2 with the code of the chosen machine on the card (mockup join-qr 三): the
+ * card of [RegistrationMethodCard] with the code on its right and 放大二维码 instead of 显示二维码.
+ */
+@Composable
+private fun MobileCodeMethodCard(
+    codes: OnSiteCodes,
+    machineId: MachineId,
+    description: String,
+    onEnlarge: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(CardRadius)
+    Row(
+        modifier.heightIn(min = 176.dp).clip(shape).background(CardBackground)
+            .border(1.dp, Separator, shape)
+            .clickable(onClick = onEnlarge)
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            Box(
+                Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(SoftBlue),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(SmartphoneRoundIcon, contentDescription = null, tint = SystemBlue, modifier = Modifier.size(28.dp))
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("使用移动设备", color = PrimaryText, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(description, color = SecondaryText, fontSize = 13.sp, lineHeight = 19.sp)
+            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("放大二维码", color = SystemBlue, fontSize = QueueTextSize.Body, fontWeight = FontWeight.SemiBold)
+                FlowChevron(tint = SystemBlue, size = 20.dp)
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        OnSiteQrImage(codes, machineId, size = 132.dp)
+    }
+}
+
+/** The code of step 2 enlarged: the former 使用移动设备登记 dialog, without expiry (mockup join-qr 四). */
+@Composable
+private fun OnSiteCodeDialog(codes: OnSiteCodes, machineId: MachineId, machineName: String, onDismiss: () -> Unit) {
+    ModalSurface(onDismiss, width = 500.dp) {
+        Text("使用移动设备登记", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(7.dp))
+        Text(
+            "使用手机扫描二维码，为 $machineName 选择或创建玩家资料。",
+            color = SecondaryText,
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        )
+        Spacer(Modifier.height(16.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            QrCodeImage(
+                content = rememberOnSiteLink(codes, machineId),
+                contentDescription = "移动设备登记二维码",
+                size = 224.dp
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "二维码每分钟更换，请扫描终端上正在显示的二维码。",
+            color = TertiaryText,
+            fontSize = 11.sp,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "没有登录玩家账户时，手机页面只能搜索玩家资料；登录后直接使用本人的玩家资料。通过此入口创建的是现场登记，无需另行签到。",
+            color = SecondaryText,
+            fontSize = 12.sp,
+            lineHeight = 19.sp,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(PageBackground)
+                .padding(horizontal = 13.dp, vertical = 11.dp)
+        )
+        Spacer(Modifier.height(17.dp))
+        SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
+    }
+}
 
 private fun formatClockTime(timestampMillis: Long): String =
     SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(timestampMillis))

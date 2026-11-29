@@ -37,6 +37,14 @@ internal enum class RemoteQueueOperationSource {
         }
 }
 
+/**
+ * A check-in the terminal carries out: 管理端's 立即签到, or the player's own scan of this
+ * terminal's on-site code, which the server has checked (S7).
+ */
+internal val RemoteQueueOperationCommand.checkInAllowed: Boolean
+    get() = source == RemoteQueueOperationSource.MANAGEMENT_APP ||
+        (onSite && source == RemoteQueueOperationSource.WEBSITE_REMOTE)
+
 /** Where the log says a queue command came from: the player app's website commands are 移动端. */
 internal val RemoteQueueOperationCommand.auditLogSource: AuditLogSource
     get() = if (source == RemoteQueueOperationSource.WEBSITE_REMOTE && operationClient == "MOBILE") {
@@ -61,6 +69,11 @@ internal data class RemoteQueueOperationCommand(
     val source: RemoteQueueOperationSource,
     /** MOBILE for the player app's commands (servers from 1.1.0); they keep [source] WEBSITE_REMOTE. */
     val operationClient: String? = null,
+    /**
+     * The server checked that the player read this terminal's on-site code (S7): a CHECK_IN from
+     * the website or the player app, as 已到场 on the terminal (design T2, 1.1.0).
+     */
+    val onSite: Boolean = false,
     val machineId: String? = null,
     val machineStableId: String? = null,
     val targetMachineId: String? = null,
@@ -831,8 +844,7 @@ internal fun decideRemoteQueueOperation(
     if (
         registration.requiresOnSiteCheckIn &&
         command.operation != RemoteQueueOperation.LEAVE_QUEUE &&
-        !(command.source == RemoteQueueOperationSource.MANAGEMENT_APP &&
-            command.operation == RemoteQueueOperation.CHECK_IN)
+        !(command.operation == RemoteQueueOperation.CHECK_IN && command.checkInAllowed)
     ) {
         return reject("线上登记完成现场签到后，才能进行这项操作。")
     }
@@ -968,7 +980,7 @@ internal fun decideRemoteQueueOperation(
     }
 
     if (command.operation == RemoteQueueOperation.CHECK_IN) {
-        if (command.source != RemoteQueueOperationSource.MANAGEMENT_APP) {
+        if (!command.checkInAllowed) {
             return reject("只有管理端可以立即完成线上登记签到。")
         }
         if (command.expectedPosition != RemoteRegistrationPosition.WAITING) {
@@ -1378,7 +1390,8 @@ internal fun decideRemoteQueueOperation(
                 "${subject}不再允许后方的登记越过$fromNextRound。"
             }
         }
-        RemoteQueueOperation.CHECK_IN -> "管理员已立即完成现场签到。"
+        RemoteQueueOperation.CHECK_IN ->
+            if (command.onSite) "现场签到已完成。" else "管理员已立即完成现场签到。"
         RemoteQueueOperation.CREATE_REGISTRATION -> "管理端已创建登记。"
         RemoteQueueOperation.REORDER_QUEUE -> "管理端已调整等待顺序。"
         else -> "队列操作已完成。"

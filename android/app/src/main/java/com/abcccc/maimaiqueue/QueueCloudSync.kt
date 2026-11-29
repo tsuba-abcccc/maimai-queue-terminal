@@ -327,6 +327,13 @@ internal interface QueueCommandClient {
         expectedVenueId: String?,
         requestId: String
     ): PlayerProfileCreationSession?
+
+    /**
+     * What the terminal needs to draw its on-site codes (S7): the website's address, the length of
+     * a minute and the server's clock. Null where the server does not offer them (before 1.1.0)
+     * or cannot be reached; the join flow then falls back to the server's mobile sessions.
+     */
+    suspend fun fetchOnSiteCodes(expectedVenueId: String?): OnSiteCodes? = null
     suspend fun createPlayerAccountBindingSession(
         expectedVenueId: String?,
         profileId: String
@@ -770,6 +777,50 @@ internal class HttpQueueCommandClient(
                     null
                 }
             )
+        }
+
+    override suspend fun fetchOnSiteCodes(expectedVenueId: String?): OnSiteCodes? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val requestConfiguration = configuration
+                withSchemaFallback(requestConfiguration, expectedVenueId) { schemaVersion ->
+                    val sentAt = System.currentTimeMillis()
+                    val connection = openConnection(
+                        terminalEndpoint(requestConfiguration, "/queue-terminal/on-site-code"),
+                        "GET",
+                        requestConfiguration.token,
+                        schemaVersion,
+                        expectedVenueId
+                    )
+                    try {
+                        requireSuccessfulResponse(connection)
+                        val payload = JSONObject(
+                            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        )
+                        val receivedAt = System.currentTimeMillis()
+                        val siteUrl = payload.optString("site_url").takeIf {
+                            !payload.isNull("site_url") && it.startsWith("http")
+                        }
+                        siteUrl?.let {
+                            OnSiteCodes(
+                                siteUrl = it,
+                                key = OnSiteCodes.key(requestConfiguration.token),
+                                deviceId = terminalIdentity.terminalId,
+                                stepMillis = payload.optLong("step_seconds", 60L).coerceIn(10L, 600L) * 1000L,
+                                // The server's time when it answered, against the middle of the request.
+                                serverOffsetMillis = payload.optLong("server_time", receivedAt) -
+                                    (sentAt + receivedAt) / 2
+                            )
+                        }
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                Log.w(LOG_TAG, "On-site code settings could not be read", error)
+                null
+            }
         }
 
     override suspend fun createMobileRegistrationSession(
@@ -1622,6 +1673,7 @@ private fun parseQueueOperation(command: JSONObject?): RemoteQueueOperationComma
                 payload.getString("operation_source")
             ),
             operationClient = payload.optionalNonBlankString("operation_client"),
+            onSite = payload.optBoolean("on_site", false),
             machineId = payload.optionalNonBlankString("machine_id"),
             machineStableId = payload.optionalNonBlankString("machine_stable_id"),
             targetMachineId = payload.optionalNonBlankString("target_machine_id"),
@@ -2589,6 +2641,9 @@ internal fun buildPublicQueueSnapshot(
     put("supported_queue_operations", JSONArray(RemoteQueueOperation.entries.map { it.name }))
     // SET_ALLOWS_PASSING is also accepted for a member of a fixed pair (one choice for both).
     put("fixed_pair_passing_supported", true)
+    // 1.1.0: this terminal shows the on-site codes and checks in an online registration whose
+    // player read one (S7, design T1, T2).
+    put("on_site_code_supported", true)
     put("onebot_sync_enabled", displaySettings.oneBotSyncEnabled)
     put("management_policy_supported", displaySettings.managementPolicySupported)
     put("management_app_bound", displaySettings.managementAppBound)

@@ -1259,6 +1259,33 @@ class RemoteQueueOperationsTest {
     }
 
     @Test
+    fun aCheckInProvenByTheOnSiteCodeIsCarriedOutAndAnyOtherFromTheWebsiteIsRefused() {
+        // S7, design T2 (1.1.0): the server checked that the player read this terminal's code.
+        val pending = pendingRegistration()
+        val fromTheCode = operationCommand(RemoteQueueOperation.CHECK_IN, pending).copy(
+            source = RemoteQueueOperationSource.WEBSITE_REMOTE,
+            operationClient = "MOBILE",
+            onSite = true,
+            expectedPosition = RemoteRegistrationPosition.WAITING,
+            expectedFixedPairId = null,
+            expectedAbsenceStatus = QueueAbsenceStatus.NONE,
+            expectedTemporaryAwaySkippedTurns = 0,
+            expectedPendingCheckIn = true,
+            machineConfigurationRevision = 1L
+        )
+        val queueState = state(machineA = MachineQueue(waiting = listOf(pending)))
+
+        val checkedIn = decideRemoteQueueOperation(fromTheCode, queueState)
+        val withoutTheCode = decideRemoteQueueOperation(fromTheCode.copy(onSite = false), queueState)
+
+        assertTrue(checkedIn is RemoteQueueOperationDecision.Apply)
+        checkedIn as RemoteQueueOperationDecision.Apply
+        assertFalse(checkedIn.state.queues.getValue("A").waiting.single().requiresOnSiteCheckIn)
+        assertEquals(AuditLogSource.MOBILE_APP, fromTheCode.auditLogSource)
+        assertTrue(withoutTheCode is RemoteQueueOperationDecision.Reject)
+    }
+
+    @Test
     fun managementCheckInIsAlreadyAppliedWhenTheRegistrationIsNoLongerPending() {
         val checkedIn = pendingRegistration().copy(requiresOnSiteCheckIn = false)
         val command = operationCommand(RemoteQueueOperation.CHECK_IN, checkedIn).copy(

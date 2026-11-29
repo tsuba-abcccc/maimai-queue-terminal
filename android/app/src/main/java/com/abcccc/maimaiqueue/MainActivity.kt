@@ -17,6 +17,10 @@ import com.abcccc.maimaiqueue.ui.theme.MaimaiQueueTheme
 import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        const val DEBUG_ON_SITE_CODES = "debug_on_site_codes"
+    }
+
     private val lastUserInteractionElapsedMillis = AtomicLong(SystemClock.elapsedRealtime())
 
     var foregroundRefreshGeneration by mutableLongStateOf(0L)
@@ -38,6 +42,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         hideSystemBars()
         if (!BuildConfig.MANAGEMENT_APP) TerminalSizePreference.load(this)
+        // Debug builds only: `am start ... --ez debug_on_site_codes true` shows the on-site codes
+        // with made-up values, to look at them without a server (OnSiteCodes.debugPreview).
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(DEBUG_ON_SITE_CODES, false) == true) {
+            OnSiteCodes.debugPreview = true
+        }
         setContent {
             MaimaiQueueTheme(darkTheme = false, dynamicColor = false) {
                 if (BuildConfig.MANAGEMENT_APP) {
