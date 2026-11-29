@@ -47,8 +47,8 @@ https://example.com/api/queue-status
 不要直接使用 `main` 或浮动的 `latest`。从 GitHub Release 下载源码，或克隆仓库后切换到发布标签：
 
 ```bash
-git clone https://github.com/tsuba-abcccc/maimai-queue-terminal.git
-cd maimai-queue-terminal
+git clone https://github.com/tsuba-abcccc/maimai-q.git
+cd maimai-q
 git checkout v1.0.0
 ```
 
@@ -238,7 +238,7 @@ apksigner verify --verbose maimai-Q-1.0.0-terminal.apk
 
 当前版本没有自动下载或自动安装更新。终端、网站和 Bot 的版本页只会把各端实际上报的版本，与 API `.env` 中的 `QUEUE_LATEST_TERMINAL_VERSION`、`QUEUE_LATEST_WEBSITE_VERSION`、`QUEUE_LATEST_BOT_VERSION` 比较；它们不会主动访问 GitHub，也不能证明服务器配置的版本就是最新发布版。
 
-唯一权威更新来源应为项目的 [GitHub Releases](https://github.com/tsuba-abcccc/maimai-queue-terminal/releases)。测试者可以在 GitHub 使用“Watch → Custom → Releases”接收通知，或订阅 Releases Atom：`https://github.com/tsuba-abcccc/maimai-queue-terminal/releases.atom`。不要从群文件、旧网页缓存、`main` 分支或文件名为 `latest` 的链接覆盖安装。
+唯一权威更新来源应为项目的 [GitHub Releases](https://github.com/tsuba-abcccc/maimai-q/releases)。测试者可以在 GitHub 使用“Watch → Custom → Releases”接收通知，或订阅 Releases Atom：`https://github.com/tsuba-abcccc/maimai-q/releases.atom`。不要从群文件、旧网页缓存、`main` 分支或文件名为 `latest` 的链接覆盖安装。
 
 每次发布都应固定为一个不可变版本，至少包含：
 

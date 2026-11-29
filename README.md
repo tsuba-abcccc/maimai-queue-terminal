@@ -1,6 +1,6 @@
 # maimai Q
 
-[![Version](https://img.shields.io/badge/version-1.0.2-007AFF)](https://github.com/tsuba-abcccc/maimai-queue-terminal/releases)
+[![Version](https://img.shields.io/badge/version-1.0.2-007AFF)](https://github.com/tsuba-abcccc/maimai-q/releases)
 [![Android](https://img.shields.io/badge/Android-10%2B-34C759?logo=android&logoColor=white)](https://developer.android.com/about/versions/10)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-007AFF)](https://developer.android.com/compose)
@@ -111,7 +111,7 @@ cd public-site && pnpm install && pnpm build                              # 网�
 cd koishi-bot && pnpm install && pnpm build                               # QQ Bot
 ```
 
-不自行构建的部署者可以直接使用 [GitHub Releases](https://github.com/tsuba-abcccc/maimai-queue-terminal/releases) 中的发布包，按[发布与部署](docs/deploy.md)或[公开测试版自建部署方案](docs/public-beta-deployment.md)部署。
+不自行构建的部署者可以直接使用 [GitHub Releases](https://github.com/tsuba-abcccc/maimai-q/releases) 中的发布包，按[发布与部署](docs/deploy.md)或[公开测试版自建部署方案](docs/public-beta-deployment.md)部署。
 
 ## 测试
 
@@ -132,7 +132,7 @@ node public-site/scripts/export-player-client-fixtures.mjs --check   # 移动端
 ## 项目结构
 
 ```text
-maimai-queue-terminal/
+maimai-q/
 ├─ android/                安卓应用的 Gradle 工程
 │  ├─ app/                 现场终端、本地版、管理端
 │  ├─ player-app/          移动端
