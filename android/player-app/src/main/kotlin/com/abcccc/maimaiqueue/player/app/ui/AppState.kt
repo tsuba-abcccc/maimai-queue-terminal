@@ -1072,7 +1072,7 @@ class AppState(private val context: Context) {
 
         /** The website's sentence for an existing registration that still waits for check-in (online join, 已在排队). */
         const val ALREADY_QUEUED_CHECK_IN =
-            "这份线上登记仍需在创建后的 30 分钟内到现场终端完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。"
+            "这份线上登记仍需在创建后的 30 分钟内到现场完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。"
 
         /** The origin of what the player typed; https:// is assumed when no scheme is given. */
         fun originOf(text: String): String? {

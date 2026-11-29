@@ -215,7 +215,7 @@ object Reminders {
     }
 
     /** The website's sentence (queueActionAvailability.js, onlineCheckInLimitText). */
-    const val CHECK_IN_HOW = "请到现场终端点击本人的登记并选择“已到场”。"
+    const val CHECK_IN_HOW = "请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。"
     const val OFFLINE_TITLE = "现场终端暂时离线"
     const val OFFLINE_TEXT = "暂时无法确认这份登记的当前状态。"
     const val AWAY_TEXT = "取消暂时离开后，才能再次进入游玩位置。"

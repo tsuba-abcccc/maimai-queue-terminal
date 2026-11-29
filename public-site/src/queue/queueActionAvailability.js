@@ -103,7 +103,7 @@ export function onlineCheckInLimitText({ restarted = false, tellsHowToCheckIn = 
     ? '这份登记的 30 分钟签到时限已重新开始计时。请在本次时限内完成现场签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，这份登记会自动移除。'
     : '请在创建线上登记后的 30 分钟内完成现场签到。超过 30 分钟，或轮到进入游玩位置时仍未签到，这份登记会自动移除。'
   return tellsHowToCheckIn
-    ? `${limit}请到现场终端点击本人的登记并选择“已到场”。`
+    ? `${limit}请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。`
     : limit
 }
 

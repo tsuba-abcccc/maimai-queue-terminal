@@ -27,7 +27,7 @@ fun JoinChooserSheet(view: QueueView, onScan: () -> Unit, onOnline: () -> Unit, 
     AppSheet(onDismiss = onClose) {
         SheetTitle("加入排队")
         RowGroup(top = 14.dp) {
-            JoinChoiceRow("扫描现场终端上的二维码", "在现场终端选择机台和“使用移动设备”后扫码。提交成功后无需签到。", enabled = true, onClick = onScan)
+            JoinChoiceRow("扫描现场终端上的二维码", "扫描现场终端首页的二维码后，在手机上选择机台。提交成功后无需签到。", enabled = true, onClick = onScan)
             RowDivider()
             JoinChoiceRow(
                 "线上登记",

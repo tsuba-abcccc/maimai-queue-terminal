@@ -235,11 +235,11 @@ class OnlineJoinCallbacks(
 
 /** The website's sentence under 须在 30 分钟内完成签到, before the registration is created. */
 private const val CHECK_IN_NOTICE_BEFORE =
-    "创建后，这份登记会显示为“线上登记·待签到”。请到现场终端点击本人的登记并选择“已到场”。超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。"
+    "创建后，这份登记会显示为“线上登记·待签到”。到现场后，请扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。"
 
 /** The same notice after it was created. */
 private const val CHECK_IN_NOTICE_AFTER =
-    "请在现场终端点击本人的登记并选择“已到场”。超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。"
+    "到现场后，请扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。"
 
 @Composable
 fun OnlineJoinScreen(join: OnlineJoinController, view: QueueView?, callbacks: OnlineJoinCallbacks) {
@@ -261,7 +261,7 @@ fun OnlineJoinScreen(join: OnlineJoinController, view: QueueView?, callbacks: On
             val existing = state.lookup?.existingRegistration
             val pending = existing?.optBoolean("online_registration_pending_check_in") == true
             val text = "当前在${join.existingText()}。" +
-                if (pending) "这份线上登记仍需在创建后的 30 分钟内到现场终端完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。" else ""
+                if (pending) "这份线上登记仍需在创建后的 30 分钟内到现场完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。" else ""
             ResultPage(
                 mark = ResultMark.INFO,
                 top = 150.dp,
@@ -347,7 +347,7 @@ private fun LookupPage(join: OnlineJoinController, callbacks: OnlineJoinCallback
     ) {
         NoticeBox(
             "为他人创建线上登记",
-            "请先取得本人同意。登记创建后，必须由本人到现场终端点击“已到场”完成签到；创建者不能代替签到，也不能代替他人操作登记。",
+            "请先取得本人同意。登记创建后，必须由本人到现场完成签到；创建者不能代替签到，也不能代替他人操作登记。",
             NoticeTone.ABSENCE,
             top = 16.dp
         )

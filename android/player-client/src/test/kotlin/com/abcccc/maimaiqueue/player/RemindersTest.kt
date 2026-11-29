@@ -97,7 +97,7 @@ class RemindersTest {
         val late = registration { put("online_registration_pending_check_in", true).put("online_check_in_started_at", now - 21 * 60_000) }
         val (reminders, memory) = decide(started, listOf(late))
         assertEquals("线上登记·请在 18:51 前签到", reminders.single().title)
-        assertEquals("请到现场终端点击本人的登记并选择“已到场”。", reminders.single().text)
+        assertEquals("请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。", reminders.single().text)
         assertTrue(decide(memory, listOf(late)).first.isEmpty())
     }
 
