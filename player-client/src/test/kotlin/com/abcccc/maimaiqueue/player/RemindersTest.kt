@@ -106,13 +106,13 @@ class RemindersTest {
         fun ongoing(online: Boolean = true, fields: JSONObject.() -> Unit = {}) =
             Reminders.ongoing(registration(fields), "北川", "示例机厅", online, now, zone)
         val waiting = ongoing()
-        assertEquals("位置 A3·约 12 分钟后可以游玩", waiting.title)
+        assertEquals("位置 A3·约 12 分钟后游玩", waiting.title)
         assertEquals("北川·示例机厅 左侧·机台 A", waiting.text)
         assertEquals(0.6, waiting.progress!!, 1e-9)
         assertEquals("18:24 创建", waiting.progressStart)
-        assertEquals("约 18:54 可以游玩", waiting.progressEnd)
+        assertEquals("约 18:54 游玩", waiting.progressEnd)
         assertEquals("位置 A1·即将轮到这份登记", ongoing { put("position_index", 1).put("next_group", true) }.title)
-        assertEquals("位置 A3·最快约 12 分钟后可以游玩", ongoing { put("estimated_wait_uncertain", true) }.title)
+        assertEquals("位置 A3·最快约 12 分钟后游玩", ongoing { put("estimated_wait_uncertain", true) }.title)
         assertEquals(
             OngoingNotification("位置 A3·将暂缓一次", Reminders.DEFERRED_TEXT, action = QueueActionMode.CANCEL_DEFER, actionLabel = "取消暂缓一次"),
             ongoing { put("deferred_once", true) }

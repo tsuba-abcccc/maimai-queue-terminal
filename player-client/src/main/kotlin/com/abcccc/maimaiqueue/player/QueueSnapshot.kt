@@ -799,7 +799,7 @@ object QueueSnapshot {
         val shown = minutes!!
         if (uncertain) return PairedQueueCopy.uncertainEstimateText(shown)
         if (shown <= 0) return "预计很快可以游玩"
-        return "${WaitEstimateCopy.formatWaitAmount(shown)}后可以游玩"
+        return "${WaitEstimateCopy.formatWaitAmount(shown)}后游玩"
     }
 
     fun positionEstimateUncertain(

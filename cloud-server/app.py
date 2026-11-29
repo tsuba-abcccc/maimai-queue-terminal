@@ -15477,7 +15477,7 @@ def read_estimated_wait_upper_minutes(
     For an uncertain wait: the wait if the system arranges no registration between the two
     machines of a pair, which the terminal sends only where it lies 24 minutes or more after
     the shown time (2026-11-28). Clients show it on its own line with its condition:
-    系统未在两台机台之间安排登记时，……约 M 分钟后可以游玩。 Kept only beside an uncertain
+    系统未在两台机台之间安排登记时，……约 M 分钟后游玩。 Kept only beside an uncertain
     estimate; older terminals leave it out.
     """
     value = read_optional_integer(source, key, minimum=0, maximum=MAX_ESTIMATED_WAIT_MINUTES)

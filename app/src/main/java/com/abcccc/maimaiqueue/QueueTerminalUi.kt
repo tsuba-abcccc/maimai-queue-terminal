@@ -19165,7 +19165,7 @@ private fun RegistrationActions(
      */
     onlineRegistrationNotPlayed: Boolean = false,
     pairedQueueOption: PairedMachineQueueJoinOption? = null,
-    /** This registration's wait as its position shows it, such as 约 25 分钟后可以游玩. */
+    /** This registration's wait as its position shows it, such as 约 25 分钟后游玩. */
     waitLabel: String? = null,
     /**
      * For a 最快 wait far from the wait if nobody is moved between the two machines: that other
@@ -25294,7 +25294,7 @@ internal fun formatJoinWaitEstimate(minutes: Long?, pairedEarliestMinutes: Long?
 internal fun formatPositionWaitEstimate(minutes: Long?, uncertain: Boolean = false): String = when {
     minutes == null -> "暂时无法估算"
     minutes <= 0L -> if (uncertain) "可能很快可以游玩" else "预计很快可以游玩"
-    else -> "${formatWaitAmount(minutes, earliest = uncertain)}后可以游玩"
+    else -> "${formatWaitAmount(minutes, earliest = uncertain)}后游玩"
 }
 
 /**
@@ -25306,7 +25306,7 @@ internal fun formatPositionWaitEstimate(minutes: Long?, uncertain: Boolean = fal
  * 这个位置. Null when there is no such time.
  */
 internal fun noArrangementWaitNote(subject: String, minutes: Long?): String? =
-    minutes?.let { "系统未在两台机台之间安排登记时，$subject${afterWord(formatWaitAmount(it))}后可以游玩。" }
+    minutes?.let { "系统未在两台机台之间安排登记时，$subject${afterWord(formatWaitAmount(it))}后游玩。" }
 
 /**
  * Shown when the wait of the registrations [keys] is earlier than that of a position ahead of
@@ -25352,7 +25352,7 @@ internal fun onlineMissingWaitNote(subject: String, earlierMillis: Long?, shownM
     return if (earlier <= 0L) {
         "前方的线上登记未按时签到时，${subject}可能很快可以游玩。"
     } else {
-        "前方的线上登记未按时签到时，$subject${afterWord(formatWaitAmount(earlier, earliest = true))}后可以游玩。"
+        "前方的线上登记未按时签到时，$subject${afterWord(formatWaitAmount(earlier, earliest = true))}后游玩。"
     }
 }
 

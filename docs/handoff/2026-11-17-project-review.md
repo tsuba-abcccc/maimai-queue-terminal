@@ -6003,7 +6003,7 @@ Gradle 用 `-q` 时成功没有输出，结果看 `build/test-results/**/*.xml`�
 
 313. **测试终端头像消失**：查明原因，未修改，见上。
 
-### 7.176 估时句去掉“可以”（2026-11-30 北京时间，已定，未改）
+### 7.176 估时句去掉“可以”（2026-11-30 北京时间）
 
 维护者：“我之后想把所有的‘约X分钟后可以游玩’去掉‘可以’，直接约X分钟后游玩，你觉得呢”。我的建议，维护者：“按你的建议来”。
 
@@ -6011,7 +6011,9 @@ Gradle 用 `-q` 时成功没有输出，结果看 `build/test-results/**/*.xml`�
 - **保留“可以”**：预计很快可以游玩、可能很快可以游玩、很快可以游玩（去掉后读起来不顺）；“现在可以游玩”（玩家账户里正在游玩时，去掉后意思变了）；“机台 X 当前可以游玩”（说的是机台空闲，不是估时）。
 - **何时改**：移动端分支并入 `main` 之后一次改完，免得两边各改一遍。范围：现场终端（`QueueTerminalUi.kt` 估时文字）、网页端（`QueueStatusPanel.vue`、`PlayerAccountDialog.vue`、`pairedQueueCopy.js`、`waitEstimateCopy.js`）、移动端（`player-client` 的 `PairedQueueCopy.kt`、`QueueSnapshot.kt`、`Reminders.kt`、`WaitEstimateCopy.kt`）、服务端代码注释、QQ Bot（改时再核对）、文档（先改文案规范“等待时间”一节，再改手册、同步协议等）。
 
-314. **估时句去掉“可以”**：已定，分支并入后再改，见上。
+- **已改**（分支并入之后）：把“……后可以游玩”改为“……后游玩”，移动端常驻通知的“约 HH:mm 可以游玩”改为“约 HH:mm 游玩”；“很快可以游玩”“现在可以游玩”“当前可以游玩”不动。现场终端、网页端（`pairedQueueCopy.js`、`waitEstimateCopy.js`、`queueSnapshot.js`、`PlayerAccountDialog.vue`）、移动端数据层、QQ Bot（`koishi-bot/src/index.ts`）、服务端一处注释，及相应测试；移动端的对照数据用 `public-site/scripts/export-player-client-fixtures.mjs` 重新生成。文档：文案规范“等待时间”一节加了这条规则，手册、同步协议、自动安排说明、移动端文案表和设计文档，更新日志 1.1.0 加一段；已发布版本的记录、方案记录和交接记录保留原写法。测试：三个应用各 556、移动端数据层 58、移动端应用 11、QQ Bot 94、服务端 324，网页端构建通过。
+
+314. **估时句去掉“可以”**：已改，见上。
 
 ### 7.177 移动端分支并入 main（2026-11-30 北京时间）
 

@@ -860,7 +860,7 @@ export function queuePositionEstimateText(minutes, registrations, machine, uncer
   if (unavailable) return unavailable
   if (uncertain) return pairedQueueUncertainEstimateText(minutes)
   if (minutes <= 0) return '预计很快可以游玩'
-  return `${formatWaitAmount(minutes)}后可以游玩`
+  return `${formatWaitAmount(minutes)}后游玩`
 }
 
 // Whether the estimate shown is one marked as possibly inaccurate.

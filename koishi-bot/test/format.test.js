@@ -920,7 +920,7 @@ test('queue notifications append only the concise current position', () => {
 
   assert.equal(
     message,
-    '【排队通知】\n\n左侧日框·机台 A·线上登记签到状态已更新\n“啊波呲”已在现场完成签到。\n\n现在，你位于队列位置 A1，约 10 分钟后可以游玩。',
+    '【排队通知】\n\n左侧日框·机台 A·线上登记签到状态已更新\n“啊波呲”已在现场完成签到。\n\n现在，你位于队列位置 A1，约 10 分钟后游玩。',
   )
   assert.doesNotMatch(message, /\s·|·\s/)
   assert.doesNotMatch(message, /你好|游玩偏好|暂缓一次|退出排队/)
@@ -946,11 +946,11 @@ test('an earlier time for missing online check-ins follows the estimate', () => 
   }
   assert.equal(
     formatNotificationQueueStatus([player]),
-    '现在，你位于队列位置 A2，约 25 分钟后可以游玩。前方的线上登记未按时签到时，这份登记最快约 10 分钟后可以游玩。',
+    '现在，你位于队列位置 A2，约 25 分钟后游玩。前方的线上登记未按时签到时，这份登记最快约 10 分钟后游玩。',
   )
   assert.equal(
     formatNotificationQueueStatus([{ ...player, wait_minutes_if_online_missing: null }]),
-    '现在，你位于队列位置 A2，约 25 分钟后可以游玩。',
+    '现在，你位于队列位置 A2，约 25 分钟后游玩。',
   )
   assert.equal(
     formatNotificationQueueStatus([{ ...player, temporarily_away: true }]),
@@ -998,7 +998,7 @@ test('notification position summaries handle playing and unavailable estimates',
       estimated_wait_minutes: 12,
       online_registration_pending_check_in: true,
     }]),
-    '现在，你位于队列位置 B2，约 12 分钟后可以游玩。',
+    '现在，你位于队列位置 B2，约 12 分钟后游玩。',
   )
 })
 
@@ -1127,7 +1127,7 @@ test('own queue status writes a possibly inaccurate estimate as the earliest tim
   }
 
   const text = formatOwnQueue([player])
-  assert.match(text, /你位于队列位置 A2，最快约 6 分钟后可以游玩。/)
+  assert.match(text, /你位于队列位置 A2，最快约 6 分钟后游玩。/)
   assert.match(text, new RegExp(`\n\n${UNCERTAIN_NOTE}\n\n`))
 
   const soon = formatOwnQueue([{ ...player, estimated_wait_minutes: 0 }])
@@ -1138,8 +1138,8 @@ test('own queue status writes a possibly inaccurate estimate as the earliest tim
     player,
     { ...player, registration_id: 'registration-other', display_id: '青空', position_index: 3, estimated_wait_minutes: 14 },
   ])
-  assert.match(both, /小雨：位于队列位置 A2，最快约 6 分钟后可以游玩。/)
-  assert.match(both, /青空：位于队列位置 A3，最快约 14 分钟后可以游玩。/)
+  assert.match(both, /小雨：位于队列位置 A2，最快约 6 分钟后游玩。/)
+  assert.match(both, /青空：位于队列位置 A3，最快约 14 分钟后游玩。/)
   assert.equal(both.split(UNCERTAIN_NOTE).length - 1, 1)
 
   for (const changed of [
@@ -1155,7 +1155,7 @@ test('own queue status writes a possibly inaccurate estimate as the earliest tim
   }
   assert.match(
     formatOwnQueue([{ ...player, estimated_wait_uncertain: false }]),
-    /你位于队列位置 A2，约 6 分钟后可以游玩。/,
+    /你位于队列位置 A2，约 6 分钟后游玩。/,
   )
 })
 
@@ -1179,7 +1179,7 @@ test('notification status writes a possibly inaccurate estimate as the earliest 
 
   assert.equal(
     formatNotificationQueueStatus([player]),
-    `现在，你位于队列位置 B2，最快约 12 分钟后可以游玩。\n${UNCERTAIN_NOTE}`,
+    `现在，你位于队列位置 B2，最快约 12 分钟后游玩。\n${UNCERTAIN_NOTE}`,
   )
   assert.equal(
     formatNotificationQueueStatus([{ ...player, estimated_wait_minutes: 0 }]),
@@ -1190,11 +1190,11 @@ test('notification status writes a possibly inaccurate estimate as the earliest 
       player,
       { ...player, display_id: '青空', position_index: 3, estimated_wait_minutes: 20 },
     ]),
-    `现在，“小雨”位于队列位置 B2，最快约 12 分钟后可以游玩。\n现在，“青空”位于队列位置 B3，最快约 20 分钟后可以游玩。\n${UNCERTAIN_NOTE}`,
+    `现在，“小雨”位于队列位置 B2，最快约 12 分钟后游玩。\n现在，“青空”位于队列位置 B3，最快约 20 分钟后游玩。\n${UNCERTAIN_NOTE}`,
   )
   assert.equal(
     formatNotificationQueueStatus([{ ...player, estimated_wait_uncertain: false }]),
-    '现在，你位于队列位置 B2，约 12 分钟后可以游玩。',
+    '现在，你位于队列位置 B2，约 12 分钟后游玩。',
   )
   assert.equal(
     formatNotificationQueueStatus([{ ...player, estimated_wait_minutes: null }]),
@@ -1284,7 +1284,7 @@ test('shows the pending check-in state and only allows leaving the queue', () =>
   const text = formatOwnQueue([player])
 
   assert.match(text, /^你好，糍粑。/)
-  assert.match(text, /你位于队列位置 A4，约 18 分钟后可以游玩。/)
+  assert.match(text, /你位于队列位置 A4，约 18 分钟后游玩。/)
   assert.match(text, /请在创建登记后的 30 分钟内/)
   assert.match(text, /当前状态：线上登记·待签到。/)
   assert.match(text, /\n\n - 退出排队$/)

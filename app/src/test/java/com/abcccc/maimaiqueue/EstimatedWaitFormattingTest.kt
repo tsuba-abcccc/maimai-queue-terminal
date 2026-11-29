@@ -13,24 +13,24 @@ class EstimatedWaitFormattingTest {
     @Test
     fun knownAndMissingEstimatesKeepTheirExistingMeaning() {
         assertEquals("约 7 分钟", formatJoinWaitEstimate(7L))
-        assertEquals("约 7 分钟后可以游玩", formatPositionWaitEstimate(7L))
+        assertEquals("约 7 分钟后游玩", formatPositionWaitEstimate(7L))
         assertEquals("暂时无法估算", formatJoinWaitEstimate(null))
         assertEquals("暂时无法估算", formatPositionWaitEstimate(null))
     }
 
     @Test
     fun anUncertainEstimateIsTheEarliestAndSaysSo() {
-        assertEquals("最快约 25 分钟后可以游玩", formatPositionWaitEstimate(25L, uncertain = true))
+        assertEquals("最快约 25 分钟后游玩", formatPositionWaitEstimate(25L, uncertain = true))
         assertEquals("可能很快可以游玩", formatPositionWaitEstimate(0L, uncertain = true))
         // Far from the wait if nobody is moved (24 minutes or more): 最快 stays, and that other
         // time is written on its own line with its condition. Not a range: the wait will be
         // near one of the two.
         assertEquals(
-            "系统未在两台机台之间安排登记时，这份登记约 55 分钟后可以游玩。",
+            "系统未在两台机台之间安排登记时，这份登记约 55 分钟后游玩。",
             noArrangementWaitNote("这份登记", 55L)
         )
         assertEquals(
-            "系统未在两台机台之间安排登记时，这个位置约 40 分钟后可以游玩。",
+            "系统未在两台机台之间安排登记时，这个位置约 40 分钟后游玩。",
             noArrangementWaitNote("这个位置", 40L)
         )
         assertEquals(null, noArrangementWaitNote("这份登记", null))
@@ -101,7 +101,7 @@ class EstimatedWaitFormattingTest {
     @Test
     fun theEarlierTimeForMissingCheckInsIsToldOnlyWhenItShowsEarlier() {
         assertEquals(
-            "前方的线上登记未按时签到时，这份登记最快约 10 分钟后可以游玩。",
+            "前方的线上登记未按时签到时，这份登记最快约 10 分钟后游玩。",
             onlineMissingWaitNote("这份登记", 10 * MINUTE + 40_000L, 25L)
         )
         assertEquals(
@@ -172,21 +172,21 @@ class EstimatedWaitFormattingTest {
     fun aWaitOfAnHourOrMoreIsWrittenInHoursAndAboveTwoHoursWithoutANumber() {
         // Maintainer, 2026-11-28: from 60 minutes on X 小时 X 分钟, no zero minutes; above 120
         // minutes 2 小时以上.
-        assertEquals("约 45 分钟后可以游玩", formatPositionWaitEstimate(45L))
-        assertEquals("约 1 小时后可以游玩", formatPositionWaitEstimate(60L))
-        assertEquals("约 1 小时 15 分钟后可以游玩", formatPositionWaitEstimate(75L))
-        assertEquals("最快约 1 小时 30 分钟后可以游玩", formatPositionWaitEstimate(90L, uncertain = true))
-        assertEquals("约 2 小时后可以游玩", formatPositionWaitEstimate(120L))
-        assertEquals("2 小时以上后可以游玩", formatPositionWaitEstimate(121L))
-        assertEquals("2 小时以上后可以游玩", formatPositionWaitEstimate(146L, uncertain = true))
+        assertEquals("约 45 分钟后游玩", formatPositionWaitEstimate(45L))
+        assertEquals("约 1 小时后游玩", formatPositionWaitEstimate(60L))
+        assertEquals("约 1 小时 15 分钟后游玩", formatPositionWaitEstimate(75L))
+        assertEquals("最快约 1 小时 30 分钟后游玩", formatPositionWaitEstimate(90L, uncertain = true))
+        assertEquals("约 2 小时后游玩", formatPositionWaitEstimate(120L))
+        assertEquals("2 小时以上后游玩", formatPositionWaitEstimate(121L))
+        assertEquals("2 小时以上后游玩", formatPositionWaitEstimate(146L, uncertain = true))
         assertEquals("约 1 小时 5 分钟", formatJoinWaitEstimate(65L))
         assertEquals("2 小时以上", formatJoinWaitEstimate(160L))
         assertEquals(
-            "系统未在两台机台之间安排登记时，这份登记 2 小时以上后可以游玩。",
+            "系统未在两台机台之间安排登记时，这份登记 2 小时以上后游玩。",
             noArrangementWaitNote("这份登记", 150L)
         )
         assertEquals(
-            "系统未在两台机台之间安排登记时，这个位置约 1 小时 40 分钟后可以游玩。",
+            "系统未在两台机台之间安排登记时，这个位置约 1 小时 40 分钟后游玩。",
             noArrangementWaitNote("这个位置", 100L)
         )
     }

@@ -39,14 +39,14 @@ object WaitEstimateCopy {
         return if (minutes <= 0) {
             "前方的线上登记未按时签到时，${subject}可能很快可以游玩。"
         } else {
-            "前方的线上登记未按时签到时，$subject${afterWord(formatWaitAmount(minutes, true))}后可以游玩。"
+            "前方的线上登记未按时签到时，$subject${afterWord(formatWaitAmount(minutes, true))}后游玩。"
         }
     }
 
     /** The wait if the system arranges nobody between the two machines, on its own line. */
     fun noArrangementWaitNote(subject: String, minutes: Int?): String? {
         if (minutes == null) return null
-        return "系统未在两台机台之间安排登记时，$subject${afterWord(formatWaitAmount(minutes))}后可以游玩。"
+        return "系统未在两台机台之间安排登记时，$subject${afterWord(formatWaitAmount(minutes))}后游玩。"
     }
 
     /** The value under 新登记预计等待 or 转入后预计等待. */

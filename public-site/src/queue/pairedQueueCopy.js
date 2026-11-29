@@ -230,7 +230,7 @@ export function pairedQueuePreviewWaits(home, destination) {
   }
   const text = ({ minutes, uncertain }) => {
     if (minutes <= 0) return uncertain ? '可能很快可以游玩' : '预计很快可以游玩'
-    return `${formatWaitAmount(minutes, uncertain === true)}后可以游玩`
+    return `${formatWaitAmount(minutes, uncertain === true)}后游玩`
   }
   return { home: text(home), destination: text(destination) }
 }
@@ -243,7 +243,7 @@ export const PAIRED_QUEUE_PILL = '已允许系统在两台机台之间安排'
 // earliest time. [minutes] is a whole number of minutes. The texts are approved in
 // docs/releases/wait-estimate-2026-11.md, section 三, “可能不准确时怎样显示”.
 export function pairedQueueUncertainEstimateText(minutes) {
-  return minutes <= 0 ? '可能很快可以游玩' : `${formatWaitAmount(minutes, true)}后可以游玩`
+  return minutes <= 0 ? '可能很快可以游玩' : `${formatWaitAmount(minutes, true)}后游玩`
 }
 
 // Said once in a detail view wherever such an estimate is shown; list cells leave it out.

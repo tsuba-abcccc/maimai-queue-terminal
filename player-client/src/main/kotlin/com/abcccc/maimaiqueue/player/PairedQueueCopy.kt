@@ -190,12 +190,12 @@ object PairedQueueCopy {
         }
         fun text(minutes: Int, uncertain: Boolean): String {
             if (minutes <= 0) return if (uncertain) "可能很快可以游玩" else "预计很快可以游玩"
-            return "${WaitEstimateCopy.formatWaitAmount(minutes, uncertain)}后可以游玩"
+            return "${WaitEstimateCopy.formatWaitAmount(minutes, uncertain)}后游玩"
         }
         return text(homeMinutes, home.uncertain) to text(destinationMinutes, destination.uncertain)
     }
 
     /** A wait the terminal marked as possibly inaccurate: the minutes are the earliest time. */
     fun uncertainEstimateText(minutes: Int): String =
-        if (minutes <= 0) "可能很快可以游玩" else "${WaitEstimateCopy.formatWaitAmount(minutes, true)}后可以游玩"
+        if (minutes <= 0) "可能很快可以游玩" else "${WaitEstimateCopy.formatWaitAmount(minutes, true)}后游玩"
 }

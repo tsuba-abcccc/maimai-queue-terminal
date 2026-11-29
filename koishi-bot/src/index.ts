@@ -2561,7 +2561,7 @@ export function onlineMissingWaitNote(minutes: number | null | undefined): strin
   const value = Math.max(0, Math.trunc(minutes));
   return value <= 0
     ? "前方的线上登记未按时签到时，这份登记可能很快可以游玩。"
-    : `前方的线上登记未按时签到时，这份登记最快约 ${value} 分钟后可以游玩。`;
+    : `前方的线上登记未按时签到时，这份登记最快约 ${value} 分钟后游玩。`;
 }
 
 // Said once in a reply that shows a wait estimate the terminal marked as possibly inaccurate.
@@ -2994,10 +2994,10 @@ export function formatOwnQueue(
         : estimateUncertain
         ? estimatedWaitMinutes <= 0
           ? "，可能很快可以游玩"
-          : `，最快约 ${estimatedWaitMinutes} 分钟后可以游玩`
+          : `，最快约 ${estimatedWaitMinutes} 分钟后游玩`
         : estimatedWaitMinutes <= 0
         ? "，预计很快可以游玩"
-        : `，约 ${estimatedWaitMinutes} 分钟后可以游玩`
+        : `，约 ${estimatedWaitMinutes} 分钟后游玩`
       : "";
     const machineStopReason = machine
       ? machine.stop_reason
@@ -3234,10 +3234,10 @@ export function formatNotificationQueueStatus(players: BotPlayer[]): string {
       : estimateUncertain
       ? estimatedWaitMinutes <= 0
         ? "可能很快可以游玩"
-        : `最快约 ${estimatedWaitMinutes} 分钟后可以游玩`
+        : `最快约 ${estimatedWaitMinutes} 分钟后游玩`
       : estimatedWaitMinutes <= 0
       ? "预计很快可以游玩"
-      : `约 ${estimatedWaitMinutes} 分钟后可以游玩`;
+      : `约 ${estimatedWaitMinutes} 分钟后游玩`;
     const onlineMissingNote = !player.temporarily_away &&
         player.machine_operational !== false &&
         estimatedWaitMinutes !== null

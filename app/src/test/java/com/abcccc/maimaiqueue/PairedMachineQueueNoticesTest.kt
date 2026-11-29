@@ -237,15 +237,15 @@ class PairedMachineQueueNoticesTest {
     @Test
     fun previewCardsShowTheirWaitsOnlyWhenTheyAgreeWithThePreview() {
         assertEquals(
-            PairedPreviewWaits("约 28 分钟后可以游玩", "约 8 分钟后可以游玩"),
+            PairedPreviewWaits("约 28 分钟后游玩", "约 8 分钟后游玩"),
             pairedPreviewWaits(ShownWait(28L, false), ShownWait(8L, false), pending = false)
         )
         assertEquals(
-            PairedPreviewWaits("约 20 分钟后可以游玩", "预计很快可以游玩"),
+            PairedPreviewWaits("约 20 分钟后游玩", "预计很快可以游玩"),
             pairedPreviewWaits(ShownWait(20L, false), ShownWait(0L, false), pending = false)
         )
         assertEquals(
-            PairedPreviewWaits("最快约 25 分钟后可以游玩", "最快约 9 分钟后可以游玩"),
+            PairedPreviewWaits("最快约 25 分钟后游玩", "最快约 9 分钟后游玩"),
             pairedPreviewWaits(ShownWait(25L, true), ShownWait(9L, true), pending = false)
         )
         // Rounded to the same minutes, the other machine later, or unknown: positions only.

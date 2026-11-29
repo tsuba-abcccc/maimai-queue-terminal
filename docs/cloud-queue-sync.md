@@ -802,7 +802,7 @@ Bot（`POST /api/queue-bot/queue-commands`）、玩家账户（`POST /api/player
 - 移动设备登记的命令（以及现场终端自己的加入排队）可以带 `remember_preference: true`：终端把本次游玩偏好记为资料的默认游玩偏好（仅能容纳一人的机台除外）。
 - 登记字段 `temporary_away_skipped_turns` 现在始终是真实的已轮空次数，不再只在暂时离开或将轮空一次时给出。**此前的服务端会拒绝这样的快照，必须先更新服务端再更新终端。**
 - 登记新增可缺省的布尔字段 `online_registration_checked_in`：线上登记已经完成现场签到。
-- 位置新增可缺省的 `estimated_wait_upper_minutes`，登记新增可缺省的 `own_estimated_wait_upper_minutes`：“最快”的时间与系统未在两台机台之间安排登记时的时间相差 24 分钟以上时，后者的分钟数；客户端在“最快约 N 分钟后可以游玩”下面另起一行写“系统未在两台机台之间安排登记时，这份登记约 M 分钟后可以游玩。”，不写成范围。见 `docs/releases/wait-estimate-2026-11.md` 第十二节。
+- 位置新增可缺省的 `estimated_wait_upper_minutes`，登记新增可缺省的 `own_estimated_wait_upper_minutes`：“最快”的时间与系统未在两台机台之间安排登记时的时间相差 24 分钟以上时，后者的分钟数；客户端在“最快约 N 分钟后游玩”下面另起一行写“系统未在两台机台之间安排登记时，这份登记约 M 分钟后游玩。”，不写成范围。见 `docs/releases/wait-estimate-2026-11.md` 第十二节。
 - 游玩位置空缺时，远程操作让下一组直接进入的，回答末尾追加 `现在由“X”进入游玩位置 A。`。
 - 回答里的机台名称改用现场设置的名称（如 `右侧·机台 B`）。
 
@@ -924,7 +924,7 @@ Vary: Origin
 
 登记的 `paired_arrangement_announced` 为 `true` 表示另一机台的等待顺序中正在显示这份登记的预览，预告它可能被安排过去；`paired_arrangement_not_before` 是它最早可能被安排过去的时刻（毫秒时间戳）。终端只对等待中、在另一机台持有位置的登记发送这两个字段：预览开始显示时发送 `paired_arrangement_announced: true`，预览持续显示至少 12 分钟后登记才可能被安排，`paired_arrangement_not_before` 即预览开始的时刻加上这段时间，暂停计时的时间顺延。任一机台本轮游玩超出正常时长期间终端暂停计时，这时只发送 `paired_arrangement_announced`，不发送时刻；预览中断后两者都不再发送，再次显示时重新计时。时刻已经过去而登记仍在等待，表示另一机台一旦轮到它就会安排。服务端的校验：`paired_arrangement_announced` 必须是布尔值；`paired_arrangement_not_before` 必须是非负整数，并且只能与 `paired_arrangement_announced: true` 同时出现，否则拒绝整份上传。登记的 `also_queues_at_paired_machine` 不为 `true` 时这两个字段没有意义，服务端不保留，分别按 `false` 和 `null` 处理。保存后的快照中每份登记都带有这两个键。它们只用于显示，不由任何命令设置，也不参与任何操作的确认。
 
-登记的 `wait_minutes_if_online_missing` 是前方待签到的线上登记都未按时签到时，这份登记的等待分钟数（按显示规则向下取整）。终端估算等待时间时把待签到的线上登记都算作会签到，与画面的分组一致；另外按都不签到推演一遍，只有某份登记因此提前至少 5 分钟、并且显示的分钟数小于所在位置的 `estimated_wait_minutes` 时才发送。服务端的校验：必须是 0 至 100000 的整数，否则拒绝整份上传；缺省按 `null` 保存。它随公开快照、`GET /api/player-account/queue` 的 `registrations` 和 Bot 的玩家列表原样提供，网站和 QQ Bot 据此写出“前方的线上登记未按时签到时，这份登记最快约 N 分钟后可以游玩。”。它只用于显示。
+登记的 `wait_minutes_if_online_missing` 是前方待签到的线上登记都未按时签到时，这份登记的等待分钟数（按显示规则向下取整）。终端估算等待时间时把待签到的线上登记都算作会签到，与画面的分组一致；另外按都不签到推演一遍，只有某份登记因此提前至少 5 分钟、并且显示的分钟数小于所在位置的 `estimated_wait_minutes` 时才发送。服务端的校验：必须是 0 至 100000 的整数，否则拒绝整份上传；缺省按 `null` 保存。它随公开快照、`GET /api/player-account/queue` 的 `registrations` 和 Bot 的玩家列表原样提供，网站和 QQ Bot 据此写出“前方的线上登记未按时签到时，这份登记最快约 N 分钟后游玩。”。它只用于显示。
 
 登记的 `own_estimated_wait_minutes` 是这份登记自己的等待分钟数，与终端登记菜单显示的一致；`own_estimated_wait_uncertain` 表示它是否可能不准确。从 1.0.1 起，两份登记共用一个等待位置时，位置按所在机台估时。单份登记可在另一机台更早游玩时，个人估时继续计入这一情况。终端在个人的分钟数、不确定标记或另一个条件下的时间与位置不同时发送个人估时。服务端的校验：必须是 0 至 100000 的整数，否则拒绝整份上传；缺少分钟数时不保留 `own_estimated_wait_uncertain`。`GET /api/player-account/queue` 的 `registrations` 和 Bot 的玩家列表在有这个字段时，用它作为这份登记的 `estimated_wait_minutes` 和 `estimated_wait_uncertain`；公开快照里位置的等待时间不变。`GET /api/player-account/queue` 的登记另有布尔值 `estimated_wait_is_own`，表示这个时间是登记自己的：网站账户对话框平时按队列页（含另一机台预览的编号）显示位置的时间，遇到它为 `true` 时保留登记自己的时间。较早版本的服务端忽略这两个字段。
 
@@ -966,7 +966,7 @@ Vary: Origin
 
 等待位置的 `estimated_wait_uncertain` 为 `true` 表示这个位置的 `estimated_wait_minutes` 可能不准确：有关的登记可能被系统在两台机台之间安排，终端无法确定时按偏早的情况推算，因此显示为“最快”（算法见 `docs/releases/wait-estimate-2026-11.md` 第三节）。`waiting_positions` 和 `paired_waiting_positions` 的每个位置都可以带有这个字段。它可以省略，省略或为 `null` 时按 `false` 处理，旧版终端不发送；出现时必须是布尔值，否则拒绝整份上传，错误为 `estimated_wait_uncertain 必须是布尔值。`。`estimated_wait_minutes` 为 `null` 时服务端一律保存为 `false`，机台停止使用时也是如此。保存后的快照中每个等待位置都带有这个键。`new_registration_estimated_wait_minutes` 是新登记的预计等待，没有这个标记。
 
-服务端在转发等待时间的地方同时转发这个标记：管理总览的 `waiting_positions`，以及 `GET /api/player-account/queue` 和私有 Bot 接口“查询玩家”中的每份登记。处于游玩位置的登记始终为 `false`。为 `true` 时，网站和 QQ Bot 把估时写作“最快约 N 分钟后可以游玩”（QQ Bot 当前队列中的简短写法为“最快约 N 分钟后”），不到 1 分钟时写作“可能很快可以游玩”，并在详情和 Bot 回复中说明一次：“受系统在两台机台之间安排登记的影响，等待时间可能不准确，请以现场实际情况为准。”
+服务端在转发等待时间的地方同时转发这个标记：管理总览的 `waiting_positions`，以及 `GET /api/player-account/queue` 和私有 Bot 接口“查询玩家”中的每份登记。处于游玩位置的登记始终为 `false`。为 `true` 时，网站和 QQ Bot 把估时写作“最快约 N 分钟后游玩”（QQ Bot 当前队列中的简短写法为“最快约 N 分钟后”），不到 1 分钟时写作“可能很快可以游玩”，并在详情和 Bot 回复中说明一次：“受系统在两台机台之间安排登记的影响，等待时间可能不准确，请以现场实际情况为准。”
 
 游玩位置和等待位置中的每份登记固定为以下 17 个字段，不包含资料 UUID、性别、头像或玩家编号：
 

@@ -300,7 +300,7 @@ object Reminders {
             minutes == null -> "暂时无法估算"
             registration.estimatedWaitUncertain -> PairedQueueCopy.uncertainEstimateText(minutes)
             minutes <= 0 -> "预计很快可以游玩"
-            else -> "${WaitEstimateCopy.formatWaitAmount(minutes)}后可以游玩"
+            else -> "${WaitEstimateCopy.formatWaitAmount(minutes)}后游玩"
         }
         val createdAt = QueueSnapshot.parseDate(registration.createdAt)
         if (minutes == null || createdAt == null || !registration.machineOperational) {
@@ -313,7 +313,7 @@ object Reminders {
             where,
             progress = ((nowMillis - createdAt).toDouble() / span).coerceIn(0.0, 1.0),
             progressStart = "${PairedQueueCopy.clockTime(createdAt, zone)} 创建",
-            progressEnd = "约 ${PairedQueueCopy.clockTime(playsAt, zone)} 可以游玩"
+            progressEnd = "约 ${PairedQueueCopy.clockTime(playsAt, zone)} 游玩"
         )
     }
 }

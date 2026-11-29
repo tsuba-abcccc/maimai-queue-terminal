@@ -31,7 +31,7 @@ export function onlineMissingWaitNote(subject, minutes) {
   if (minutes === null || minutes === undefined) return null
   return minutes <= 0
     ? `前方的线上登记未按时签到时，${subject}可能很快可以游玩。`
-    : `前方的线上登记未按时签到时，${subject}${afterWord(formatWaitAmount(minutes, true))}后可以游玩。`
+    : `前方的线上登记未按时签到时，${subject}${afterWord(formatWaitAmount(minutes, true))}后游玩。`
 }
 
 // For a 最快 wait far from the wait if the system arranges nobody between the two machines of a
@@ -42,7 +42,7 @@ export function onlineMissingWaitNote(subject, minutes) {
 // 这个位置.
 export function noArrangementWaitNote(subject, minutes) {
   if (minutes === null || minutes === undefined) return null
-  return `系统未在两台机台之间安排登记时，${subject}${afterWord(formatWaitAmount(minutes))}后可以游玩。`
+  return `系统未在两台机台之间安排登记时，${subject}${afterWord(formatWaitAmount(minutes))}后游玩。`
 }
 
 // The value under 新登记预计等待 or 转入后预计等待, so that it does not repeat 预计 (terminal:

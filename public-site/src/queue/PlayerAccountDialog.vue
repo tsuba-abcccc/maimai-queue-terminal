@@ -741,7 +741,7 @@ function accountQueueEstimateText(registration) {
   const minutes = accountQueueEstimate(registration).minutes
   if (accountQueueEstimateUncertain(registration)) return pairedQueueUncertainEstimateText(minutes)
   if (minutes < 1) return '预计很快可以游玩'
-  return `${formatWaitAmount(minutes)}后可以游玩`
+  return `${formatWaitAmount(minutes)}后游玩`
 }
 
 // Near the limit of skipped turns, the same reminder as the 标记为自己 card and the terminal
