@@ -164,6 +164,7 @@ tasks.register<Copy>("packageManagementDebugApk") {
 
 dependencies {
     implementation(project(":queue-core"))
+    implementation(project(":ui-common"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

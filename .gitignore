@@ -21,6 +21,7 @@
 /queue-core/build/
 /player-client/build/
 /player-app/build/
+/ui-common/build/
 /captures
 .externalNativeBuild
 .cxx

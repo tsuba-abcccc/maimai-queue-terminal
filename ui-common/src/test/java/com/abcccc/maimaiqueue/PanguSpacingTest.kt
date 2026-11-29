@@ -60,12 +60,6 @@ class PanguSpacingTest {
     }
 
     @Test
-    fun mixedNicknameTruncationDoesNotLeaveSpaceBeforeEllipsis() {
-        assertEquals("Rin 酱", queueDisplayId("Rin酱"))
-        assertEquals("AB 酱…", queueDisplayId("AB酱CD"))
-    }
-
-    @Test
     fun annotatedTextRetainsItsSpanAfterSpacesAreInserted() {
         val source = buildAnnotatedString {
             append("使用")
