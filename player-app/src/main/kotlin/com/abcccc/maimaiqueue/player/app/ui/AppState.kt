@@ -79,6 +79,9 @@ class AppState(private val context: Context) {
 
     val login = LoginState()
 
+    /** 操作日志 of the current venue. */
+    val logs = LogsState()
+
     /** The sheets of one's own registration and the result banner. */
     val ownActions = OwnActions(apiOf = { api() }, repositoryOf = { repository })
 

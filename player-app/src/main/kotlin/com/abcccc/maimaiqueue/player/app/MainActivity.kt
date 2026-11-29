@@ -44,6 +44,7 @@ import com.abcccc.maimaiqueue.player.app.ui.BannerKind
 import com.abcccc.maimaiqueue.player.app.ui.OwnActionSheets
 import com.abcccc.maimaiqueue.player.app.ui.OwnSheet
 import com.abcccc.maimaiqueue.player.app.ui.LoginScreen
+import com.abcccc.maimaiqueue.player.app.ui.LogsTab
 import com.abcccc.maimaiqueue.player.app.ui.PageGutter
 import com.abcccc.maimaiqueue.player.app.ui.QueueStatusTab
 import com.abcccc.maimaiqueue.player.app.ui.QueueView
@@ -162,6 +163,9 @@ private fun MainTabs(state: AppState) {
                     scope.launch {
                         refreshing = true
                         repository?.refresh()
+                        if (state.tab == AppTab.LOGS) {
+                            state.api()?.let { state.logs.load(it, repository?.state?.value?.snapshot?.fields?.queueId, reset = true) }
+                        }
                         refreshing = false
                     }
                 }
@@ -194,7 +198,18 @@ private fun MainTabs(state: AppState) {
                             )
                             OwnActionSheets(own, view, onLog = { })
                         }
-                        AppTab.LOGS -> TabPageHeader("操作日志")
+                        AppTab.LOGS -> {
+                            val queueId = data.snapshot?.fields?.queueId
+                            val api = state.api()
+                            LaunchedEffect(queueId) { if (api != null) state.logs.load(api, queueId, reset = true) }
+                            LogsTab(
+                                state = state.logs,
+                                machines = data.snapshot?.machines.orEmpty(),
+                                ownRegistrationIds = data.accountQueue?.registrations.orEmpty().map { it.registrationId }.toSet(),
+                                onRetry = { scope.launch { api?.let { state.logs.load(it, queueId, reset = true) } } },
+                                onMore = { scope.launch { api?.let { state.logs.load(it, queueId, reset = false) } } }
+                            )
+                        }
                         AppTab.PROFILE -> TabPageHeader("玩家资料")
                         AppTab.SCAN -> Unit
                     }
