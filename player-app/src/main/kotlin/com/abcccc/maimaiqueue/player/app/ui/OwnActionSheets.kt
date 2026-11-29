@@ -78,6 +78,12 @@ sealed interface OwnSheet {
     data class Explain(val title: String, val reason: String, val icon: OperationIcon?) : OwnSheet
     data class Waiting(val title: String, val detail: String) : OwnSheet
     data class Failed(val title: String, val heading: String, val text: String) : OwnSheet
+    /** A7: this registration's log, in place of the menu. */
+    data object Log : OwnSheet
+    /** A6 修改登记昵称. */
+    data object Rename : OwnSheet
+    /** A2 与朋友共同游玩: [selectedId] null while choosing the friend's registration. */
+    data class FriendPair(val selectedId: String?) : OwnSheet
 }
 
 /** The open sheet of one's own registration, the result banner, and the commands in flight. */
@@ -93,6 +99,44 @@ class OwnActions(private val apiOf: () -> PlayerApi?, private val repositoryOf: 
     var preference by mutableStateOf<PlayPreference?>(null)
     var passing by mutableStateOf(false)
     var pairedTick by mutableStateOf(false)
+    /** The fixed pair's own 允许后方的登记越过 (the website's SoloPassTickBox fixed-pair). */
+    var pairPassing by mutableStateOf(false)
+
+    // 修改登记昵称
+    var renameText by mutableStateOf("")
+    var renameError by mutableStateOf("")
+
+    // 与朋友共同游玩
+    var friendConsent by mutableStateOf(false)
+    var friendReason by mutableStateOf("")
+    var friendPairPassing by mutableStateOf(false)
+
+    /** 查看日志 of the menu (A7). */
+    val log = RegistrationLogState()
+
+    fun openLog(view: QueueView) {
+        if (view.resolution.location?.registration?.registrationId == null) return
+        sheet = OwnSheet.Log
+        loadLog(view, reset = true)
+    }
+
+    fun loadLog(view: QueueView, reset: Boolean) {
+        val api = apiOf() ?: return
+        val id = view.resolution.location?.registration?.registrationId ?: return
+        scope.launch { log.load(api, view.snapshot?.fields?.queueId, id, reset) }
+    }
+
+    fun openRename(view: QueueView) {
+        renameText = view.resolution.location?.registration?.displayId.orEmpty()
+        renameError = ""
+        sheet = OwnSheet.Rename
+    }
+
+    fun openFriendPair(selectedId: String?) {
+        friendConsent = false
+        friendReason = ""
+        sheet = OwnSheet.FriendPair(selectedId)
+    }
     /** The explanation of a tick box over 更改游玩偏好; [explained] keeps each first-time opening to once. */
     var explanation by mutableStateOf<Explanation?>(null)
     val explained = mutableSetOf<String>()
@@ -112,6 +156,7 @@ class OwnActions(private val apiOf: () -> PlayerApi?, private val repositoryOf: 
             QueueActionMode.PREFERENCE -> {
                 preference = QueueActions.initialPreferenceChoice(registration)
                 passing = QueueActions.initialPassingChoices(registration).passing
+                pairPassing = QueueActions.initialPassingChoices(registration).pairPassing
                 pairedTick = registration.alsoQueuesAtPairedMachine
                 sheet = OwnSheet.Preference
             }
@@ -206,6 +251,16 @@ fun OwnActionSheets(actions: OwnActions, view: QueueView, onLog: () -> Unit) {
                 if (sheet.detail.isNotEmpty()) SheetText(sheet.detail)
                 WaitingContent(onBackground = close)
             }
+            OwnSheet.Log -> RegistrationLogContent(
+                actions.log,
+                view.resolution.location?.registration?.displayId.orEmpty(),
+                view.machines,
+                onRetry = { actions.loadLog(view, reset = true) },
+                onMore = { actions.loadLog(view, reset = false) },
+                onBack = { actions.sheet = OwnSheet.Menu }
+            )
+            OwnSheet.Rename -> RenameContent(actions, view, registration)
+            is OwnSheet.FriendPair -> FriendPairContent(actions, view, registration, sheet.selectedId)
             is OwnSheet.Failed -> {
                 SheetTitle(sheet.title)
                 SheetNotice(sheet.text, danger = true, title = sheet.heading)
@@ -222,13 +277,24 @@ private fun MenuContent(actions: OwnActions, view: QueueView, onLog: () -> Unit,
     val location = view.resolution.location ?: return
     val registration = location.registration
     val name = registration.displayId
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        PlayerAvatarCircle(view.data.account?.profile?.profileId ?: name, name, 60)
-        Text(name, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 28.sp, modifier = Modifier.padding(top = 10.dp))
-        Row(Modifier.padding(top = 8.dp)) {
-            Pill(QueueSnapshot.preferencePillLabel(registration))
-            Spacer(Modifier.width(6.dp))
-            Pill(QueueSnapshot.registrationTypeLabel(registration))
+    // The header, with the pencil of 修改登记昵称 over its top right (mockup Q5) where offered.
+    Box(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            PlayerAvatarCircle(view.data.account?.profile?.profileId ?: name, name, 60)
+            Text(name, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 28.sp, modifier = Modifier.padding(top = 10.dp))
+            Row(Modifier.padding(top = 8.dp)) {
+                Pill(QueueSnapshot.preferencePillLabel(registration))
+                Spacer(Modifier.width(6.dp))
+                Pill(QueueSnapshot.registrationTypeLabel(registration))
+            }
+        }
+        if (QueueActions.registrationRenameOffered(view.ownRegistration, view.snapshot?.fields?.capabilities?.queueOperations)) {
+            Box(
+                Modifier.align(Alignment.TopEnd).size(44.dp).clip(CircleShape).clickable { actions.openRename(view) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(AppIcons.Pencil, contentDescription = QueueActions.RENAME_ENTRY_LABEL, tint = SystemBlue, modifier = Modifier.size(22.dp))
+            }
         }
     }
     val facts = listOf(
@@ -292,7 +358,7 @@ fun ownMenuActions(actions: OwnActions, view: QueueView): List<MenuAction> {
 }
 
 @Composable
-private fun Pill(text: String) {
+internal fun Pill(text: String) {
     Text(
         text,
         color = SecondaryText,
@@ -327,7 +393,29 @@ private fun PreferenceContent(actions: OwnActions, view: QueueView, registration
     if (text.fixedPairNote.isNotEmpty()) SheetNotice(text.fixedPairNote)
     if (text.singleMachineNote.isNotEmpty()) SheetNotice(text.singleMachineNote)
     val operations = view.snapshot?.fields?.capabilities?.queueOperations
-    val passingOffered = SoloPassCopy.terminalSupportsQueueOperation(operations, "SET_ALLOWS_PASSING") && !registration.fixedPair
+    val passingSupported = SoloPassCopy.terminalSupportsQueueOperation(operations, "SET_ALLOWS_PASSING")
+    val passingOffered = passingSupported && !registration.fixedPair
+    // A fixed pair's own box, while the pair is kept (no preference chosen), where the terminal
+    // lets a fixed pair allow passing (the website's detailPairPassingOffered).
+    val pairPassingOffered = registration.fixedPair && passingSupported && view.data.accountQueue?.queue?.fixedPairPassingSupported == true
+    if (pairPassingOffered && actions.preference == null) {
+        val pairExplanation = { countdown: Int ->
+            Explanation(SoloPassCopy.DETAILS_TITLE, SoloPassCopy.detailsBlocks(fixedPair = true).map { com.abcccc.maimaiqueue.player.DetailBlock(it) }, countdown)
+        }
+        RowGroup(top = 14.dp) {
+            TickRow(
+                actions.pairPassing,
+                SoloPassCopy.FIXED_PAIR_TICK_BOX_LABEL,
+                SoloPassCopy.FIXED_PAIR_TICK_BOX_NOTE,
+                onHelp = { actions.explanation = pairExplanation(0) }
+            ) {
+                actions.pairPassing = !actions.pairPassing
+                if (actions.pairPassing && view.data.account?.profile?.passingIntroduced != true && actions.explained.add("pair-passing")) {
+                    actions.explanation = pairExplanation(5)
+                }
+            }
+        }
+    }
     if (registration.machineCapacity > 1) {
         RowGroup(top = 14.dp) {
             RadioRow(actions.preference == PlayPreference.SOLO, PlayPreference.SOLO.label, QueueActions.preferenceDescription(PlayPreference.SOLO)) {
@@ -386,11 +474,37 @@ private fun PreferenceContent(actions: OwnActions, view: QueueView, registration
             }
         }
     }
+    // 也可以 → 与朋友共同游玩, apart from the choices above (as on the terminal).
+    if (QueueActions.friendPairOffered(registration, operations)) {
+        val entry = QueueActions.friendPairEntry(registration, QueueSnapshot.pageRegistrationsOf(view.locations))
+        SectionLabel(QueueActions.FRIEND_PAIR_SECTION_LABEL)
+        RowGroup {
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = entry.reason.isEmpty()) { actions.openFriendPair(null) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    OperationIcon.FORM_PAIR.imageVector,
+                    null,
+                    tint = if (entry.reason.isEmpty()) SystemBlue else TertiaryText,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(entry.title, color = if (entry.reason.isEmpty()) PrimaryText else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(entry.description, color = if (entry.reason.isEmpty()) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+                if (entry.reason.isEmpty()) RowChevron(20.dp)
+            }
+        }
+    }
     val commands = QueueActions.preferenceChangeCommands(
         registration,
         actions.preference,
         pairedTick = if (pairedOffered) actions.pairedTick else null,
-        passing = if (passingOffered && actions.preference == PlayPreference.SOLO) actions.passing else null
+        passing = if (passingOffered && actions.preference == PlayPreference.SOLO) actions.passing else null,
+        pairPassing = if (pairPassingOffered && actions.preference == null) actions.pairPassing else null
     )
     SheetPrimary("确认更改游玩偏好", enabled = commands.isNotEmpty(), onClick = {
         actions.submit(view, commands, text.title, "")
@@ -532,4 +646,126 @@ private fun LeaveContent(actions: OwnActions, view: QueueView, registration: Acc
         actions.submit(view, listOf(QueueCommand(confirmation.operation)), confirmation.title, "")
     })
     SheetTextButton("取消", close)
+}
+
+/** A6 修改登记昵称 (the website's RegistrationRenameForm). */
+@Composable
+private fun RenameContent(actions: OwnActions, view: QueueView, registration: AccountRegistration?) {
+    registration ?: return
+    val pageRegistrations = QueueSnapshot.pageRegistrationsOf(view.locations)
+    val taken = QueueActions.registrationNameTaken(actions.renameText, registration, pageRegistrations)
+    SheetTitle(QueueActions.RENAME_TITLE)
+    SheetText(QueueActions.RENAME_INTRO)
+    SectionLabel(QueueActions.RENAME_LABEL)
+    InputField(
+        value = actions.renameText,
+        onValueChange = {
+            actions.renameText = QueueActions.limitRegistrationName(it)
+            actions.renameError = ""
+        },
+        placeholder = QueueActions.RENAME_PLACEHOLDER,
+        error = actions.renameError.isNotEmpty() || taken,
+        autoFocus = true
+    )
+    FieldHelp(
+        actions.renameError.ifEmpty { if (taken) QueueActions.RENAME_TAKEN_HINT else QueueActions.RENAME_HINT },
+        error = actions.renameError.isNotEmpty() || taken
+    )
+    SheetPrimary(QueueActions.RENAME_SAVE, onClick = {
+        val name = actions.renameText.trim()
+        when {
+            name.isEmpty() -> actions.renameError = QueueActions.RENAME_MISSING
+            taken -> actions.renameError = QueueActions.RENAME_TAKEN
+            name == registration.displayId -> actions.sheet = OwnSheet.Menu
+            else -> actions.submit(
+                view,
+                listOf(QueueCommand(QueueOperation.RENAME_REGISTRATION, extra = mapOf("display_id" to name))),
+                QueueActions.RENAME_TITLE,
+                ""
+            )
+        }
+    })
+    SheetTextButton("取消") { actions.sheet = OwnSheet.Menu }
+}
+
+/** A2 与朋友共同游玩: 选择朋友的登记, then the confirmation (the website's FriendPairFlow.vue). */
+@Composable
+private fun FriendPairContent(actions: OwnActions, view: QueueView, registration: AccountRegistration?, selectedId: String?) {
+    registration ?: return
+    val rows = QueueActions.friendPairCandidateRows(registration, QueueSnapshot.pageRegistrationsOf(view.locations))
+    if (selectedId == null) {
+        SheetTitle(QueueActions.FRIEND_PAIR_SELECT_TITLE, OperationIcon.FORM_PAIR)
+        SheetText(QueueActions.FRIEND_PAIR_SELECT_INTRO)
+        RowGroup(top = 12.dp) {
+            rows.forEachIndexed { index, row ->
+                if (index > 0) RowDivider(74.dp)
+                FriendRegistrationRow(row.id, row.name, row.description, enabled = row.reason.isEmpty()) { actions.openFriendPair(row.id) }
+            }
+        }
+        SheetTextButton("返回") { actions.sheet = OwnSheet.Preference }
+        return
+    }
+    val row = rows.firstOrNull { it.id == selectedId }
+    val changed = row == null || row.reason.isNotEmpty()
+    val operations = view.snapshot?.fields?.capabilities?.queueOperations
+    // A new pair is asked whether it lets others pass, where the terminal lets a fixed pair allow it.
+    val passingOffered = SoloPassCopy.terminalSupportsQueueOperation(operations, "SET_ALLOWS_PASSING") &&
+        view.data.accountQueue?.queue?.fixedPairPassingSupported == true
+    SheetTitle(QueueActions.FRIEND_PAIR_ENTRY_TITLE, OperationIcon.FORM_PAIR)
+    if (changed) {
+        SheetNotice(QueueActions.FRIEND_PAIR_CHANGED, danger = true)
+        SheetTextButton("返回") { actions.openFriendPair(null) }
+        return
+    }
+    SheetText(QueueActions.FRIEND_PAIR_RULE)
+    RowGroup(top = 12.dp) { FriendRegistrationRow(row!!.id, row.name, row.description, enabled = true, onClick = null) }
+    PageNote(QueueActions.FRIEND_PAIR_NOTE)
+    if (passingOffered) {
+        RowGroup {
+            TickRow(actions.friendPairPassing, SoloPassCopy.FIXED_PAIR_TICK_BOX_LABEL, SoloPassCopy.FIXED_PAIR_TICK_BOX_NOTE) {
+                actions.friendPairPassing = !actions.friendPairPassing
+            }
+        }
+    }
+    RowGroup {
+        TickRow(actions.friendConsent, QueueActions.FRIEND_PAIR_CONSENT, null, plainTitle = true) {
+            actions.friendConsent = !actions.friendConsent
+            actions.friendReason = ""
+        }
+    }
+    if (actions.friendReason.isNotEmpty()) FieldHelp(actions.friendReason, error = true)
+    // Grey until both have agreed; a tap then says why (mockup A2).
+    Box(Modifier.fillMaxWidth()) {
+        SheetPrimary(QueueActions.FRIEND_PAIR_CONFIRM, enabled = actions.friendConsent, icon = OperationIcon.FORM_PAIR, onClick = {
+            val extra = buildMap<String, Any?> {
+                put("partner_registration_id", row!!.id)
+                // Sent, ticked or not, wherever the box was offered.
+                if (passingOffered) put("allows_passing", actions.friendPairPassing)
+            }
+            actions.submit(view, listOf(QueueCommand(QueueOperation.CREATE_FIXED_PAIR, extra = extra)), QueueActions.FRIEND_PAIR_ENTRY_TITLE, "")
+        })
+        // While grey, a layer over the button takes the tap and says why (the disabled button would swallow it).
+        if (!actions.friendConsent) {
+            Box(Modifier.matchParentSize().clickable { actions.friendReason = QueueActions.FRIEND_PAIR_CONSENT_MISSING })
+        }
+    }
+    SheetTextButton("返回") { actions.openFriendPair(null) }
+}
+
+/** A friend's registration: avatar, name and its line (mockup A2). */
+@Composable
+private fun FriendRegistrationRow(id: String, name: String, description: String, enabled: Boolean, onClick: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        PlayerAvatarCircle(id, name, 48)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, color = if (enabled) PrimaryText else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        if (onClick != null && enabled) RowChevron(20.dp)
+    }
 }

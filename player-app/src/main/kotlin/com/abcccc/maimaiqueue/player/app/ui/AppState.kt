@@ -65,6 +65,9 @@ sealed interface Screen {
 
     /** P2–P6, P8 (AppState.profilePage). */
     data object Profile : Screen
+
+    /** Q6 机厅与系统. */
+    data object VenueSystem : Screen
 }
 
 /** The sheets over the camera (design 3.7). */
@@ -170,6 +173,37 @@ class AppState(private val context: Context) {
             repository?.forgetAccount()
             repository?.refresh()
         }
+    }
+
+    // 机厅与系统 (Q6)
+    val venueSystem = VenueSystemState()
+
+    fun savedVenues(): List<SavedVenue> = graph.preferences.venues()
+
+    fun openVenueSystem() {
+        screen = Screen.VenueSystem
+        val api = api() ?: return
+        venueSystem.loading = true
+        scope.launch {
+            try {
+                venueSystem.versions = withContext(Dispatchers.IO) { api.readVersions() }
+                venueSystem.error = false
+            } catch (_: Exception) {
+                venueSystem.error = true
+            } finally {
+                venueSystem.loading = false
+            }
+        }
+    }
+
+    /** A saved venue chosen on 机厅与系统: it becomes current and 排队状态 shows it. */
+    fun switchToVenue(saved: SavedVenue) {
+        useVenue(saved)
+        venueSystem.versions = null
+        venueSystem.expanded = null
+        screen = Screen.Main
+        tab = AppTab.QUEUE
+        scope.launch { repository?.refresh() }
     }
 
     // The pages of 玩家资料's rows (P2–P6, P8)

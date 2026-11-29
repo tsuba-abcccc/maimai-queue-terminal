@@ -25,6 +25,11 @@ object AppIcons {
         )
     }
 
+    /** The pencil of 修改登记昵称 at the top right of the registration menu (mockup Q5, i-pencil). */
+    val Pencil: ImageVector by lazy {
+        strokeIcon("Pencil", OperationIconPath("M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"))
+    }
+
     /** 扫码, candidate 甲: four corners and a line. */
     val ScanTab: ImageVector by lazy {
         strokeIcon(

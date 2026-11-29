@@ -34,8 +34,18 @@ data class VenueScreenData(
     /** 登录已失效 (design 3.4): the server no longer knows the saved token. */
     val sessionExpired: Boolean = false,
     /** 新登记预计等待 by machine, as the terminal sends it in the snapshot. */
-    val newRegistrationWaits: Map<String, Int?> = emptyMap()
+    val newRegistrationWaits: Map<String, Int?> = emptyMap(),
+    /** The terminal's name as it reports it (terminal.name), for 机厅与系统; null until reported. */
+    val terminalName: String? = null
 )
+
+/** terminal.name of a raw snapshot. */
+internal fun terminalName(raw: JSONObject): String? {
+    val terminal = raw.optJSONObject("terminal") ?: return null
+    // optString gives the text “null” for a JSON null.
+    if (!terminal.has("name") || terminal.isNull("name")) return null
+    return terminal.optString("name").trim().takeIf(String::isNotEmpty)
+}
 
 /** new_registration_estimated_wait_minutes of each machine of a raw snapshot. */
 internal fun newRegistrationWaits(raw: JSONObject): Map<String, Int?> {
@@ -76,17 +86,21 @@ class VenueRepository(
         val cached = runCatching { JSONObject(cacheFile.readText()) }.getOrNull() ?: return@withContext
         val snapshot = runCatching { QueueSnapshot.read(cached, clock()) }.getOrNull() ?: return@withContext
         val waits = newRegistrationWaits(cached)
-        mutableState.update { if (it.snapshot == null) it.copy(snapshot = snapshot, newRegistrationWaits = waits) else it }
+        mutableState.update {
+            if (it.snapshot == null) it.copy(snapshot = snapshot, newRegistrationWaits = waits, terminalName = terminalName(cached)) else it
+        }
     }
 
     /** One reading of the queue and, when signed in, of the player's account and registrations. */
     suspend fun refresh() = mutex.withLock {
         withContext(Dispatchers.IO) {
             var waits: Map<String, Int?>? = null
+            var terminal: String? = null
             val queue = try {
                 val raw = api.readQueueStatus()
                 val read = withContext(Dispatchers.Default) { QueueSnapshot.read(raw, clock()) }
                 waits = newRegistrationWaits(raw)
+                terminal = terminalName(raw)
                 runCatching { cacheFile.writeText(raw.toString()) }
                 read
             } catch (_: Exception) {
@@ -120,7 +134,8 @@ class VenueRepository(
                     account = account,
                     accountQueue = accountQueue,
                     sessionExpired = expired,
-                    newRegistrationWaits = waits ?: it.newRegistrationWaits
+                    newRegistrationWaits = waits ?: it.newRegistrationWaits,
+                    terminalName = if (queue != null) terminal else it.terminalName
                 )
             }
         }

@@ -45,6 +45,10 @@ import com.abcccc.maimaiqueue.player.OnlineJoinAudience
 import com.abcccc.maimaiqueue.player.OnlineJoinStep
 import com.abcccc.maimaiqueue.player.ScanStep
 import com.abcccc.maimaiqueue.player.app.ui.BindingScreen
+import com.abcccc.maimaiqueue.player.app.ui.DetailSheet
+import com.abcccc.maimaiqueue.player.app.ui.DetailSheetView
+import com.abcccc.maimaiqueue.player.app.ui.RegistrationLogState
+import com.abcccc.maimaiqueue.player.app.ui.VenueSystemScreen
 import com.abcccc.maimaiqueue.player.app.ui.ProfilePage
 import com.abcccc.maimaiqueue.player.app.ui.ProfilePageCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.ProfilePageScreen
@@ -204,6 +208,28 @@ private fun PlayerApp(state: AppState) {
             }
         }
         Screen.Profile -> ProfileRoute(state)
+        Screen.VenueSystem -> {
+            val repository = state.repository
+            val data by (repository?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(VenueScreenData()) }).collectAsState()
+            val leave = {
+                state.screen = Screen.Main
+            }
+            BackHandler(onBack = leave)
+            VenueSystemScreen(
+                state.venueSystem,
+                data,
+                state.savedVenues(),
+                state.venue,
+                onBack = leave,
+                onSwitch = state::switchToVenue,
+                onAdd = {
+                    state.address = ""
+                    state.addressError = ""
+                    state.screen = Screen.VenueAddress
+                },
+                onRetry = state::openVenueSystem
+            )
+        }
         Screen.ProfileCreation -> {
             val creation = state.creation
             if (creation == null) {
@@ -405,6 +431,8 @@ private fun MainTabs(state: AppState) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var selectedGroupId by remember { mutableStateOf<String?>(null) }
     var joinChooserVisible by remember { mutableStateOf(false) }
+    var detailSheet by remember { mutableStateOf<DetailSheet?>(null) }
+    val detailLog = remember { RegistrationLogState() }
 
     // Read every 10 seconds while the app is in front (design 3.1); the clock of the page moves
     // with each minute only, so the page is not drawn again every second (design 10.3).
@@ -501,7 +529,7 @@ private fun MainTabs(state: AppState) {
                                 view = view,
                                 onSignIn = { state.screen = Screen.Login },
                                 onJoin = { joinChooserVisible = true },
-                                onVenue = { state.screen = Screen.VenueAddress },
+                                onVenue = state::openVenueSystem,
                                 onOwnAction = { mode -> own.open(mode, view) },
                                 onExplain = { title, reason, icon -> own.explain(title, reason, icon) },
                                 onOpenOwn = { own.sheet = OwnSheet.Menu },
@@ -510,13 +538,27 @@ private fun MainTabs(state: AppState) {
                                 onRegistration = { _, registration ->
                                     if (registration.registrationId == view.resolution.location?.registration?.registrationId) {
                                         own.sheet = OwnSheet.Menu
+                                    } else {
+                                        // Q4: another player's registration, details only.
+                                        registration.registrationId?.let { detailSheet = DetailSheet.Registration(it) }
                                     }
                                 },
-                                onMachine = { },
+                                onMachine = { machine -> detailSheet = DetailSheet.Machine(machine.id) },
                                 selectedGroupId = selectedGroupId,
                                 onSelectGroup = { selectedGroupId = it }
                             )
-                            OwnActionSheets(own, view, onLog = { })
+                            OwnActionSheets(own, view, onLog = { own.openLog(view) })
+                            detailSheet?.let { sheet ->
+                                DetailSheetView(
+                                    sheet,
+                                    view,
+                                    detailLog,
+                                    onLoadLog = { id, reset ->
+                                        scope.launch { state.api()?.let { detailLog.load(it, data.snapshot?.fields?.queueId, id, reset) } }
+                                    },
+                                    onOpen = { detailSheet = it }
+                                )
+                            }
                             if (joinChooserVisible) {
                                 JoinChooserSheet(
                                     view,
@@ -576,7 +618,7 @@ private fun MainTabs(state: AppState) {
                                 onPrivacyChange = state::setPrivacy,
                                 onChangePassword = { state.openProfilePage(ProfilePage.PASSWORD) },
                                 onSignOut = { state.signOutVisible = true },
-                                onVenue = { state.screen = Screen.VenueAddress },
+                                onVenue = state::openVenueSystem,
                                 onAppDetails = { state.openProfilePage(ProfilePage.APP_DETAILS) },
                                 onAvatar = {
                                     avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

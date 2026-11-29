@@ -181,7 +181,7 @@ private fun Chips(options: List<Pair<String, String>>, selected: String, onSelec
 }
 
 @Composable
-private fun LogEntry(event: LogEvent, machines: List<QueueMachine>, mine: Boolean) {
+internal fun LogEntry(event: LogEvent, machines: List<QueueMachine>, mine: Boolean) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             Text(event.title, color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp, modifier = Modifier.weight(1f))

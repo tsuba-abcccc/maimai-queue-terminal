@@ -357,7 +357,8 @@ private fun LookupPage(join: OnlineJoinController, callbacks: OnlineJoinCallback
             onValueChange = { typed -> join.qq = typed.filter(Char::isDigit).take(12) },
             placeholder = "输入玩家资料绑定的 QQ 号",
             error = join.state.error.isNotEmpty(),
-            keyboardType = KeyboardType.Number
+            keyboardType = KeyboardType.Number,
+            autoFocus = true
         )
         FieldHelp(join.state.error.ifEmpty { "没有找到资料时，请先在现场终端的玩家资料库中创建并绑定 QQ。" }, error = join.state.error.isNotEmpty())
         if (context != null) MachineChoices(join, context, "选择机台")

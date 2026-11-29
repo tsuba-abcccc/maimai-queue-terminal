@@ -418,12 +418,20 @@ class PlayerApi(
      * A page of the venue's log, newest first. [source] is one of the website's source filters
      * (ON_SITE_TERMINAL …) or null for all; [before] the cursor to read from, or null for the newest.
      */
-    fun readQueueLogs(queueId: String?, limit: Int, before: Long? = null, source: String? = null): JSONObject {
+    fun readQueueLogs(
+        queueId: String?,
+        limit: Int,
+        before: Long? = null,
+        source: String? = null,
+        /** One registration's log only (the website's fetchLogs). */
+        registrationId: String? = null
+    ): JSONObject {
         val query = buildList {
             if (!queueId.isNullOrEmpty()) add("queue_id=${encode(queueId)}")
             add("limit=$limit")
             if (before != null) add("before=$before")
             if (!source.isNullOrEmpty()) add("source=${encode(source)}")
+            if (!registrationId.isNullOrEmpty()) add("registration_id=${encode(registrationId)}")
         }
         return requestJson("GET", "/queue-logs?${query.joinToString("&")}", null) { status ->
             "服务器暂时无法处理请求（HTTP $status），请稍后重试。"
