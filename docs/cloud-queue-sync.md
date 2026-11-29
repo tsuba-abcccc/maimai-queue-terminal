@@ -3430,6 +3430,64 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 终端收到命令后的校验见“拉取命令”中的 `MOBILE_DEVICE_REGISTRATION`。
 
+### 现场二维码（1.1.0，方案 S7）
+
+1.1.0 的终端在首页顶栏、加入排队第 1 步（选择机台）和第 2 步的“使用移动设备登记”上显示一张每分钟更换的二维码。它不需要终端先向服务端请求会话：终端自己按分钟算出签名，服务端只在几分钟内接受，照片转发到场外很快就会失效。扫码的玩家已登录、并且有待签到的线上登记时，服务端直接为这份登记签到；其他情况开出一个移动设备登记会话，之后与“使用移动设备登记”相同。
+
+**二维码的内容。** 链接为 `QUEUE_PUBLIC_SITE_URL` 加上 `on_site=<分钟>.<签名>`，第 2 步的二维码再加 `&machine=<机台编号>`：
+
+- `<分钟>` 是服务端时钟的 Unix 秒数除以 `60` 向下取整。
+- 密钥 `key = HMAC-SHA256(同步令牌, "maimai-q/on-site-code/v1")`。终端和服务端都持有同步令牌，所以服务端不保存也不下发密钥。
+- `<签名>` 是 `HMAC-SHA256(key, "<终端 X-Device-ID>\n<分钟>\n<机台编号或空>")` 的前 `12` 个字节，按 base64url 编码为 `16` 个字符。
+- 服务端接受当前分钟之前 `3` 分钟到之后 `1` 分钟的签名。
+
+`GET /api/queue-terminal/on-site-code`
+
+终端凭同步令牌读取画二维码所需的设置，返回 `{"ok": true, "version": 1, "site_url": "<QUEUE_PUBLIC_SITE_URL 或 null>", "step_seconds": 60, "server_time": <毫秒>}`。终端用 `server_time` 与本机时钟之差换算分钟，本机时钟略有偏差也不会让二维码失效；约每 `30` 分钟重新读取一次，失败时每分钟重试。`site_url` 为 `null` 时终端不显示二维码。旧版服务端没有这个接口（`404`），终端同样不显示。
+
+快照顶层字段 `on_site_code_supported: true` 表示终端会执行由二维码证明的签到（见下）；1.1.0 起的终端总是上传它。
+
+`POST /api/queue-mobile/on-site`
+
+手机读到二维码后发送：
+
+```json
+{
+  "request_id": "99999999-aaaa-4bbb-8ccc-dddddddddddd",
+  "code": "29933044.4VNhi1iTzGFXnBk1",
+  "machine_id": "A"
+}
+```
+
+请求体只能包含这三个键，`machine_id` 只在链接带有 `machine` 时提交。`request_id` 是幂等键：相同的 `request_id` 已经开出会话时返回 `200` 和这个会话。同一地址每分钟最多 `60` 次，超过返回 `429` `RATE_LIMITED`。服务端依次检查：
+
+- 签名不是当前终端在接受范围内的分钟生成的：`410` `CODE_STALE`，`这张二维码已经更换，请扫描终端上正在显示的二维码。`
+- 还没有快照（`404`）、终端离线（`503` `TERMINAL_OFFLINE`）。
+- 请求带有本机厅的玩家账户会话（网页的 Cookie 或移动端的 `Authorization: Bearer`），并且这名玩家有一份处于等待位置、待签到的线上登记：网页需通过 CSRF 检查（移动端不需要）；终端的快照没有 `on_site_code_supported` 时返回 `409` `TERMINAL_OUTDATED`，`现场终端版本过旧，请在终端上点击“已到场”。`；这份登记已有待处理的命令时返回 `409` `PLAYER_OPERATION_PENDING`。否则服务端创建一条 `QUEUE_OPERATION` 命令并返回 `202`：
+
+```json
+{
+  "kind": "CHECK_IN",
+  "registration_id": "<登记编号>",
+  "machine_id": "A",
+  "command": {"command_id": "99999999-aaaa-4bbb-8ccc-dddddddddddd", "status": "PENDING"}
+}
+```
+
+  命令的 `payload` 为 `operation: CHECK_IN`、`operation_source: WEBSITE_REMOTE`、`on_site: true`，以及与网页端远程操作相同的预期状态字段；来自移动端时另带 `operation_client: MOBILE`。结果只有扫码的玩家本人能读取：`GET /api/queue-online/commands/<command_id>`，不带这名玩家的会话时返回 `404`。1.1.0 的终端只在 `on_site` 为 `true` 时接受来自网页端的 `CHECK_IN`，执行结果写“现场签到已完成。”，首页横幅标题为“现场签到已完成”，日志来源按 `operation_client` 记为“网页端”或“移动端”。
+
+- 其他情况开出移动设备登记会话：先做与“使用移动设备登记”相同的现场检查（与服务端同步已关闭、闭店收尾、规则不允许线上登记、登记排队未开放，均为 `409`）；带 `machine_id` 时再检查机台（`MACHINE_NOT_FOUND`、`MACHINE_STOPPED`、`MACHINE_FULL`）。返回 `201` 和 `{"kind": "JOIN", ...}`，其余字段与创建会话的响应相同，`machine_id` 在二维码没有机台时为 `null`。
+
+**不绑定机台的会话。** 首页和第 1 步的二维码开出的会话没有机台：
+
+- `GET /api/queue-mobile/sessions/<session_token>` 的 `session.machine_id`、`machine_name`、`machine_configuration` 为 `null`，手机按 `machines` 列出可以加入的机台，玩家在手机上选择。
+- 提交时必须带 `machine_id`，缺少时返回 `400` `MACHINE_REQUIRED`；服务端按所选机台重新检查并把机台记入会话。
+- 绑定机台的会话提交别的 `machine_id` 时返回 `400`，不带 `code`。
+
+**不登录时只能搜索资料。** 首页的二维码任何人都能看到，所以请求没有已登录的玩家时，读取会话的 `search_only` 为 `true`：不带 `q` 时 `profiles` 只包含 `remembered=<资料 UUID>` 指名的一份（浏览器记住的上次使用的资料），其余资料只能按 `q` 搜到。已登录时与原来相同。网页读取会话时带上账户的 Cookie。
+
+**客户端。** 网页端（`MobileRegistrationFlow.vue`）在没有机台时先显示“选择机台”一步；移动端在“确认加入排队”的“排队机台”中列出机台，默认选中第一台可以加入的机台（设计 J1-p2）。签到时两端都约每 `1.5` 秒读取一次命令结果，最多约一分钟，成功时显示“现场签到已完成 / 这份线上登记已完成现场签到。”。
+
 ### 命令回执
 
 `POST /api/queue-terminal/commands/<command_id>/result`
