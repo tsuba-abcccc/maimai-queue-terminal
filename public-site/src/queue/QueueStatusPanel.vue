@@ -240,7 +240,8 @@ const logSourceDefinitions = [
   { value: 'SYSTEM_AUTOMATIC', label: '系统自动' },
   { value: 'MOBILE_APP', label: '移动端' },
   { value: 'WEBSITE_REMOTE', label: '网页端' },
-  { value: 'MOBILE_DEVICE', label: '移动设备' }
+  { value: 'MOBILE_DEVICE', label: '移动设备' },
+  { value: 'MANAGEMENT_APP', label: '管理端' }
 ]
 
 const machines = ref(defaultMachineDefinitions.slice(0, 2).map(createEmptyMachine))

@@ -1189,7 +1189,8 @@ object QueueSnapshot {
         "SYSTEM_AUTOMATIC" to "系统自动",
         "MOBILE_APP" to "移动端",
         "WEBSITE_REMOTE" to "网页端",
-        "MOBILE_DEVICE" to "移动设备"
+        "MOBILE_DEVICE" to "移动设备",
+        "MANAGEMENT_APP" to "管理端"
     )
 
     fun operationSourceLabel(source: String): String = OPERATION_SOURCE_LABELS[source] ?: "现场终端"

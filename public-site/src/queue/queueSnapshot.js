@@ -1251,7 +1251,8 @@ export function operationSourceLabel(source) {
     // 移动端: the player app's operations, as terminals from 1.1.0 report them.
     MOBILE_APP: '移动端',
     WEBSITE_REMOTE: '网页端',
-    MOBILE_DEVICE: '移动设备'
+    MOBILE_DEVICE: '移动设备',
+    MANAGEMENT_APP: '管理端'
   }[source] || '现场终端'
 }
 
