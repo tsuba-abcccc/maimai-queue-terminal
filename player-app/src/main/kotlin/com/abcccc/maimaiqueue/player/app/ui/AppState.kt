@@ -62,6 +62,9 @@ sealed interface Screen {
 
     /** S5 (AppState.creation). */
     data object ProfileCreation : Screen
+
+    /** P2–P6, P8 (AppState.profilePage). */
+    data object Profile : Screen
 }
 
 /** The sheets over the camera (design 3.7). */
@@ -161,6 +164,122 @@ class AppState(private val context: Context) {
                 }
             } catch (error: Exception) {
                 privacyError = messageOf(error)
+            }
+            repository?.forgetAccount()
+            repository?.refresh()
+        }
+    }
+
+    // The pages of 玩家资料's rows (P2–P6, P8)
+    var profilePage by mutableStateOf<ProfileEditState?>(null)
+        private set
+    var notificationsError by mutableStateOf("")
+    /** The result banner of P1 (design 1.5), after a page saved. */
+    var profileBanner by mutableStateOf<ResultBanner?>(null)
+
+    fun openProfilePage(page: ProfilePage) {
+        notificationsError = ""
+        profilePage = ProfileEditState(page, repository?.state?.value?.account?.profile)
+        screen = Screen.Profile
+    }
+
+    fun leaveProfilePage() {
+        profilePage = null
+        screen = Screen.Main
+        tab = AppTab.PROFILE
+    }
+
+    /** 保存玩家资料 (P2, P3, 默认游玩偏好) and 修改密码 (P6), with the website's checks. */
+    fun saveProfilePage() {
+        val state = profilePage ?: return
+        val api = api() ?: return
+        val account = repository?.state?.value?.account ?: return
+        if (state.saving) return
+        state.error = ""
+        state.notice = ""
+        if (state.page == ProfilePage.PASSWORD) {
+            if (state.newPassword != state.confirmation) {
+                state.error = "两次输入的密码不一致。"
+                return
+            }
+            state.saving = true
+            scope.launch {
+                try {
+                    val message = withContext(Dispatchers.IO) {
+                        api.changePassword(state.currentPassword, state.newPassword, state.confirmation)
+                    }
+                    state.notice = message.ifEmpty { "密码已修改。" }
+                    state.currentPassword = ""
+                    state.newPassword = ""
+                    state.confirmation = ""
+                } catch (error: Exception) {
+                    state.error = messageOf(error)
+                } finally {
+                    state.saving = false
+                }
+            }
+            return
+        }
+        val changes = org.json.JSONObject()
+        when (state.page) {
+            ProfilePage.NICKNAME_GENDER -> {
+                val nickname = state.nickname.trim()
+                if (nickname.isEmpty()) {
+                    state.error = "请填写玩家昵称。"
+                    return
+                }
+                if (nickname != state.originalNickname) changes.put("nickname", nickname)
+                if (state.gender != state.originalGender) changes.put("gender", state.gender)
+            }
+            ProfilePage.QQ -> {
+                val qq = state.qq.trim()
+                if (qq != state.originalQq) {
+                    if (!Regex("^\\d{5,12}$").matches(qq)) {
+                        state.error = "请输入 5 至 12 位数字的 QQ 号。"
+                        return
+                    }
+                    if (state.currentPassword.isEmpty()) {
+                        state.error = "修改 QQ 前需要输入当前账户密码。"
+                        return
+                    }
+                    changes.put("qq_number", qq).put("current_password", state.currentPassword)
+                }
+                if (state.qqVisibility != state.originalVisibility) changes.put("qq_visibility", state.qqVisibility)
+            }
+            ProfilePage.PREFERENCE -> if (state.preference != state.originalPreference) changes.put("default_preference", state.preference)
+            else -> return
+        }
+        if (changes.length() == 0) {
+            leaveProfilePage()
+            return
+        }
+        state.saving = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { api.updateProfile(changes, account.profile.profileRevision) }
+                repository?.forgetAccount()
+                repository?.refresh()
+                leaveProfilePage()
+                // The website's sentence after saving, as a banner's title and text.
+                profileBanner = ResultBanner(BannerKind.SUCCESS, "资料已保存", "现场终端会在下一次与服务端同步后更新。")
+            } catch (error: Exception) {
+                state.error = messageOf(error)
+            } finally {
+                state.saving = false
+            }
+        }
+    }
+
+    /** A switch of P4, saved at once; it springs back with the reason when the save fails. */
+    fun setNotification(field: String, value: Boolean) {
+        val api = api() ?: return
+        val account = repository?.state?.value?.account ?: return
+        notificationsError = ""
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { api.updateProfile(org.json.JSONObject().put(field, value), account.profile.profileRevision) }
+            } catch (error: Exception) {
+                notificationsError = messageOf(error)
             }
             repository?.forgetAccount()
             repository?.refresh()

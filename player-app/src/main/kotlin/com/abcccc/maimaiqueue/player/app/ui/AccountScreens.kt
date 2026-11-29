@@ -314,9 +314,14 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
 
 /** The gender of the mockup's S5: three cells side by side, with the round mark and the symbol. */
 @Composable
-private fun GenderCells(selected: String, onSelect: (String) -> Unit) {
+internal fun GenderCells(selected: String, onSelect: (String) -> Unit) =
+    ChoiceCells(listOf("MALE" to "男", "FEMALE" to "女", "UNDISCLOSED" to "不愿透露"), selected, onSelect, marks = true)
+
+/** Choices side by side (.cells): the round mark, the name, and for genders the symbol. */
+@Composable
+internal fun ChoiceCells(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit, marks: Boolean = false) {
     Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("MALE", "FEMALE", "UNDISCLOSED").forEach { value ->
+        options.forEach { (value, label) ->
             val on = value == selected
             val shape = RoundedCornerShape(12.dp)
             Row(
@@ -334,8 +339,8 @@ private fun GenderCells(selected: String, onSelect: (String) -> Unit) {
                     if (on) Box(Modifier.size(9.dp).clip(CircleShape).background(SystemBlue))
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(genderWord(value), color = PrimaryText, fontSize = 15.sp, maxLines = 1)
-                genderMark(value)?.let { (mark, color) ->
+                Text(label, color = PrimaryText, fontSize = 15.sp, maxLines = 1)
+                (if (marks) genderMark(value) else null)?.let { (mark, color) ->
                     Text(mark, color = color, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 3.dp))
                 }
             }

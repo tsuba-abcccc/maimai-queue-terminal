@@ -63,9 +63,12 @@ fun ProfileTab(
     remindersError: String,
     privacyError: String,
     updateAvailable: Boolean,
-    callbacks: ProfileCallbacks
+    callbacks: ProfileCallbacks,
+    banner: ResultBanner? = null,
+    onCloseBanner: () -> Unit = {}
 ) {
     TabPageHeader("玩家资料")
+    if (banner != null) ResultBannerView(banner, onCloseBanner)
     if (account == null) {
         RowGroup(top = 12.dp) {
             DetailRow("登录玩家资料", "", onClick = callbacks.onSignIn)

@@ -45,6 +45,11 @@ import com.abcccc.maimaiqueue.player.OnlineJoinAudience
 import com.abcccc.maimaiqueue.player.OnlineJoinStep
 import com.abcccc.maimaiqueue.player.ScanStep
 import com.abcccc.maimaiqueue.player.app.ui.BindingScreen
+import com.abcccc.maimaiqueue.player.app.ui.ProfilePage
+import com.abcccc.maimaiqueue.player.app.ui.ProfilePageCallbacks
+import com.abcccc.maimaiqueue.player.app.ui.ProfilePageScreen
+import com.abcccc.maimaiqueue.player.app.ui.ProfileRow
+import com.abcccc.maimaiqueue.player.app.update.AppUpdater
 import com.abcccc.maimaiqueue.player.app.ui.CreationCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.CreationScreen
 import com.abcccc.maimaiqueue.player.app.ui.OnlineJoinCallbacks
@@ -198,6 +203,7 @@ private fun PlayerApp(state: AppState) {
                 BindingScreen(binding, state.signedInNickname(), onBack = state::leaveAccountFlow, onSubmit = state::submitBinding)
             }
         }
+        Screen.Profile -> ProfileRoute(state)
         Screen.ProfileCreation -> {
             val creation = state.creation
             if (creation == null) {
@@ -211,6 +217,68 @@ private fun PlayerApp(state: AppState) {
             }
         }
         Screen.Main -> MainTabs(state)
+    }
+}
+
+/** P2–P6 and P8 over the current account. */
+@Composable
+private fun ProfileRoute(state: AppState) {
+    val page = state.profilePage
+    if (page == null) {
+        LaunchedEffect(Unit) { state.screen = Screen.Main }
+        return
+    }
+    val context = LocalContext.current
+    val repository = state.repository
+    val data by (repository?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(VenueScreenData()) }).collectAsState()
+    // The permission and the battery setting are read again whenever the page comes back from the settings.
+    var resumed by remember { mutableLongStateOf(0L) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { resumed = System.nanoTime() }
+    }
+    val notificationsAllowed = remember(resumed) { ReminderService.canNotify(context) }
+    val backgroundAllowed = remember(resumed) {
+        (context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager)
+            .isIgnoringBatteryOptimizations(context.packageName)
+    }
+    state.venue?.origin?.let(AppUpdater::bind)
+    BackHandler(onBack = state::leaveProfilePage)
+    ProfilePageScreen(
+        page,
+        data.account?.profile,
+        state.venue?.name.orEmpty(),
+        state.notificationsError,
+        state.remindersEnabled,
+        state.remindersError,
+        notificationsAllowed,
+        backgroundAllowed,
+        ProfilePageCallbacks(
+            onBack = state::leaveProfilePage,
+            onSave = state::saveProfilePage,
+            onNotification = state::setNotification,
+            onReminders = { enabled -> state.setReminders(enabled, ReminderService.canNotify(context)) },
+            onSystemSettings = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    )
+                }
+            },
+            onBackgroundExplanation = { state.backgroundExplanationVisible = true },
+            onUpdate = { state.api()?.let { AppUpdater.act(context, it) } }
+        )
+    )
+    if (state.backgroundExplanationVisible) {
+        BackgroundRunningSheet(
+            onSettings = {
+                state.backgroundExplanationVisible = false
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                }
+            },
+            onClose = { state.backgroundExplanationVisible = false }
+        )
     }
 }
 
@@ -370,6 +438,8 @@ private fun MainTabs(state: AppState) {
     }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         state.setReminders(true, granted)
+        // Refused: P5 shows the permission and leads to the system settings.
+        if (!granted) state.openProfilePage(ProfilePage.REMINDERS)
     }
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -480,22 +550,34 @@ private fun MainTabs(state: AppState) {
                             remindersEnabled = state.remindersEnabled,
                             remindersError = state.remindersError,
                             privacyError = state.privacyError,
-                            updateAvailable = false,
+                            updateAvailable = AppUpdater.update != null && AppUpdater.apk == null,
+                            banner = state.profileBanner,
+                            onCloseBanner = { state.profileBanner = null },
                             callbacks = ProfileCallbacks(
                                 onSignIn = { state.screen = Screen.Login },
-                                onEditRow = { },
+                                onEditRow = { row ->
+                                    state.openProfilePage(
+                                        when (row) {
+                                            ProfileRow.NICKNAME_GENDER -> ProfilePage.NICKNAME_GENDER
+                                            ProfileRow.QQ -> ProfilePage.QQ
+                                            ProfileRow.DEFAULT_PREFERENCE -> ProfilePage.PREFERENCE
+                                            ProfileRow.NOTIFICATIONS -> ProfilePage.NOTIFICATIONS
+                                        }
+                                    )
+                                },
                                 onRemindersChange = { enabled ->
                                     if (enabled && !ReminderService.canNotify(context) && android.os.Build.VERSION.SDK_INT >= 33) {
                                         notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                     } else {
                                         state.setReminders(enabled, ReminderService.canNotify(context))
+                                        if (enabled && !ReminderService.canNotify(context)) state.openProfilePage(ProfilePage.REMINDERS)
                                     }
                                 },
                                 onPrivacyChange = state::setPrivacy,
-                                onChangePassword = { },
+                                onChangePassword = { state.openProfilePage(ProfilePage.PASSWORD) },
                                 onSignOut = { state.signOutVisible = true },
                                 onVenue = { state.screen = Screen.VenueAddress },
-                                onAppDetails = { },
+                                onAppDetails = { state.openProfilePage(ProfilePage.APP_DETAILS) },
                                 onAvatar = {
                                     avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 }
