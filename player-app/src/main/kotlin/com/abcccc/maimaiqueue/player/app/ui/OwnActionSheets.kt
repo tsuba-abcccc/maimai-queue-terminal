@@ -1,0 +1,501 @@
+package com.abcccc.maimaiqueue.player.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.abcccc.maimaiqueue.CardBackground
+import com.abcccc.maimaiqueue.FaintMarkColor
+import com.abcccc.maimaiqueue.MenuAction
+import com.abcccc.maimaiqueue.NeutralBadgeBackground
+import com.abcccc.maimaiqueue.OperationCircleRow
+import com.abcccc.maimaiqueue.OperationIcon
+import com.abcccc.maimaiqueue.PageBackground
+import com.abcccc.maimaiqueue.PrimaryText
+import com.abcccc.maimaiqueue.SecondaryText
+import com.abcccc.maimaiqueue.Separator
+import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.TertiaryText
+import com.abcccc.maimaiqueue.Text
+import com.abcccc.maimaiqueue.player.AccountRegistration
+import com.abcccc.maimaiqueue.player.PairedQueueCopy
+import com.abcccc.maimaiqueue.player.PlayPreference
+import com.abcccc.maimaiqueue.player.PlayerApi
+import com.abcccc.maimaiqueue.player.QueueActionMode
+import com.abcccc.maimaiqueue.player.QueueActions
+import com.abcccc.maimaiqueue.player.QueueCommand
+import com.abcccc.maimaiqueue.player.QueueCommandOutcome
+import com.abcccc.maimaiqueue.player.QueueCommandRunner
+import com.abcccc.maimaiqueue.player.QueueOperation
+import com.abcccc.maimaiqueue.player.QueueSnapshot
+import com.abcccc.maimaiqueue.player.RemoteMachine
+import com.abcccc.maimaiqueue.player.SoloPassCopy
+import com.abcccc.maimaiqueue.player.app.data.VenueRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// 本人的登记 (design 2.3, mockup Q5, A1, A3–A5, A8, A8-b, A9): the menu and the sheets of its
+// operations, with the website's rules and sentences (QueueActions), sending the commands as the
+// website does (QueueCommandRunner).
+
+sealed interface OwnSheet {
+    data object Menu : OwnSheet
+    data object Preference : OwnSheet
+    /** [targetId] null: 选择要转至的机台 first. */
+    data class Transfer(val targetId: String?) : OwnSheet
+    data object PostponeChoices : OwnSheet
+    data class PostponeConfirm(val mode: QueueActionMode) : OwnSheet
+    data object Leave : OwnSheet
+    data class Explain(val title: String, val reason: String, val icon: OperationIcon?) : OwnSheet
+    data class Waiting(val title: String, val detail: String) : OwnSheet
+    data class Failed(val title: String, val heading: String, val text: String) : OwnSheet
+}
+
+/** The open sheet of one's own registration, the result banner, and the commands in flight. */
+class OwnActions(private val apiOf: () -> PlayerApi?, private val repositoryOf: () -> VenueRepository?) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var sheet by mutableStateOf<OwnSheet?>(null)
+    var banner by mutableStateOf<ResultBanner?>(null)
+    /** The sheet the waiting replaced, for 返回 after a refusal. */
+    private var runner: QueueCommandRunner? = null
+    private var runnerApi: PlayerApi? = null
+
+    // 更改游玩偏好
+    var preference by mutableStateOf<PlayPreference?>(null)
+    var passing by mutableStateOf(false)
+    var pairedTick by mutableStateOf(false)
+
+    val running: Boolean get() = runner?.isRunning == true
+
+    /** Opens what [mode] leads to; the cancels are sent at once, without a confirmation (design 2.3). */
+    fun open(mode: QueueActionMode, view: QueueView) {
+        val registration = view.ownRegistration ?: return
+        when (mode) {
+            QueueActionMode.POSTPONE -> sheet = OwnSheet.PostponeChoices
+            QueueActionMode.LEAVE -> sheet = OwnSheet.Leave
+            QueueActionMode.TRANSFER -> {
+                val others = otherMachines(view)
+                sheet = OwnSheet.Transfer(if (others.size == 1) others[0].id else null)
+            }
+            QueueActionMode.PREFERENCE -> {
+                preference = QueueActions.initialPreferenceChoice(registration)
+                passing = QueueActions.initialPassingChoices(registration).passing
+                pairedTick = registration.alsoQueuesAtPairedMachine
+                sheet = OwnSheet.Preference
+            }
+            QueueActionMode.CANCEL_DEFER -> submit(view, listOf(QueueCommand(QueueOperation.CANCEL_DEFER_ONE_ROUND)), "取消暂缓一次", "")
+            QueueActionMode.CANCEL_SKIP_ONE_TURN -> submit(view, listOf(QueueCommand(QueueOperation.CANCEL_SKIP_ONE_TURN)), "取消轮空一次", "")
+            QueueActionMode.CANCEL_TEMPORARY_LEAVE -> submit(view, listOf(QueueCommand(QueueOperation.CANCEL_TEMPORARY_LEAVE)), "取消暂时离开", "")
+            else -> Unit
+        }
+    }
+
+    fun explain(title: String, reason: String, icon: OperationIcon?) {
+        sheet = OwnSheet.Explain(title, reason, icon)
+    }
+
+    fun otherMachines(view: QueueView): List<RemoteMachine> {
+        val registration = view.ownRegistration
+        return view.data.accountQueue?.queue?.machines.orEmpty().filter { it.id != registration?.machineId }
+    }
+
+    /** Sends [commands] and waits for the terminal (A8); the result closes the sheet with a banner or says why not. */
+    fun submit(view: QueueView, commands: List<QueueCommand>, title: String, detail: String) {
+        val api = apiOf() ?: return
+        val registration = view.ownRegistration ?: return
+        if (commands.isEmpty() || running) return
+        if (runnerApi !== api) {
+            runner = QueueCommandRunner(api)
+            runnerApi = api
+        }
+        val commandRunner = runner ?: return
+        sheet = OwnSheet.Waiting(title, detail)
+        val pairedName = view.data.accountQueue?.queue?.machines?.firstOrNull { it.id == registration.pairedMachineId }?.name
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                commandRunner.run(
+                    source = "own",
+                    registration = registration,
+                    state = view.data.accountQueue,
+                    commands = commands,
+                    pairedMachineName = pairedName,
+                    queueOperations = view.snapshot?.fields?.capabilities?.queueOperations
+                )
+            }
+            repositoryOf()?.refresh()
+            show(outcome, title)
+        }
+    }
+
+    private fun show(outcome: QueueCommandOutcome?, title: String) {
+        if (outcome == null) {
+            sheet = null
+            return
+        }
+        when (outcome.kind) {
+            QueueCommandOutcome.Kind.SUCCESS -> {
+                if (sheet is OwnSheet.Waiting) sheet = null
+                banner = ResultBanner(BannerKind.SUCCESS, outcome.title, outcome.notice.ifEmpty { "现场终端已完成这次操作。" })
+            }
+            QueueCommandOutcome.Kind.PENDING -> {
+                if (sheet is OwnSheet.Waiting) sheet = null
+                banner = ResultBanner(BannerKind.RUNNING, outcome.title, outcome.error.ifEmpty { outcome.notice })
+            }
+            else -> {
+                val failed = OwnSheet.Failed(title, outcome.title, outcome.error)
+                if (sheet is OwnSheet.Waiting) sheet = failed else banner = ResultBanner(BannerKind.FAILURE, outcome.title, outcome.error)
+            }
+        }
+    }
+}
+
+/** Every sheet of one's own registration, over 排队状态. */
+@Composable
+fun OwnActionSheets(actions: OwnActions, view: QueueView, onLog: () -> Unit) {
+    val sheet = actions.sheet ?: return
+    val registration = view.ownRegistration
+    val close = { actions.sheet = null }
+    val waiting = sheet is OwnSheet.Waiting
+    AppSheet(onDismiss = close, dismissible = !waiting) {
+        when (sheet) {
+            OwnSheet.Menu -> MenuContent(actions, view, onLog, close)
+            OwnSheet.Preference -> PreferenceContent(actions, view, registration, close)
+            is OwnSheet.Transfer -> TransferContent(actions, view, registration, sheet.targetId, close)
+            OwnSheet.PostponeChoices -> PostponeChoicesContent(actions, view, registration, close)
+            is OwnSheet.PostponeConfirm -> PostponeConfirmContent(actions, view, registration, sheet.mode)
+            OwnSheet.Leave -> LeaveContent(actions, view, registration, close)
+            is OwnSheet.Explain -> {
+                SheetTitle(sheet.title, sheet.icon)
+                SheetText(sheet.reason)
+                SheetPrimary("我知道了", onClick = close)
+            }
+            is OwnSheet.Waiting -> {
+                SheetTitle(sheet.title)
+                if (sheet.detail.isNotEmpty()) SheetText(sheet.detail)
+                WaitingContent(onBackground = close)
+            }
+            is OwnSheet.Failed -> {
+                SheetTitle(sheet.title)
+                SheetNotice(sheet.text, danger = true, title = sheet.heading)
+                SheetPrimary("返回", onClick = { actions.sheet = OwnSheet.Menu })
+            }
+        }
+    }
+}
+
+/** Q5: the registration as the terminal's menu shows it, and its round buttons with names. */
+@Composable
+private fun MenuContent(actions: OwnActions, view: QueueView, onLog: () -> Unit, close: () -> Unit) {
+    val location = view.resolution.location ?: return
+    val registration = location.registration
+    val name = registration.displayId
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        PlayerAvatarCircle(view.data.account?.profile?.profileId ?: name, name, 60)
+        Text(name, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 28.sp, modifier = Modifier.padding(top = 10.dp))
+        Row(Modifier.padding(top = 8.dp)) {
+            Pill(QueueSnapshot.preferencePillLabel(registration))
+            Spacer(Modifier.width(6.dp))
+            Pill(QueueSnapshot.registrationTypeLabel(registration))
+        }
+    }
+    val facts = listOf(
+        QueueSnapshot.registrationTimeText(registration.createdAt, "尚无记录", view.nowMillis).let { "${it}创建" },
+        QueueSnapshot.registrationTimeText(registration.lastPlayedAt, "尚未游玩", view.nowMillis),
+        view.selfState?.let { QueueSnapshot.selfStatusTitle(it) }
+    ).filterNotNull().joinToString("·")
+    Row(Modifier.padding(top = 12.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(facts, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Row(Modifier.clickable(onClick = onLog), verticalAlignment = Alignment.CenterVertically) {
+            Icon(OperationIcon.LOG.imageVector, null, tint = SystemBlue, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("查看日志", color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+    Spacer(Modifier.height(18.dp))
+    OperationCircleRow(ownMenuActions(actions, view))
+    SheetTextButton("关闭", close)
+}
+
+/** The round buttons of the menu, with the same rules as the card's (design 2.3). */
+fun ownMenuActions(actions: OwnActions, view: QueueView): List<MenuAction> {
+    val location = view.resolution.location ?: return emptyList()
+    val registration = view.ownRegistration
+    val state = view.state ?: return emptyList()
+    val context = view.data.accountQueue?.queue
+    val terminalOnline = state.terminalOnline && (context?.terminalOnline ?: true)
+    val operations = view.snapshot?.fields?.capabilities?.queueOperations
+    val others = actions.otherMachines(view)
+    fun reason(mode: QueueActionMode): String = when {
+        view.resolution.ambiguous -> "当前账户关联到多份登记，网页不会自动选择其中一份。请在现场终端处理。"
+        else -> QueueActions.unavailableReason(terminalOnline, context?.remoteActions ?: false, registration, mode, operations)
+            .ifEmpty { if (mode == QueueActionMode.TRANSFER) QueueActions.transferEntryUnavailableReason(registration, others) else "" }
+    }
+    val playing = location.kind == com.abcccc.maimaiqueue.player.RegistrationPlace.PLAYING
+    val pending = location.registration.onlineRegistrationPendingCheckIn
+    val third = when {
+        location.registration.deferredOnce -> QueueActionMode.CANCEL_DEFER to "取消暂缓一次"
+        location.registration.skipsOneTurn -> QueueActionMode.CANCEL_SKIP_ONE_TURN to "取消轮空一次"
+        location.registration.temporarilyAway -> QueueActionMode.CANCEL_TEMPORARY_LEAVE to "取消暂时离开"
+        else -> QueueActionMode.POSTPONE to "延后这份登记"
+    }
+    val entries = buildList {
+        if (!pending) add(Triple(QueueActionMode.PREFERENCE, "更改游玩偏好", OperationIcon.CHANGE_PREFERENCE))
+        if (!pending && !playing) add(Triple(QueueActionMode.TRANSFER, QueueActions.transferEntryLabel(others), OperationIcon.TRANSFER))
+        if (!pending && !playing) add(Triple(third.first, third.second, OperationIcon.POSTPONE))
+        add(Triple(QueueActionMode.LEAVE, "退出排队", OperationIcon.LEAVE_QUEUE))
+    }
+    return entries.map { (mode, title, icon) ->
+        val why = reason(mode)
+        MenuAction(
+            title = title,
+            description = why,
+            onClick = { if (why.isEmpty()) actions.open(mode, view) },
+            destructive = mode == QueueActionMode.LEAVE,
+            enabled = why.isEmpty(),
+            icon = icon
+        )
+    }
+}
+
+@Composable
+private fun Pill(text: String) {
+    Text(
+        text,
+        color = SecondaryText,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        lineHeight = 16.sp,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(NeutralBadgeBackground).padding(horizontal = 9.dp, vertical = 4.dp)
+    )
+}
+
+/** A player's avatar as the terminal draws it without a picture: the first character on one of six colours. */
+@Composable
+fun PlayerAvatarCircle(seed: String, nickname: String, size: Int) {
+    val colors = listOf(
+        Color(0xFF2F6B9A), Color(0xFF3B7D5C), Color(0xFF8B5E83),
+        Color(0xFFA05A4A), Color(0xFF58677C), Color(0xFF8A6A24)
+    )
+    val color = colors[(seed.hashCode() and Int.MAX_VALUE) % colors.size]
+    val initial = nickname.codePoints().findFirst().let { if (it.isPresent) String(Character.toChars(it.asInt)) else "" }
+    Box(Modifier.size(size.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        Text(initial, color = Color.White, fontSize = (size * .4f).sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** A1 更改游玩偏好. */
+@Composable
+private fun PreferenceContent(actions: OwnActions, view: QueueView, registration: AccountRegistration?, close: () -> Unit) {
+    registration ?: return
+    val text = QueueActions.preferenceChooserText(registration)
+    SheetTitle(text.title, OperationIcon.CHANGE_PREFERENCE)
+    SheetText(text.intro)
+    if (text.fixedPairNote.isNotEmpty()) SheetNotice(text.fixedPairNote)
+    if (text.singleMachineNote.isNotEmpty()) SheetNotice(text.singleMachineNote)
+    val operations = view.snapshot?.fields?.capabilities?.queueOperations
+    val passingOffered = SoloPassCopy.terminalSupportsQueueOperation(operations, "SET_ALLOWS_PASSING") && !registration.fixedPair
+    if (registration.machineCapacity > 1) {
+        RowGroup(top = 14.dp) {
+            RadioRow(actions.preference == PlayPreference.SOLO, PlayPreference.SOLO.label, QueueActions.preferenceDescription(PlayPreference.SOLO)) {
+                actions.preference = PlayPreference.SOLO
+            }
+            if (actions.preference == PlayPreference.SOLO && passingOffered) {
+                TickRow(actions.passing, SoloPassCopy.SOLO_TICK_BOX_LABEL, SoloPassCopy.SOLO_TICK_BOX_NOTE) {
+                    actions.passing = !actions.passing
+                }
+            }
+            RowDivider(48.dp)
+            RadioRow(actions.preference == PlayPreference.OPEN_TO_JOIN, PlayPreference.OPEN_TO_JOIN.label, QueueActions.preferenceDescription(PlayPreference.OPEN_TO_JOIN)) {
+                actions.preference = PlayPreference.OPEN_TO_JOIN
+            }
+        }
+    }
+    val pairedName = view.data.accountQueue?.queue?.machines?.firstOrNull { it.id == registration.pairedMachineId }?.name
+    val pairedOffered = pairedName != null && SoloPassCopy.terminalSupportsQueueOperation(operations, "SET_PAIRED_MACHINE_QUEUEING")
+    if (pairedOffered) {
+        RowGroup {
+            TickRow(
+                actions.pairedTick,
+                PairedQueueCopy.tickBoxLabel(pairedName!!),
+                PairedQueueCopy.TICK_BOX_NOTE,
+                enabled = !registration.fixedPair
+            ) { actions.pairedTick = !actions.pairedTick }
+        }
+    }
+    val commands = QueueActions.preferenceChangeCommands(
+        registration,
+        actions.preference,
+        pairedTick = if (pairedOffered) actions.pairedTick else null,
+        passing = if (passingOffered && actions.preference == PlayPreference.SOLO) actions.passing else null
+    )
+    SheetPrimary("确认更改游玩偏好", enabled = commands.isNotEmpty(), onClick = {
+        actions.submit(view, commands, text.title, "")
+    })
+    SheetTextButton("取消", close)
+}
+
+/** A3 转至: 选择要转至的机台, then 转至 机台 B？ */
+@Composable
+private fun TransferContent(actions: OwnActions, view: QueueView, registration: AccountRegistration?, targetId: String?, close: () -> Unit) {
+    registration ?: return
+    val others = actions.otherMachines(view)
+    if (targetId == null) {
+        SheetTitle("选择要转至的机台", OperationIcon.TRANSFER)
+        RowGroup(top = 14.dp) {
+            QueueActions.transferChooserRows(registration, others, QueueSnapshot.waitingPositionCounts(view.machines)).forEachIndexed { index, row ->
+                if (index > 0) RowDivider()
+                MachineChoiceRow(row.name, row.reason.ifEmpty { row.description }, row.wait, enabled = row.reason.isEmpty()) {
+                    actions.sheet = OwnSheet.Transfer(row.id)
+                }
+            }
+        }
+        SheetTextButton("取消", close)
+        return
+    }
+    val target = others.firstOrNull { it.id == targetId } ?: return
+    val confirmation = QueueActions.transferConfirmation(registration, target) ?: return
+    SheetTitle(confirmation.title, OperationIcon.TRANSFER)
+    confirmation.details.forEach { SheetText(it) }
+    SheetNotice(confirmation.warning, danger = true)
+    RowGroup(top = 12.dp) {
+        MachineChoiceRow(
+            target.name,
+            com.abcccc.maimaiqueue.player.WaitEstimateCopy.machineQueueSummary(
+                target.registrationCount,
+                QueueSnapshot.waitingPositionCounts(view.machines)[target.id],
+                "当前没有登记，可以直接开始。"
+            ),
+            com.abcccc.maimaiqueue.player.WaitEstimateCopy.newRegistrationWaitText(target.estimatedWaitMinutes),
+            enabled = true,
+            waitLabel = "转入后预计等待",
+            onClick = null
+        )
+    }
+    SheetPrimary(confirmation.confirm, icon = OperationIcon.TRANSFER, onClick = {
+        actions.submit(view, listOf(QueueCommand(QueueOperation.TRANSFER_MACHINE, mapOf("target_machine_id" to target.id))), confirmation.title, "")
+    })
+    SheetTextButton("取消", close)
+}
+
+@Composable
+private fun MachineChoiceRow(name: String, description: String, wait: String, enabled: Boolean, waitLabel: String = "新登记预计等待", onClick: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name, color = if (enabled) PrimaryText else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+            Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (enabled && wait.isNotEmpty()) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(waitLabel, color = TertiaryText, fontSize = 12.sp, lineHeight = 16.sp)
+                Text(wait, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+            }
+        }
+        if (onClick != null) RowChevron(20.dp)
+    }
+}
+
+/** A4 延后这份登记: the three cards one above the other (design 2.3). */
+@Composable
+private fun PostponeChoicesContent(actions: OwnActions, view: QueueView, registration: AccountRegistration?, close: () -> Unit) {
+    registration ?: return
+    val heading = QueueActions.postponeChooserHeading(registration)
+    SheetTitle(heading.title, OperationIcon.POSTPONE)
+    SheetText(heading.intro)
+    val context = view.data.accountQueue?.queue
+    val operations = view.snapshot?.fields?.capabilities?.queueOperations
+    val terminalOnline = view.state?.terminalOnline == true && (context?.terminalOnline ?: true)
+    QueueActions.postponeChoiceCards(context?.rules) { mode ->
+        QueueActions.unavailableReason(terminalOnline, context?.remoteActions ?: false, registration, mode, operations)
+    }.forEach { card ->
+        val enabled = card.reason.isEmpty()
+        Column(
+            Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(if (enabled) CardBackground else PageBackground)
+                .border(1.dp, Separator, RoundedCornerShape(14.dp))
+                .clickable(enabled = enabled) { actions.sheet = OwnSheet.PostponeConfirm(card.mode) }
+                .padding(horizontal = 14.dp, vertical = 11.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(card.title, color = if (enabled) PrimaryText else TertiaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, modifier = Modifier.weight(1f))
+                if (enabled) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = FaintMarkColor, modifier = Modifier.size(20.dp))
+            }
+            Text(
+                if (enabled) card.summary else card.reason,
+                color = if (enabled) com.abcccc.maimaiqueue.AbsenceStatusColor else TertiaryText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            card.facts.forEach { (label, fact) ->
+                Row(Modifier.padding(top = 3.dp)) {
+                    Text(label, color = TertiaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.width(48.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(fact, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+    SheetTextButton("取消", close)
+}
+
+/** A4-b: 确认暂缓一次？ and the like; 返回 goes back to the cards. */
+@Composable
+private fun PostponeConfirmContent(actions: OwnActions, view: QueueView, registration: AccountRegistration?, mode: QueueActionMode) {
+    val confirmation = QueueActions.postponeConfirmation(registration, mode) ?: return
+    SheetTitle(confirmation.title)
+    SheetText(confirmation.detail)
+    if (confirmation.limitNotice.isNotEmpty()) SheetNotice(confirmation.limitNotice, danger = true)
+    SheetNotice(confirmation.note)
+    SheetPrimary(confirmation.confirm, onClick = {
+        actions.submit(view, listOf(QueueCommand(confirmation.operation)), confirmation.title, confirmation.detail)
+    })
+    SheetTextButton("返回") { actions.sheet = OwnSheet.PostponeChoices }
+}
+
+/** A5 退出排队？ */
+@Composable
+private fun LeaveContent(actions: OwnActions, view: QueueView, registration: AccountRegistration?, close: () -> Unit) {
+    val confirmation = QueueActions.leaveConfirmation(registration) ?: return
+    SheetTitle(confirmation.title, OperationIcon.LEAVE_QUEUE)
+    SheetText(confirmation.detail)
+    if (confirmation.note.isNotEmpty()) SheetNotice(confirmation.note)
+    SheetPrimary(confirmation.confirm, danger = true, icon = OperationIcon.LEAVE_QUEUE, onClick = {
+        actions.submit(view, listOf(QueueCommand(confirmation.operation)), confirmation.title, "")
+    })
+    SheetTextButton("取消", close)
+}

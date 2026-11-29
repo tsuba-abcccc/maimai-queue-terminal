@@ -66,7 +66,6 @@ import com.abcccc.maimaiqueue.player.RegistrationPlace
 import com.abcccc.maimaiqueue.player.SelfState
 import com.abcccc.maimaiqueue.player.WaitEstimateCopy
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
-import com.abcccc.maimaiqueue.showDisabledActionReason
 
 // 排队状态 (design 2.2 and 4.1–4.2, mockup Q1–Q1-g). Every word comes from the website's queue page
 // through QueueSnapshot (queueSnapshot.js) or QueueActions (queueActionAvailability.js).
@@ -117,7 +116,10 @@ fun QueueStatusTab(
     onJoin: () -> Unit,
     onVenue: () -> Unit,
     onOwnAction: (QueueActionMode) -> Unit,
+    onExplain: (String, String, OperationIcon) -> Unit,
     onOpenOwn: () -> Unit,
+    banner: ResultBanner?,
+    onCloseBanner: () -> Unit,
     onRegistration: (QueueMachine, QueueRegistration) -> Unit,
     onMachine: (QueueMachine) -> Unit,
     selectedGroupId: String?,
@@ -143,6 +145,7 @@ fun QueueStatusTab(
         lineHeight = 18.sp,
         modifier = Modifier.padding(top = 1.dp)
     )
+    if (banner != null) ResultBannerView(banner, onCloseBanner)
     val availability = state?.let(QueueSnapshot::availability)
     if (availability != null && (availability.tone == "offline" || view.data.loadError)) {
         NoticeBox(availability.label, "连接中断，当前显示上次同步结果", NoticeTone.WARNING)
@@ -151,7 +154,7 @@ fun QueueStatusTab(
         ClosedQueueNotice(state)
         return
     }
-    MyQueueCard(view, onSignIn, onOwnAction, onOpenOwn)
+    MyQueueCard(view, onSignIn, onOwnAction, onExplain, onOpenOwn)
     val groups = snapshot.layout.groups
     val activeGroup = groups.firstOrNull { it.id == selectedGroupId } ?: groups.firstOrNull { group ->
         view.resolution.location?.machine?.groupId == group.id
@@ -193,6 +196,7 @@ private fun MyQueueCard(
     view: QueueView,
     onSignIn: () -> Unit,
     onOwnAction: (QueueActionMode) -> Unit,
+    onExplain: (String, String, OperationIcon) -> Unit,
     onOpenOwn: () -> Unit
 ) {
     if (!view.signedIn || view.data.sessionExpired) {
@@ -278,13 +282,13 @@ private fun MyQueueCard(
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
             )
         }
-        if (location != null) OwnActions(view, onOwnAction)
+        if (location != null) OwnActionCircles(view, onOwnAction, onExplain)
     }
 }
 
 /** The four round buttons of 我的排队 (design 2.3), as the registration menu's. */
 @Composable
-private fun OwnActions(view: QueueView, onOwnAction: (QueueActionMode) -> Unit) {
+private fun OwnActionCircles(view: QueueView, onOwnAction: (QueueActionMode) -> Unit, onExplain: (String, String, OperationIcon) -> Unit) {
     val registration = view.ownRegistration
     val location = view.resolution.location ?: return
     val state = view.state ?: return
@@ -329,7 +333,7 @@ private fun OwnActions(view: QueueView, onOwnAction: (QueueActionMode) -> Unit) 
                     red = mode == QueueActionMode.LEAVE,
                     modifier = Modifier.width(buttonWidth)
                 ) {
-                    if (why.isEmpty()) onOwnAction(mode) else showDisabledActionReason(ctx, label, why)
+                    if (why.isEmpty()) onOwnAction(mode) else onExplain(label, why, icon)
                 }
             }
         }

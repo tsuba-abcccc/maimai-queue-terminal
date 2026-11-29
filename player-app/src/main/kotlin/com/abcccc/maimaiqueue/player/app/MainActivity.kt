@@ -1,6 +1,7 @@
 package com.abcccc.maimaiqueue.player.app
 
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -38,6 +40,9 @@ import com.abcccc.maimaiqueue.player.app.reminders.ReminderService
 import com.abcccc.maimaiqueue.player.app.ui.AppState
 import com.abcccc.maimaiqueue.player.app.ui.AppTab
 import com.abcccc.maimaiqueue.player.app.ui.AppTabBar
+import com.abcccc.maimaiqueue.player.app.ui.BannerKind
+import com.abcccc.maimaiqueue.player.app.ui.OwnActionSheets
+import com.abcccc.maimaiqueue.player.app.ui.OwnSheet
 import com.abcccc.maimaiqueue.player.app.ui.LoginScreen
 import com.abcccc.maimaiqueue.player.app.ui.PageGutter
 import com.abcccc.maimaiqueue.player.app.ui.QueueStatusTab
@@ -135,6 +140,15 @@ private fun MainTabs(state: AppState) {
             ReminderService.start(context)
         }
     }
+    // One light vibration when the terminal has done what the player asked (design 1.5).
+    val hostView = LocalView.current
+    LaunchedEffect(state.ownActions.banner?.id) {
+        if (state.ownActions.banner?.kind == BannerKind.SUCCESS) {
+            hostView.performHapticFeedback(
+                if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
+            )
+        }
+    }
     if (state.tab == AppTab.SCAN) {
         state.tab = AppTab.QUEUE
         state.screen = Screen.Scan(Screen.Main)
@@ -158,18 +172,27 @@ private fun MainTabs(state: AppState) {
                             val view = remember(data, nowMillis, state.signedIn) {
                                 QueueView(data, nowMillis, state.signedIn, state.venue?.name.orEmpty(), data.newRegistrationWaits)
                             }
+                            val own = state.ownActions
                             QueueStatusTab(
                                 view = view,
                                 onSignIn = { state.screen = Screen.Login },
                                 onJoin = { },
                                 onVenue = { state.screen = Screen.VenueAddress },
-                                onOwnAction = { },
-                                onOpenOwn = { },
-                                onRegistration = { _, _ -> },
+                                onOwnAction = { mode -> own.open(mode, view) },
+                                onExplain = { title, reason, icon -> own.explain(title, reason, icon) },
+                                onOpenOwn = { own.sheet = OwnSheet.Menu },
+                                banner = own.banner,
+                                onCloseBanner = { own.banner = null },
+                                onRegistration = { _, registration ->
+                                    if (registration.registrationId == view.resolution.location?.registration?.registrationId) {
+                                        own.sheet = OwnSheet.Menu
+                                    }
+                                },
                                 onMachine = { },
                                 selectedGroupId = selectedGroupId,
                                 onSelectGroup = { selectedGroupId = it }
                             )
+                            OwnActionSheets(own, view, onLog = { })
                         }
                         AppTab.LOGS -> TabPageHeader("操作日志")
                         AppTab.PROFILE -> TabPageHeader("玩家资料")

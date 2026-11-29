@@ -79,6 +79,9 @@ class AppState(private val context: Context) {
 
     val login = LoginState()
 
+    /** The sheets of one's own registration and the result banner. */
+    val ownActions = OwnActions(apiOf = { api() }, repositoryOf = { repository })
+
     init {
         graph.preferences.currentVenue()?.let { open(it) }
         screen = if (venue == null) Screen.Welcome else Screen.Main
