@@ -17,7 +17,6 @@
 - [公开测试版自建部署方案](docs/public-beta-deployment.md)
 - [独立公开队列页说明](public-site/README.md)
 - [玩家使用手册](docs/user-manual.md)
-- [玩家使用手册 PDF](output/pdf/maimai-Q-玩家使用手册.pdf)
 - [0.1.0 至 1.0.0 更新日志](docs/update.md)
 - [1.0.0 自动安排登记与界面重新设计说明](docs/releases/1.0.0-paired-machines-and-redesign.md)
 - [0.13.3 网页登录与二维码建档说明](docs/releases/0.13.3-player-profile-creation.md)
@@ -168,11 +167,6 @@ maimai Q 处理的是机厅现场排队，不是线上预约系统。它将现�
 - 标记后可查看自己的位置、预计时间、共同游玩对象和未到场等处理结果。
 - QQ Bot 支持加入排队，以及暂缓一次、轮空一次、暂时离开、转至其他机台、更改本次游玩偏好和退出排队；待签到登记只允许退出。
 
-<p align="center">
-  <img src="docs/images/queue-status-mobile.png" width="360" alt="maimai Q 网页端移动端界面">
-</p>
-
-<p align="center"><sub>网页端的移动端界面；现场队列仍以 Android 终端保存的状态为准。</sub></p>
 
 ## 系统架构
 
