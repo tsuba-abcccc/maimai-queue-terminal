@@ -63,7 +63,7 @@ private fun readMetadata(url: URL): String = readUrl(url) { stream, _ ->
     String(bytes, 0, used, Charsets.UTF_8).trim().removePrefix("\uFEFF")
 }
 
-/** What the terminal uses from /api/versions (docs/releases/version-api-plan.md). */
+/** What the terminal uses from /api/versions (docs/plans/version-api-plan.md). */
 internal data class ServerVersions(
     /** The version of the project server code this venue runs. */
     val serverVersion: String?,

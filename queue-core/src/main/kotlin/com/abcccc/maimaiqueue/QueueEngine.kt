@@ -318,7 +318,7 @@ sealed interface QueueAction {
 
     /**
      * Turns on or off whether a 单人游玩 registration lets the registrations around it pass
-     * (docs/releases/solo-pass-plan-2026-11.md).
+     * (docs/plans/solo-pass-plan-2026-11.md).
      */
     data class SetAllowsPassing(
         override val machineId: String,

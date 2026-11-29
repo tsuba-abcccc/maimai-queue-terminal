@@ -130,7 +130,7 @@ data class Registration(
     /**
      * A 单人游玩 registration, or the two registrations of a fixed pair, let the registrations
      * around them pass: an open registration ahead that has no partner may pair with the first
-     * open registration behind (docs/releases/solo-pass-plan-2026-11.md and
+     * open registration behind (docs/plans/solo-pass-plan-2026-11.md and
      * fixed-pair-pass-plan-2026-11.md). The real waiting order does not change; only the
      * grouping into positions does. A fixed pair has one choice: both registrations carry the
      * same value. It means nothing for an open registration on its own, see [letsOthersPass].

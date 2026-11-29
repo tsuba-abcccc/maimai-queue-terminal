@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The 首页分组 table in the settings (docs/releases/ui-redesign-2026-11.md, 第十三节). */
+/** The 首页分组 table in the settings (docs/plans/ui-redesign-2026-11.md, 第十三节). */
 class MachineGroupTableTest {
     private val threeMachines = normalizeMachineLayoutSettings(QueueRuleSettings(configuredMachineCount = 3))
 

@@ -1,7 +1,7 @@
 import { formatWaitAmount } from './waitEstimateCopy.js'
 // Wording for letting the system arrange a registration between the two machines of a pair.
 // Several pages share it, so that every page says the same thing in the same words. The
-// approved texts are listed in docs/releases/dual-machine-queue-copy.md; the vocabulary is in
+// approved texts are listed in docs/plans/dual-machine-queue-copy.md; the vocabulary is in
 // docs/copywriting-guide.md.
 //
 // The pages never describe this as queueing at two machines: a registration queues at its
@@ -241,7 +241,7 @@ export const PAIRED_QUEUE_PILL = '已允许系统在两台机台之间安排'
 // A wait estimate that the terminal marked as possibly inaccurate (`estimated_wait_uncertain`):
 // the system may move registrations between the two machines of a pair, so the minutes are the
 // earliest time. [minutes] is a whole number of minutes. The texts are approved in
-// docs/releases/wait-estimate-2026-11.md, section 三, “可能不准确时怎样显示”.
+// docs/plans/wait-estimate-2026-11.md, section 三, “可能不准确时怎样显示”.
 export function pairedQueueUncertainEstimateText(minutes) {
   return minutes <= 0 ? '可能很快可以游玩' : `${formatWaitAmount(minutes, true)}后游玩`
 }

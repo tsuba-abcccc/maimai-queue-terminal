@@ -1,4 +1,4 @@
-// 单人游玩的登记允许后方的登记越过 (maintainer, 2026-11-26; docs/releases/solo-pass-plan-2026-11.md,
+// 单人游玩的登记允许后方的登记越过 (maintainer, 2026-11-26; docs/plans/solo-pass-plan-2026-11.md,
 // sections 十一 and 十二). A registration that plays alone may let an open registration behind it
 // pass over it and play with the open registration ahead. The real waiting order stays as it is;
 // only the grouping into positions changes. The texts are the terminal's, word for word.
@@ -11,7 +11,7 @@ export const SOLO_PASS_TICK_BOX_NOTE =
   '后方的登记也允许他人加入时，可以越过这份登记与前方的登记组成共同游玩，使队列加速推进。越过不会推迟这份登记及其他登记的游玩轮次，但这份登记可能因前方一轮改为两人游玩而稍晚进入游玩位置。'
 
 // A fixed pair may let the registrations behind pass as well (maintainer, 2026-11-27;
-// docs/releases/fixed-pair-pass-plan-2026-11.md, sections 四 and 五). One choice for both
+// docs/plans/fixed-pair-pass-plan-2026-11.md, sections 四 and 五). One choice for both
 // registrations of the pair; either member may change it. The tick box stands with the fixed
 // pair's state in 更改游玩偏好.
 export const FIXED_PAIR_PASS_TICK_BOX_LABEL =

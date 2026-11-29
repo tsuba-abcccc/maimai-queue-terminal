@@ -115,7 +115,7 @@ android {
         release {
             // R8 shrinks and optimises the code of all three release builds. It was off since the
             // project template; without it Compose runs noticeably slower (perf review
-            // 2026-11-28, docs/releases/terminal-performance-2026-11.md). Rules: src/main/keepRules.
+            // 2026-11-28, docs/reviews/terminal-performance-2026-11.md). Rules: src/main/keepRules.
             optimization {
                 enable = true
             }

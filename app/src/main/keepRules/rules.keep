@@ -2,7 +2,7 @@
 # the default Android rules and the rules the libraries ship).
 # See https://d.android.com/r/tools/r8/keep-rules
 #
-# Checked on 2026-11-28 (docs/releases/terminal-performance-2026-11.md) — nothing in the app needs
+# Checked on 2026-11-28 (docs/reviews/terminal-performance-2026-11.md) — nothing in the app needs
 # a keep rule of its own:
 # - org.json is part of Android itself, not packed into the APK.
 # - zxing (QR codes) is plain Java without reflection.

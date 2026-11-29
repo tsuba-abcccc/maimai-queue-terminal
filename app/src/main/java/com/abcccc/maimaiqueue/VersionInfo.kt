@@ -3,7 +3,7 @@ package com.abcccc.maimaiqueue
 import org.json.JSONObject
 
 /*
- * The version list of /api/versions as clients show it (docs/releases/version-api-plan.md,
+ * The version list of /api/versions as clients show it (docs/plans/version-api-plan.md,
  * mockup tmp/claude-work/ui-review/versions-mockup.html, approved 2026-11-28). The website
  * (QueueStatusPanel.vue) uses the same labels, lines and caption.
  */

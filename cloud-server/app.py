@@ -74,7 +74,7 @@ SEMANTIC_VERSION_PATTERN = re.compile(
     r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
 # The version of this project server code, shown by /api/versions as 服务端. Raised with every
-# release (docs/releases/version-api-plan.md).
+# release (docs/plans/version-api-plan.md).
 SERVER_VERSION = "1.1.0"
 # Where the project publishes its releases. A deployer running a fork sets QUEUE_RELEASE_REPOSITORY.
 DEFAULT_RELEASE_REPOSITORY = "tsuba-abcccc/maimai-queue-terminal"
@@ -6530,7 +6530,7 @@ def version_component(
 
 def read_versions():
     """
-    /api/versions (docs/releases/version-api-plan.md): each component's current version, and the
+    /api/versions (docs/plans/version-api-plan.md): each component's current version, and the
     project's latest release to compare with; the terminal also with the update this venue offers,
     because that is the only one it can install. Names and notices come from here, so that every
     client shows the same words.

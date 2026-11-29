@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A 单人游玩 registration that lets others pass (docs/releases/solo-pass-plan-2026-11.md): the
+ * A 单人游玩 registration that lets others pass (docs/plans/solo-pass-plan-2026-11.md): the
  * open registrations around it pair across it, the real order does not change, and nobody,
  * the passed registration included, enters a playing position in a later round because of it.
  */

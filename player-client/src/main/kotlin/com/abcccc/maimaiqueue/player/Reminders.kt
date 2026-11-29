@@ -6,7 +6,7 @@ import java.time.ZoneId
 
 // 排队提醒 (design 3.6) and the ongoing notification (design 4.4): what the app posts while its
 // player has a registration, worked out from the account's status (GET /api/player-account/status).
-// The sentences are those of the copy table (docs/releases/player-app-copy.md, 2.6) and, where
+// The sentences are those of the copy table (docs/plans/player-app-copy.md, 2.6) and, where
 // the design says 沿用, the website's own.
 
 /** A reminder to post once. [key] says what it is about, so that it is never posted twice. */

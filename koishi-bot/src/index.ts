@@ -2565,7 +2565,7 @@ export function onlineMissingWaitNote(minutes: number | null | undefined): strin
 }
 
 // Said once in a reply that shows a wait estimate the terminal marked as possibly inaccurate.
-// The texts are approved in docs/releases/wait-estimate-2026-11.md, section 三,
+// The texts are approved in docs/plans/wait-estimate-2026-11.md, section 三,
 // “可能不准确时怎样显示”.
 export const UNCERTAIN_WAIT_ESTIMATE_NOTE =
   "受系统在两台机台之间安排登记的影响，等待时间可能不准确，请以现场实际情况为准。";

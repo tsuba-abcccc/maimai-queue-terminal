@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Scenarios of docs/releases/wait-estimate-2026-11.md, section 三. */
+/** Scenarios of docs/plans/wait-estimate-2026-11.md, section 三. */
 class WaitEstimatorTest {
     private val single = QueueEnginePolicy(requireOperationalForPlayerActions = true)
     private val paired = QueueEnginePolicy(

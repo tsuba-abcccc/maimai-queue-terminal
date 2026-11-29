@@ -717,7 +717,7 @@ Bot（`POST /api/queue-bot/queue-commands`）、玩家账户（`POST /api/player
 
 ## 单人游玩的登记允许后方的登记越过
 
-这一节汇总这项功能（2026-11-26 加入）在快照以外增加的内容。快照字段 `allows_passing` 和 `passing_over` 见“当前队列”。所有新增内容都没有提升协议版本号，旧版终端、旧版服务端和旧版客户端不发送也不读取它们。设计和界面文字见 `docs/releases/solo-pass-plan-2026-11.md` 第十一、十二节。
+这一节汇总这项功能（2026-11-26 加入）在快照以外增加的内容。快照字段 `allows_passing` 和 `passing_over` 见“当前队列”。所有新增内容都没有提升协议版本号，旧版终端、旧版服务端和旧版客户端不发送也不读取它们。设计和界面文字见 `docs/plans/solo-pass-plan-2026-11.md` 第十一、十二节。
 
 这项选择属于单份登记。界面上是“单人游玩”选项里的一个勾选框；改为允许他人加入、组成固定组合或转入仅能容纳一人游玩的机台时，终端自动取消它。
 
@@ -769,7 +769,7 @@ Bot（`POST /api/queue-bot/queue-commands`）、玩家账户（`POST /api/player
 
 ## 固定组合允许后方的登记越过、越过的首次说明
 
-2026-11-28 加入，没有提升协议版本号。设计、界面文字和实施情况见 `docs/releases/fixed-pair-pass-plan-2026-11.md`。
+2026-11-28 加入，没有提升协议版本号。设计、界面文字和实施情况见 `docs/plans/fixed-pair-pass-plan-2026-11.md`。
 
 ### 固定组合的选择
 
@@ -802,7 +802,7 @@ Bot（`POST /api/queue-bot/queue-commands`）、玩家账户（`POST /api/player
 - 移动设备登记的命令（以及现场终端自己的加入排队）可以带 `remember_preference: true`：终端把本次游玩偏好记为资料的默认游玩偏好（仅能容纳一人的机台除外）。
 - 登记字段 `temporary_away_skipped_turns` 现在始终是真实的已轮空次数，不再只在暂时离开或将轮空一次时给出。**此前的服务端会拒绝这样的快照，必须先更新服务端再更新终端。**
 - 登记新增可缺省的布尔字段 `online_registration_checked_in`：线上登记已经完成现场签到。
-- 位置新增可缺省的 `estimated_wait_upper_minutes`，登记新增可缺省的 `own_estimated_wait_upper_minutes`：“最快”的时间与系统未在两台机台之间安排登记时的时间相差 24 分钟以上时，后者的分钟数；客户端在“最快约 N 分钟后游玩”下面另起一行写“系统未在两台机台之间安排登记时，这份登记约 M 分钟后游玩。”，不写成范围。见 `docs/releases/wait-estimate-2026-11.md` 第十二节。
+- 位置新增可缺省的 `estimated_wait_upper_minutes`，登记新增可缺省的 `own_estimated_wait_upper_minutes`：“最快”的时间与系统未在两台机台之间安排登记时的时间相差 24 分钟以上时，后者的分钟数；客户端在“最快约 N 分钟后游玩”下面另起一行写“系统未在两台机台之间安排登记时，这份登记约 M 分钟后游玩。”，不写成范围。见 `docs/plans/wait-estimate-2026-11.md` 第十二节。
 - 游玩位置空缺时，远程操作让下一组直接进入的，回答末尾追加 `现在由“X”进入游玩位置 A。`。
 - 回答里的机台名称改用现场设置的名称（如 `右侧·机台 B`）。
 
@@ -964,7 +964,7 @@ Vary: Origin
 
 成对机台的 `estimated_wait_minutes` 和 `new_registration_estimated_wait_minutes` 由终端按两台机台共同推算：一份登记可能先在另一机台轮到，另一机台的登记也可能先在本机台游玩。同一位置包含两份登记时，取其中较早轮到的一份。`new_registration_estimated_wait_minutes` 按一份只在本机台排队的新登记计算。
 
-等待位置的 `estimated_wait_uncertain` 为 `true` 表示这个位置的 `estimated_wait_minutes` 可能不准确：有关的登记可能被系统在两台机台之间安排，终端无法确定时按偏早的情况推算，因此显示为“最快”（算法见 `docs/releases/wait-estimate-2026-11.md` 第三节）。`waiting_positions` 和 `paired_waiting_positions` 的每个位置都可以带有这个字段。它可以省略，省略或为 `null` 时按 `false` 处理，旧版终端不发送；出现时必须是布尔值，否则拒绝整份上传，错误为 `estimated_wait_uncertain 必须是布尔值。`。`estimated_wait_minutes` 为 `null` 时服务端一律保存为 `false`，机台停止使用时也是如此。保存后的快照中每个等待位置都带有这个键。`new_registration_estimated_wait_minutes` 是新登记的预计等待，没有这个标记。
+等待位置的 `estimated_wait_uncertain` 为 `true` 表示这个位置的 `estimated_wait_minutes` 可能不准确：有关的登记可能被系统在两台机台之间安排，终端无法确定时按偏早的情况推算，因此显示为“最快”（算法见 `docs/plans/wait-estimate-2026-11.md` 第三节）。`waiting_positions` 和 `paired_waiting_positions` 的每个位置都可以带有这个字段。它可以省略，省略或为 `null` 时按 `false` 处理，旧版终端不发送；出现时必须是布尔值，否则拒绝整份上传，错误为 `estimated_wait_uncertain 必须是布尔值。`。`estimated_wait_minutes` 为 `null` 时服务端一律保存为 `false`，机台停止使用时也是如此。保存后的快照中每个等待位置都带有这个键。`new_registration_estimated_wait_minutes` 是新登记的预计等待，没有这个标记。
 
 服务端在转发等待时间的地方同时转发这个标记：管理总览的 `waiting_positions`，以及 `GET /api/player-account/queue` 和私有 Bot 接口“查询玩家”中的每份登记。处于游玩位置的登记始终为 `false`。为 `true` 时，网站和 QQ Bot 把估时写作“最快约 N 分钟后游玩”（QQ Bot 当前队列中的简短写法为“最快约 N 分钟后”），不到 1 分钟时写作“可能很快可以游玩”，并在详情和 Bot 回复中说明一次：“受系统在两台机台之间安排登记的影响，等待时间可能不准确，请以现场实际情况为准。”
 
@@ -1072,7 +1072,7 @@ Vary: Origin
 
 `GET /api/versions`（1.0.2 起）
 
-网页端“机厅与系统”、管理端的“版本信息”和现场终端“应用详情”的“服务端版本”都读这个接口（方案见 [`releases/version-api-plan.md`](releases/version-api-plan.md)）。公开、只读、不缓存，始终返回 `200`。
+网页端“机厅与系统”、管理端的“版本信息”和现场终端“应用详情”的“服务端版本”都读这个接口（方案见 [`plans/version-api-plan.md`](plans/version-api-plan.md)）。公开、只读、不缓存，始终返回 `200`。
 
 ```json
 {
@@ -1806,7 +1806,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 ## 移动端（玩家应用）接口
 
-1.1.0 加入，设计见 [`releases/player-app-design.md`](releases/player-app-design.md)。移动端先用上一节的移动端会话登录，之后与网页端使用同一组账户接口（读取账户、修改资料、上传头像、修改密码、本人排队操作、退出登录），只是令牌放在 `Authorization` 请求头里。以下是只为移动端增加的部分。
+1.1.0 加入，设计见 [`plans/player-app-design.md`](plans/player-app-design.md)。移动端先用上一节的移动端会话登录，之后与网页端使用同一组账户接口（读取账户、修改资料、上传头像、修改密码、本人排队操作、退出登录），只是令牌放在 `Authorization` 请求头里。以下是只为移动端增加的部分。
 
 ### 查询本人状态
 

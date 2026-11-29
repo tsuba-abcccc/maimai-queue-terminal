@@ -2698,7 +2698,7 @@ internal fun buildPublicQueueSnapshot(
     // At background priority, and never at the same time as the terminal's own estimate.
     val waitEstimates = onWaitEstimateThread { publicWaitEstimates(state, displaySettings, capturedAtMillis) }
     // The registrations that enter a playing position next, which the player app reminds
-    // (即将轮到, docs/releases/player-app-design.md 3.6). Asked as ending a round asks it, so
+    // (即将轮到, docs/plans/player-app-design.md 3.6). Asked as ending a round asks it, so
     // the reminder names the same group the terminal then lets in; a stopped machine has none.
     val nextGroupKeys = configuredMachineIds.flatMapTo(mutableSetOf()) { machineId ->
         val machine = state.machine(machineId)
@@ -3014,7 +3014,7 @@ private fun buildPublicMachine(
     val waitingProjection = queue.copy(displayStandAloneKeys = standAloneKeys).waitingProjection(
         includeCommonPlayPreview = includeCommonPlayPreview
     ).positions
-    // Waits come from the estimate over all machines (docs/releases/wait-estimate-2026-11.md):
+    // Waits come from the estimate over all machines (docs/plans/wait-estimate-2026-11.md):
     // registered players are shown an early value, marked when a move between the machines of a
     // pair may make it wrong.
     val pairedMachineId = pairedMachines?.pairedMachineId(machineId)
@@ -3284,7 +3284,7 @@ private fun buildPublicRegistration(
     arrangementOutlook: PairedArrangementOutlook? = null,
     /**
      * The registrations this one passes over: in the playing position the pass of this round,
-     * in the waiting order the pass the positions on screen show (docs/releases/solo-pass-plan-2026-11.md).
+     * in the waiting order the pass the positions on screen show (docs/plans/solo-pass-plan-2026-11.md).
      */
     passingOverKeys: List<Int> = emptyList(),
     /** A waiting registration of the group that enters a playing position next. */

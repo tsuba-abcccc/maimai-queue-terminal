@@ -5,7 +5,7 @@ import kotlin.math.floor
 import kotlin.math.sqrt
 
 /**
- * The wait estimates shown to players (docs/releases/wait-estimate-2026-11.md).
+ * The wait estimates shown to players (docs/plans/wait-estimate-2026-11.md).
  *
  * The future is replayed many times with the real queue rules. In each replay every uncertain
  * thing takes one possible value, such as how long each round lasts. Pending online

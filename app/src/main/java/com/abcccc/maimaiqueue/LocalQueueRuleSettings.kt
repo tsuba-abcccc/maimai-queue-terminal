@@ -1192,7 +1192,7 @@ internal fun normalizeMachineRemark(value: String?, fallback: String): String {
     return if (normalized.isBlank()) fallback else limitMachineRemarkLength(normalized)
 }
 
-// The 首页分组 table in the settings (docs/releases/ui-redesign-2026-11.md, 第十三节): groups are
+// The 首页分组 table in the settings (docs/plans/ui-redesign-2026-11.md, 第十三节): groups are
 // made and filled separately, and a group may stay empty until the settings are saved.
 
 /** The smallest “分组 N” not in use, so that a new group never repeats a name. */

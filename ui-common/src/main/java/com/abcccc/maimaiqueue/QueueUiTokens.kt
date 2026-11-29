@@ -46,7 +46,7 @@ val DialogRadius = 20.dp
 val QueueViewportHeight = 154.dp
 val QueueRegistrationTileHeight = 96.dp
 
-/** Home queue colours from the redesign mockup (docs/releases/ui-redesign-2026-11.md, 十). */
+/** Home queue colours from the redesign mockup (docs/plans/ui-redesign-2026-11.md, 十). */
 val PlayingPositionBorderColor = Color(0xFFCFE3FF)
 val OvertimeBorderColor = Color(0xFFF0B35B)
 val JoinCardBackground = Color(0xFFF4F9FF)

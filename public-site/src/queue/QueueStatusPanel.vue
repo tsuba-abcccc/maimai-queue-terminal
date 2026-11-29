@@ -214,7 +214,7 @@ const QUEUE_LOG_API_URL = import.meta.env.VITE_QUEUE_LOG_API_URL ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-logs')
 const QUEUE_VERSIONS_API_URL = import.meta.env.VITE_QUEUE_VERSIONS_API_URL ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-versions')
-// The version list every client reads (docs/releases/version-api-plan.md); the older address
+// The version list every client reads (docs/plans/version-api-plan.md); the older address
 // above is used only when a venue server does not have it yet.
 const VERSIONS_API_URL = import.meta.env.VITE_VERSIONS_API_URL ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'versions')

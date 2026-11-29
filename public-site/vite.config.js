@@ -6,7 +6,7 @@ import vue from '@vitejs/plugin-vue'
 
 const projectRoot = fileURLToPath(new URL('.', import.meta.url))
 // The page knows its own version, so that 机厅与系统 can tell when an open page is older than
-// the one this venue has deployed (docs/releases/version-api-plan.md).
+// the one this venue has deployed (docs/plans/version-api-plan.md).
 const siteVersion = JSON.parse(
   readFileSync(resolve(projectRoot, 'public/queue-client-version.json'), 'utf8')
 ).version

@@ -1402,7 +1402,7 @@ internal fun RegistrationApp() {
             )
         }
 
-    // Wait estimates (docs/releases/wait-estimate-2026-11.md). The replays take a moment, so
+    // Wait estimates (docs/plans/wait-estimate-2026-11.md). The replays take a moment, so
     // they run away from the main thread, twice a minute and after every queue change.
     var waitEstimates by remember { mutableStateOf(WaitEstimator.EMPTY) }
     // Whether [waitEstimates] belong to the queue as it is now. After a change, until the new
@@ -11588,7 +11588,7 @@ private fun MachineRosterSelector(
 }
 
 /**
- * 首页分组 (docs/releases/ui-redesign-2026-11.md, 第十三节): every group in one table. A row is a
+ * 首页分组 (docs/plans/ui-redesign-2026-11.md, 第十三节): every group in one table. A row is a
  * group, named in place; a column is a machine, chosen in exactly one row; the last column is the
  * group this terminal shows first. A new group starts empty and moves no machine; an empty group
  * can be deleted and is dropped on saving. A pair of machines split over two groups is pointed
@@ -13609,7 +13609,7 @@ private fun HomeBannerDetailDialog(content: HomeBannerContent, onDismiss: () -> 
 
 /**
  * What a machine card shows next to its 结束本轮: the middle wait of a new registration, in
- * shown minutes (docs/releases/wait-estimate-2026-11.md).
+ * shown minutes (docs/plans/wait-estimate-2026-11.md).
  */
 private fun newRegistrationEstimateLabel(
     machine: MachineDisplayState,
@@ -20545,7 +20545,7 @@ private fun MachineTransferConfirmation(
 
 @Composable
 private fun PositionActions(
-    /** The wait estimates of all machines (docs/releases/wait-estimate-2026-11.md). */
+    /** The wait estimates of all machines (docs/plans/wait-estimate-2026-11.md). */
     waitEstimates: WaitEstimator.Result = WaitEstimator.EMPTY,
     /** Who really enters next, counting an arrival from the paired machine. */
     nextEnteringKeys: Set<Int>,
@@ -23048,7 +23048,7 @@ private fun AppDetailsDialog(
             AppDetailRowCompact("与服务端同步", summary)
         }
         // The version of the project server code the venue runs, from /api/versions
-        // (docs/releases/version-api-plan.md: the terminal shows this one line).
+        // (docs/plans/version-api-plan.md: the terminal shows this one line).
         terminalUpdateDirectory(queueSyncEndpoint)?.takeIf { BuildConfig.CLOUD_SYNC_AVAILABLE }?.let { directory ->
             divider()
             val serverVersion by produceState<String?>("正在读取", directory) {
@@ -24768,7 +24768,7 @@ private fun MenuSectionHeader(
  * Composes [content] as a function of its own. The root screen's dialogs are written in one place;
  * compiled as a single method they exceeded the size Android compiles (about 16,000 instructions),
  * so that method ran in the interpreter at every update of the screen (perf review 2026-11-28,
- * docs/releases/terminal-performance-2026-11.md). Each block becomes a method of its own.
+ * docs/reviews/terminal-performance-2026-11.md). Each block becomes a method of its own.
  */
 @Composable
 private fun DialogBlock(content: @Composable () -> Unit) {
@@ -24781,7 +24781,7 @@ private fun DialogBlock(content: @Composable () -> Unit) {
  * second, and otherwise through [derivedStateOf] for what changes less often (the minute of a
  * clock, the minutes of a round, the business-hours state). The whole root screen used to read
  * it and was rebuilt every second (perf review 2026-11-28,
- * docs/releases/terminal-performance-2026-11.md).
+ * docs/reviews/terminal-performance-2026-11.md).
  */
 @Composable
 private fun rememberCurrentTimeMillisState(): State<Long> {
@@ -25368,7 +25368,7 @@ internal fun onlineMissingWaitMinutes(earlierMillis: Long?, shownMinutes: Long?)
         .takeIf { it < shownMinutes && it <= WaitEstimator.LONG_WAIT_MINUTES }
 }
 
-/** Shown with an uncertain wait (docs/releases/wait-estimate-2026-11.md). */
+/** Shown with an uncertain wait (docs/plans/wait-estimate-2026-11.md). */
 internal const val UNCERTAIN_WAIT_NOTE =
     "受系统在两台机台之间安排登记的影响，等待时间可能不准确，请以现场实际情况为准。"
 

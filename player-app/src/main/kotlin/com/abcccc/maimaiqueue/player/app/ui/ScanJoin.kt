@@ -74,7 +74,7 @@ import com.abcccc.maimaiqueue.player.WaitEstimateCopy
 // 扫码加入排队 (design 四, mockup J1–J3-a): the terminal's QR code of step 2 of its join flow,
 // with the player's own profile. The steps, the request and the sentences are the scan page's
 // (MobileRegistrationFlow.vue) through ScanRegistrationFlow; where the app words a sentence
-// differently, the copy table (docs/releases/player-app-copy.md, 二之三) says why.
+// differently, the copy table (docs/plans/player-app-copy.md, 二之三) says why.
 
 /** A join page that may ask 排队期间在这台手机上提醒 the first time (design 3.5). */
 interface JoinReminderQuestion {

@@ -2,7 +2,7 @@ package com.abcccc.maimaiqueue
 
 /*
  * Text about a 单人游玩 registration that lets the registrations around it pass
- * (docs/releases/solo-pass-plan-2026-11.md, section 十一; settled with the maintainer on
+ * (docs/plans/solo-pass-plan-2026-11.md, section 十一; settled with the maintainer on
  * 2026-11-26). The wording is fixed there; change it only together with the plan and the website.
  */
 
@@ -18,7 +18,7 @@ internal const val SOLO_PASSING_HINT =
 private const val SOLO_PASSING_CANCEL = "可以在“更改游玩偏好”中取消。"
 
 /*
- * The same choice for a fixed pair (docs/releases/fixed-pair-pass-plan-2026-11.md; wording
+ * The same choice for a fixed pair (docs/plans/fixed-pair-pass-plan-2026-11.md; wording
  * approved by the maintainer on 2026-11-27). One choice for both registrations of the pair.
  */
 

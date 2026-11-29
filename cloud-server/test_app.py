@@ -11643,7 +11643,7 @@ class QueueStatusApiTest(unittest.TestCase):
         )
 
     # A fixed pair may let the registrations behind pass as well, one choice for both of its
-    # registrations (maintainer, 2026-11-27; docs/releases/fixed-pair-pass-plan-2026-11.md).
+    # registrations (maintainer, 2026-11-27; docs/plans/fixed-pair-pass-plan-2026-11.md).
 
     def fixed_pair_passing_snapshot(
         self, revision=4, *, supported=True, pair_allows_passing=(True, True), **fields
@@ -12447,7 +12447,7 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual("AHEAD", components["bot"]["status"])
         self.assertEqual("UPDATE_AVAILABLE", components["website"]["status"])
 
-    # --- /api/versions (docs/releases/version-api-plan.md) ---
+    # --- /api/versions (docs/plans/version-api-plan.md) ---
 
     def write_site_version(self, version):
         site = Path(self.app.config["SITE_ROOT"])

@@ -1081,7 +1081,7 @@ private fun chineseDay(day: DayOfWeek): String = when (day) {
 }
 
 /**
- * 版本信息: the same four rows as the website's 机厅与系统 (docs/releases/version-api-plan.md),
+ * 版本信息: the same four rows as the website's 机厅与系统 (docs/plans/version-api-plan.md),
  * read from /api/versions when the settings page opens.
  */
 @Composable

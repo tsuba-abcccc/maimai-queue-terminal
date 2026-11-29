@@ -522,7 +522,7 @@ object RoundPlanner {
         // A pair that forms across a registration that lets others pass does not reach, and so
         // does not use up, the 暂缓一次, 轮空一次 or 暂时离开 of the registrations it passes over;
         // otherwise such a registration would play earlier and push another one a round back
-        // (docs/releases/solo-pass-plan-2026-11.md).
+        // (docs/plans/solo-pass-plan-2026-11.md).
         val withoutPassing = queue.withoutPassing()
         val reachedPlayers = firstPlayableGroup(queue, withoutPassing, skippedThisOpportunity)
         val crossedUnavailableKeys = unavailableReachedBy(queue, withoutPassing, reachedPlayers)
