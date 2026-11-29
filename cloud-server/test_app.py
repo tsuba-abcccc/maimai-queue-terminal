@@ -12049,6 +12049,52 @@ class QueueStatusApiTest(unittest.TestCase):
             self.versions()
         self.assertEqual(3, len(calls))
 
+    def test_versions_check_again_soon_while_the_venue_is_ahead_of_the_release(self):
+        # The venue is deployed before the release is published: until GitHub has it, the next
+        # request asks again, at most once a minute (maintainer, 2026-11-28: “立刻查询”).
+        self.write_site_version(SERVER_VERSION)
+        calls = self.enable_release_check({"server": {"version": "1.0.0"}, "website": {"version": "1.0.0"}},
+                                          tag="v1.0.0")
+        with patch("app.time.time", return_value=1_000):
+            _, components = self.versions()
+        self.assertEqual("AHEAD", components["server"]["status"])
+        self.assertEqual(1, len(calls))
+        with patch("app.time.time", return_value=1_000 + 59):
+            self.versions()
+        self.assertEqual(1, len(calls))
+        with patch("app.time.time", return_value=1_000 + 60):
+            self.versions()
+        self.assertEqual(2, len(calls))
+
+        self.enable_release_check(
+            {"server": {"version": SERVER_VERSION}, "website": {"version": SERVER_VERSION}},
+            tag="v" + SERVER_VERSION,
+        )
+        self.app.config["RELEASE_FETCHER"] = (lambda fetch: lambda repository: calls.append(repository) or fetch(repository))(
+            self.app.config["RELEASE_FETCHER"]
+        )
+        with patch("app.time.time", return_value=1_000 + 120):
+            _, components = self.versions()
+        self.assertEqual(3, len(calls))
+        self.assertEqual("LATEST", components["server"]["status"])
+        self.assertEqual("LATEST", components["website"]["status"])
+        # Caught up: back to the full interval.
+        with patch("app.time.time", return_value=1_000 + 120 + 21_599):
+            self.versions()
+        self.assertEqual(3, len(calls))
+        with patch("app.time.time", return_value=1_000 + 120 + 21_600):
+            self.versions()
+        self.assertEqual(4, len(calls))
+
+    def test_versions_an_offered_terminal_ahead_of_the_release_also_checks_again_soon(self):
+        self.write_terminal_manifest("1.0.2", 76)
+        calls = self.enable_release_check({"terminal": {"version": "1.0.2", "build": 75}})
+        with patch("app.time.time", return_value=1_000):
+            self.versions()
+        with patch("app.time.time", return_value=1_060):
+            self.versions()
+        self.assertEqual(2, len(calls))
+
     def test_versions_first_failed_release_check_reports_nothing_published(self):
         self.enable_release_check(OSError("timed out"))
 

@@ -8315,20 +8315,6 @@ internal fun RegistrationApp() {
                         )
                     }
                 }
-                passingIntroduction?.let { (fixedPair, countsDown) ->
-                    PassingIntroductionDialog(
-                        fixedPair = fixedPair,
-                        countsDown = countsDown,
-                        onDismiss = { passingIntroduction = null }
-                    )
-                }
-                pairedMachineQueueIntroduction?.let { (_, partnerLabel) ->
-                    PairedMachineQueueIntroductionDialog(
-                        pairedMachineLabel = partnerLabel,
-                        countsDown = pairedMachineQueueIntroductionCountsDown,
-                        onDismiss = { pairedMachineQueueIntroduction = null }
-                    )
-                }
                 enterPlayingConfirmation?.let { request ->
                     val machineId = request.machineId
                     val queue = queueFor(machineId)
@@ -9782,6 +9768,25 @@ internal fun RegistrationApp() {
                             discardPlayerProfileDraftConfirmationVisible = false
                             screen = playerProfileEditorReturnScreen
                         }
+                    )
+                }
+
+                // The explanations open above whatever asked for them (the registration menu, the
+                // position menu, 更改游玩偏好, the join steps): these layers are drawn in this
+                // order, so they come after every menu (maintainer, 2026-11-28: the position
+                // menu's question mark opened the explanation under the menu).
+                passingIntroduction?.let { (fixedPair, countsDown) ->
+                    PassingIntroductionDialog(
+                        fixedPair = fixedPair,
+                        countsDown = countsDown,
+                        onDismiss = { passingIntroduction = null }
+                    )
+                }
+                pairedMachineQueueIntroduction?.let { (_, partnerLabel) ->
+                    PairedMachineQueueIntroductionDialog(
+                        pairedMachineLabel = partnerLabel,
+                        countsDown = pairedMachineQueueIntroductionCountsDown,
+                        onDismiss = { pairedMachineQueueIntroduction = null }
                     )
                 }
 

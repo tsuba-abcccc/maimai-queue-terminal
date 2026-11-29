@@ -56,7 +56,7 @@ QUEUE_LATEST_WEBSITE_VERSION=1.0.0
 QUEUE_LATEST_BOT_VERSION=0.4.0
 ```
 
-版本信息（`GET /api/versions`，网页端“机厅与系统”、管理后台和现场终端都读它）：`QUEUE_SITE_ROOT` 是网页目录，服务端从其中的 `queue-client-version.json` 读取已部署的网页端版本；`QUEUE_TERMINAL_UPDATE_MANIFEST` 是现场终端更新清单，从中读取机厅可提供的终端版本；两者缺失时对应版本显示为未知。`QUEUE_RELEASE_REPOSITORY` 是查询项目最新发布的 GitHub 仓库（用自己分支部署时改成自己的），服务端默认每 6 小时（`QUEUE_RELEASE_CHECK_INTERVAL_SECONDS`，最少 600）询问一次 GitHub Releases 接口，查询失败时 10 分钟后再试，并保留上次成功的结果；`QUEUE_RELEASE_CHECK=off` 可关闭查询。现场终端不需要访问 GitHub。`QUEUE_BOT_AVAILABLE` 在 QQ Bot 重构完成前保持 `false`，版本信息中 QQ Bot 显示“暂时不可用”。Docker 部署时，网页目录和更新清单需要挂载进容器并相应设置这两个路径。
+版本信息（`GET /api/versions`，网页端“机厅与系统”、管理后台和现场终端都读它）：`QUEUE_SITE_ROOT` 是网页目录，服务端从其中的 `queue-client-version.json` 读取已部署的网页端版本；`QUEUE_TERMINAL_UPDATE_MANIFEST` 是现场终端更新清单，从中读取机厅可提供的终端版本；两者缺失时对应版本显示为未知。`QUEUE_RELEASE_REPOSITORY` 是查询项目最新发布的 GitHub 仓库（用自己分支部署时改成自己的），服务端默认每 6 小时（`QUEUE_RELEASE_CHECK_INTERVAL_SECONDS`，最少 600）询问一次 GitHub Releases 接口，查询失败时 10 分钟后再试，并保留上次成功的结果；机厅部署的版本比上次读到的发布更新时，下一次请求就再问（两次至少相隔 1 分钟），所以先部署、后发布时，发布后再打开“版本信息”就会显示“已是最新版本”；`QUEUE_RELEASE_CHECK=off` 可关闭查询。现场终端不需要访问 GitHub。`QUEUE_BOT_AVAILABLE` 在 QQ Bot 重构完成前保持 `false`，版本信息中 QQ Bot 显示“暂时不可用”。Docker 部署时，网页目录和更新清单需要挂载进容器并相应设置这两个路径。
 
 `QUEUE_PROFILE_SCOPE_ID` 表示同一机厅共享的玩家资料库。主备终端使用相同值即可读取同一份云端资料；同 UUID 通过递增的资料版本合并，终端仍负责拒绝昵称、QQ 和当前队列冲突。
 

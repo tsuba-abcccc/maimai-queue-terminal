@@ -71,6 +71,10 @@ DEFAULT_RELEASE_REPOSITORY = "tsuba-abcccc/maimai-queue-terminal"
 RELEASE_REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 RELEASE_CHECK_TIMEOUT_SECONDS = 2.5
 RELEASE_CHECK_RETRY_SECONDS = 600
+# While the venue runs something newer than the release last read, the next request asks again,
+# but not twice within this many seconds: anonymous GitHub API calls are limited to 60 an hour
+# per address, and each check makes two (maintainer, 2026-11-28: “高于公开版本就立刻查询”).
+RELEASE_CHECK_AHEAD_SECONDS = 60
 RELEASE_MANIFEST_MAX_BYTES = 64 * 1024
 RELEASE_API_MAX_BYTES = 2 * 1024 * 1024
 VERSION_COMPONENT_KEYS = ("terminal", "server", "website", "bot")
@@ -5999,11 +6003,34 @@ def fetch_published_release(repository: str) -> dict[str, Any]:
     return {"tag": tag.strip()[:64], "components": components}
 
 
+def venue_ahead_of(stored_components: str | None) -> bool:
+    """
+    Whether this server, the deployed website or the offered terminal update is newer than the
+    release last read from GitHub. A venue is deployed before the release is published, so this
+    is what it looks like until the next check (maintainer, 2026-11-28: “高于公开版本”).
+    """
+    try:
+        published = parse_release_components({"components": json.loads(stored_components or "{}")})
+    except ValueError:
+        return False
+    local = {
+        "server": {"version": SERVER_VERSION},
+        "website": {"version": read_deployed_website_version()},
+        "terminal": read_offered_terminal_update() or {},
+    }
+    for key, current in local.items():
+        if key in published and (compare_component_versions(current, published[key]) or 0) > 0:
+            return True
+    return False
+
+
 def published_release_state() -> dict[str, Any]:
     """
-    The project's latest release, asked from GitHub at most once per interval (after a failure,
-    again after RELEASE_CHECK_RETRY_SECONDS). The attempt is recorded before asking, so requests
-    arriving meanwhile use what is stored instead of asking again.
+    The project's latest release, asked from GitHub at most once per interval. After a failure,
+    again after RELEASE_CHECK_RETRY_SECONDS. While this venue runs something newer than the
+    release last read (the release is published after the venue is deployed), at the next request
+    once RELEASE_CHECK_AHEAD_SECONDS have passed. The attempt is recorded before asking, so
+    requests arriving meanwhile use what is stored instead of asking again.
     """
     repository = current_app.config.get("RELEASE_REPOSITORY") or ""
     if not current_app.config.get("RELEASE_CHECK_ENABLED") or not RELEASE_REPOSITORY_PATTERN.fullmatch(
@@ -6019,6 +6046,8 @@ def published_release_state() -> dict[str, Any]:
         due = row is None or now - row["attempted_at"] >= (
             RELEASE_CHECK_RETRY_SECONDS
             if row["failed"]
+            else RELEASE_CHECK_AHEAD_SECONDS
+            if venue_ahead_of(row["components"])
             else current_app.config["RELEASE_CHECK_INTERVAL_SECONDS"]
         )
         if due:
