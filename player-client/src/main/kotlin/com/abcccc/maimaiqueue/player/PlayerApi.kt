@@ -342,6 +342,29 @@ class PlayerApi(
                 .put("new_password_confirmation", confirmation)
         ).string("message").orEmpty()
 
+    // The public queue and its log (排队状态, 操作日志)
+
+    /** GET /api/queue-status as it came; read it with QueueSnapshot.read, off the main thread. */
+    fun readQueueStatus(): JSONObject = requestJson("GET", "/queue-status", null) { status ->
+        "服务器暂时无法处理请求（HTTP $status），请稍后重试。"
+    }
+
+    /**
+     * A page of the venue's log, newest first. [source] is one of the website's source filters
+     * (ON_SITE_TERMINAL …) or null for all; [before] the cursor to read from, or null for the newest.
+     */
+    fun readQueueLogs(queueId: String?, limit: Int, before: Long? = null, source: String? = null): JSONObject {
+        val query = buildList {
+            if (!queueId.isNullOrEmpty()) add("queue_id=${encode(queueId)}")
+            add("limit=$limit")
+            if (before != null) add("before=$before")
+            if (!source.isNullOrEmpty()) add("source=${encode(source)}")
+        }
+        return requestJson("GET", "/queue-logs?${query.joinToString("&")}", null) { status ->
+            "服务器暂时无法处理请求（HTTP $status），请稍后重试。"
+        }
+    }
+
     // Versions and updates (机厅与系统, 应用详情)
 
     fun readVersions(): ServerVersions = MobileUpdates.readVersions(requestJson("GET", "/versions"))
