@@ -3196,8 +3196,8 @@ onBeforeUnmount(() => {
             <button
               class="queue-version-button"
               type="button"
-              aria-label="打开玩家资料"
-              title="玩家资料"
+              aria-label="打开玩家账户"
+              title="玩家账户"
               @click="openPlayerAccount"
             >
               <UserRound :size="18" aria-hidden="true" />

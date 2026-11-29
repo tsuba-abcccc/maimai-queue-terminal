@@ -84,9 +84,9 @@ QUEUE_LATEST_WEBSITE_VERSION=1.0.0
 QUEUE_LATEST_BOT_VERSION=0.4.0
 ```
 
-`QUEUE_PROFILE_SCOPE_ID` 是同一机厅共享玩家资料的作用域；以后重建容器或升级版本时必须保持不变。`QUEUE_PUBLIC_SITE_URL` 必须填写完整的 HTTPS 排队页面地址，因为它会被编码进终端生成的移动设备登记二维码。`QUEUE_PLAYER_ACCOUNT_SITE_URL` 是玩家网页账户绑定二维码打开的地址，通常填写同一页面；公开部署必须使用 HTTPS 并保持 `QUEUE_PLAYER_COOKIE_SECURE=true`。不要把 `.env` 提交 Git。
+`QUEUE_PROFILE_SCOPE_ID` 是同一机厅共享玩家资料的作用域；以后重建容器或升级版本时必须保持不变。`QUEUE_PUBLIC_SITE_URL` 必须填写完整的 HTTPS 排队页面地址，因为它会被编码进终端生成的移动设备登记二维码。`QUEUE_PLAYER_ACCOUNT_SITE_URL` 是玩家玩家账户绑定二维码打开的地址，通常填写同一页面；公开部署必须使用 HTTPS 并保持 `QUEUE_PLAYER_COOKIE_SECURE=true`。不要把 `.env` 提交 Git。
 
-`QUEUE_PLAYER_PROFILE_CREATION_TTL_SECONDS` 控制终端创建网页玩家资料二维码的有效时间，默认 10 分钟；`QUEUE_PLAYER_PROFILE_CREATION_SESSION_RETENTION_SECONDS` 控制已完成或过期会话的保留时间，默认 24 小时。会话绑定终端运行实例，终端重启后旧二维码不能继续提交。
+`QUEUE_PLAYER_PROFILE_CREATION_TTL_SECONDS` 控制终端创建玩家账户的二维码的有效时间，默认 10 分钟；`QUEUE_PLAYER_PROFILE_CREATION_SESSION_RETENTION_SECONDS` 控制已完成或过期会话的保留时间，默认 24 小时。会话绑定终端运行实例，终端重启后旧二维码不能继续提交。
 
 启动并检查 Compose 配置：
 
@@ -101,7 +101,7 @@ Compose 将 SQLite 和 `/app/data/player-avatars` 保存在名为 `queue-status-
 
 ### 3. 配置反向代理和 HTTPS
 
-将 [`cloud-server/nginx-location.conf.example`](../cloud-server/nginx-location.conf.example) 中的 location 合并到自己的 HTTPS 站点，不要覆盖站点已有的证书和其他路径。它包含公开队列、日志、版本、线上登记、移动登记、二维码创建网页玩家资料、玩家账户与头像、终端私有接口、Bot/管理私有接口和健康检查路由。头像上传精确路径使用 `9m` 请求体上限，其他玩家账户和网页资料创建路径仍为 `1m`。二维码提交页面必须能访问 `/api/player-profile-creation/`，否则扫码后会出现网页 404。
+将 [`cloud-server/nginx-location.conf.example`](../cloud-server/nginx-location.conf.example) 中的 location 合并到自己的 HTTPS 站点，不要覆盖站点已有的证书和其他路径。它包含公开队列、日志、版本、线上登记、移动登记、扫码创建玩家账户、玩家账户与头像、终端私有接口、Bot/管理私有接口和健康检查路由。头像上传精确路径使用 `9m` 请求体上限，其他玩家账户和创建玩家账户的路径仍为 `1m`。二维码提交页面必须能访问 `/api/player-profile-creation/`，否则扫码后会出现网页 404。
 
 ```bash
 sudo nginx -t
@@ -227,7 +227,7 @@ apksigner verify --verbose maimai-Q-1.0.0-terminal.apk
 4. 终端成功上传一次快照，网站能在 10 秒左右看到机台和登记状态。
 5. 终端关闭“允许线上登记”时，网站和 Bot 都拒绝新建，但仍能查看队列和管理已有登记。
 6. 网站创建一份测试线上登记，终端显示“线上登记 · 待签到”，完成签到后再验证 Bot 的“我的排队”。
-7. 登录网页玩家资料，依次测试退出排队、暂缓一次、暂时离开、转至其他机台和修改本次偏好；再通过 Bot 检查同一登记，确认终端是最终结果来源。
+7. 登录玩家账户，依次测试退出排队、暂缓一次、暂时离开、转至其他机台和修改本次偏好；再通过 Bot 检查同一登记，确认终端是最终结果来源。
 8. OneBot 私聊执行“查看队列”“查询人数”“我的资料”，再确认一条主动通知能送达已添加 Bot 好友的测试账号。
 9. 断开 API 网络：终端仍可现场排队；网站、线上登记和 Bot 应显示不可用或等待重试，而不是伪造成功。
 10. 关闭并重新启动容器，确认 SQLite 数据、队列批次和待处理命令没有丢失。

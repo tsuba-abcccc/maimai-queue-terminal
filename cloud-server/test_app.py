@@ -406,7 +406,13 @@ class QueueStatusApiTest(unittest.TestCase):
             json={"qq": "12345678"},
         )
         self.assertEqual(200, unbound.status_code)
-        self.assertEqual({"ok": True, "bound": False}, unbound.get_json())
+        # The QQ is on a local player profile only (maintainer, 2026-11-29: “QQ 仅绑定了本地玩家资料”).
+        self.assertEqual({"ok": True, "bound": False, "state": "PROFILE"}, unbound.get_json())
+        nobody = self.client.post(
+            "/api/player-account/login-lookup",
+            json={"qq": "99999999"},
+        )
+        self.assertEqual({"ok": True, "bound": False, "state": "NONE"}, nobody.get_json())
 
         binding = self.client.post(
             "/api/queue-terminal/player-bindings",
@@ -425,7 +431,7 @@ class QueueStatusApiTest(unittest.TestCase):
             json={"qq": "12345678"},
         )
         self.assertEqual(200, bound.status_code)
-        self.assertEqual({"ok": True, "bound": True}, bound.get_json())
+        self.assertEqual({"ok": True, "bound": True, "state": "ACCOUNT"}, bound.get_json())
         self.assertEqual(
             400,
             self.client.post(
@@ -1024,6 +1030,63 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(409, used.status_code)
         self.assertEqual("PLAYER_PROFILE_CREATION_USED", used.get_json()["code"])
 
+    def test_mobile_player_account_creation_refuses_a_qq_already_on_a_profile(self):
+        # A QQ already on a player profile cannot start a second, separate player account
+        # (maintainer, 2026-11-29); the answer says whether that QQ has an account or only a
+        # local player profile.
+        snapshot = self.remote_ready_snapshot()
+        self.assertEqual(
+            204,
+            self.client.post("/api/queue-status", json=snapshot, headers=self.headers).status_code,
+        )
+        session = self.client.post(
+            "/api/queue-terminal/player-profile-sessions",
+            json={"request_id": "00000000-0000-0000-0000-000000000961"},
+            headers=self.headers,
+        ).get_json()
+        token = session["profile_creation_url"].split("player_profile_creation=", 1)[1]
+        payload = {
+            "nickname": "另一个名字",
+            "gender": "UNDISCLOSED",
+            "default_preference": "ASK_EVERY_TIME",
+            "qq_number": "12345678",
+            "password": "mobile-password",
+            "password_confirmation": "mobile-password",
+            "notification_enabled": False,
+            "notify_queue_changes": False,
+            "notify_playing_position": False,
+            "notify_online_check_in": False,
+            "notify_absence": False,
+            "notify_machine_status": False,
+        }
+        local_only = self.client.post(
+            f"/api/player-profile-creation/sessions/{token}/complete", json=payload
+        )
+        self.assertEqual(409, local_only.status_code)
+        self.assertEqual("QQ_ALREADY_USED", local_only.get_json()["code"])
+        self.assertEqual("PROFILE", local_only.get_json()["qq_state"])
+        self.assertIn("不能另外创建玩家账户", local_only.get_json()["error"])
+        self.assertIn("绑定玩家账户", local_only.get_json()["error"])
+
+        binding = self.client.post(
+            "/api/queue-terminal/player-bindings",
+            json={"profile_id": self.profile_id},
+            headers=self.headers,
+        ).get_json()
+        self.assertEqual(
+            201,
+            self.client.post(
+                f"/api/player-account/bindings/{binding['binding_token']}/complete",
+                json={"password": "bound-password"},
+            ).status_code,
+        )
+        with_account = self.client.post(
+            f"/api/player-profile-creation/sessions/{token}/complete", json=payload
+        )
+        self.assertEqual(409, with_account.status_code)
+        self.assertEqual("ACCOUNT", with_account.get_json()["qq_state"])
+        self.assertEqual("这个 QQ 已绑定玩家账户，请直接登录。", with_account.get_json()["error"])
+
     def test_mobile_player_profile_creation_survives_a_snapshot_before_terminal_echo(self):
         snapshot = self.remote_ready_snapshot()
         self.assertEqual(
@@ -1079,7 +1142,7 @@ class QueueStatusApiTest(unittest.TestCase):
         lookup = self.client.post(
             "/api/player-account/login-lookup", json={"qq": "34567890"}
         )
-        self.assertEqual({"ok": True, "bound": True}, lookup.get_json())
+        self.assertEqual({"ok": True, "bound": True, "state": "ACCOUNT"}, lookup.get_json())
 
     def test_mobile_player_profile_creation_request_id_is_idempotent_for_same_instance(self):
         snapshot = self.remote_ready_snapshot(revision=60)

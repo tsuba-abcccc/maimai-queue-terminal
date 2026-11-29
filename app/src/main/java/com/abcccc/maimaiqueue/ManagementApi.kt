@@ -561,7 +561,7 @@ internal class ManagementApi(
         }
         try {
             val source = JSONObject(readResponse(connection, body))
-            source.optionalString("detail") ?: "玩家网页后台密码已修改。"
+            source.optionalString("detail") ?: "玩家账户密码已修改。"
         } finally {
             connection.disconnect()
         }

@@ -2596,7 +2596,7 @@ def create_player_binding_session():
                 {
                     "ok": False,
                     "code": "TEST_DATA_ACCOUNT_BINDING_UNAVAILABLE",
-                    "error": "当前数据是测试数据，不能绑定网页账户。",
+                    "error": "当前数据是测试数据，不能绑定玩家账户。",
                 }
             ), 409
         profile = connection.execute(
@@ -2621,7 +2621,7 @@ def create_player_binding_session():
                 {
                     "ok": False,
                     "code": "PLAYER_PROFILE_INCOMPLETE",
-                    "error": "请先在现场终端补全玩家资料，再绑定网页账户。",
+                    "error": "请先在现场终端补全玩家资料，再绑定玩家账户。",
                 }
             ), 409
         account = connection.execute(
@@ -2637,7 +2637,7 @@ def create_player_binding_session():
                 {
                     "ok": False,
                     "code": "PLAYER_ACCOUNT_ALREADY_BOUND",
-                    "error": "这份玩家资料已经绑定网页账户，请直接登录；资料和密码请在网页玩家资料中管理。",
+                    "error": "这份玩家资料已经绑定玩家账户，请直接登录，在账户中管理资料和密码。",
                 }
             ), 409
         if account is not None:
@@ -2755,7 +2755,7 @@ def player_binding_state_error(binding: sqlite3.Row | None, now: int):
             {
                 "ok": False,
                 "code": "PLAYER_ACCOUNT_ALREADY_BOUND",
-                "error": "这份玩家资料已经绑定网页账户，请直接登录；资料和密码请在网页玩家资料中管理。",
+                "error": "这份玩家资料已经绑定玩家账户，请直接登录，在账户中管理资料和密码。",
             }
         ), 409
     if binding["setup_version"] <= 0 or binding["qq_number"] is None:
@@ -2974,7 +2974,7 @@ def serialize_player_profile_creation_session(
 def create_player_profile_creation_session():
     source = request.get_json(silent=True)
     if not isinstance(source, dict) or set(source) != {"request_id"}:
-        return jsonify({"ok": False, "error": "网页玩家资料会话参数不完整。"}), 400
+        return jsonify({"ok": False, "error": "创建玩家账户的会话参数不完整。"}), 400
     try:
         session_id = read_uuid(source, "request_id")
     except ValidationError as error:
@@ -3041,7 +3041,7 @@ def create_player_profile_creation_session():
         if not snapshot_is_online(snapshot_row):
             connection.rollback()
             return jsonify(
-                {"ok": False, "error": "现场终端暂时离线，暂不能创建网页玩家资料。"}
+                {"ok": False, "error": "现场终端暂时离线，暂不能创建玩家账户。"}
             ), 503
         if snapshot_row["device_id"] != device_id:
             connection.rollback()
@@ -3064,7 +3064,7 @@ def create_player_profile_creation_session():
                 {
                     "ok": False,
                     "code": "TEST_DATA_PROFILE_CREATION_UNAVAILABLE",
-                    "error": "当前数据是测试数据，不能创建网页玩家资料。",
+                    "error": "当前数据是测试数据，不能创建玩家账户。",
                 }
             ), 409
         if not snapshot.get("website_remote_enabled", False):
@@ -3073,7 +3073,7 @@ def create_player_profile_creation_session():
                 {
                     "ok": False,
                     "code": "WEBSITE_SYNC_DISABLED",
-                    "error": "与服务端同步已关闭，暂不能创建网页玩家资料。",
+                    "error": "与服务端同步已关闭，暂不能创建玩家账户。",
                 }
             ), 409
         _, profile_scope_id = snapshot_storage_context(snapshot_row, snapshot)
@@ -3113,7 +3113,7 @@ def player_profile_creation_state_error(
             {
                 "ok": False,
                 "code": "PLAYER_PROFILE_CREATION_USED",
-                "error": "这次玩家资料创建已经完成，请直接使用网页账户登录。",
+                "error": "这次玩家账户已经创建完成，请直接登录。",
             }
         ), 409
     if session["expires_at"] <= now:
@@ -3154,7 +3154,7 @@ def complete_player_profile_creation_session(session_token: str):
     # The player app also says which client the new session is for ("client").
     if not isinstance(source, dict) or set(source) - {"client"} != required_fields:
         return jsonify(
-            {"ok": False, "error": "请填写完整的网页玩家资料和账户密码。"}
+            {"ok": False, "error": "请填写完整的玩家资料和账户密码。"}
         ), 400
     try:
         client = read_player_session_client(source)
@@ -3232,7 +3232,7 @@ def complete_player_profile_creation_session(session_token: str):
                 {
                     "ok": False,
                     "code": "PLAYER_PROFILE_CREATION_UNAVAILABLE",
-                    "error": "现场终端已停止长期网页资料创建，请重新打开二维码。",
+                    "error": "现场终端已关闭扫码创建玩家账户，请在现场终端重新打开二维码。",
                 }
             ), 409
         _, profile_scope_id = snapshot_storage_context(snapshot_row, snapshot)
@@ -3247,7 +3247,7 @@ def complete_player_profile_creation_session(session_token: str):
             ), 409
         duplicate = connection.execute(
             """
-            SELECT profile_id, nickname, qq_number
+            SELECT profile_id, nickname, qq_number, web_account_bound
             FROM player_profile
             WHERE device_id = ?
               AND (lower(nickname) = lower(?) OR qq_number = ?)
@@ -3258,11 +3258,26 @@ def complete_player_profile_creation_session(session_token: str):
         if duplicate is not None:
             if duplicate["qq_number"] == qq_number:
                 connection.rollback()
+                # A QQ already on a player profile cannot start a second, separate player
+                # account (maintainer, 2026-11-29): log in, or bind that profile at the terminal.
+                if duplicate["web_account_bound"]:
+                    return jsonify(
+                        {
+                            "ok": False,
+                            "code": "QQ_ALREADY_USED",
+                            "qq_state": "ACCOUNT",
+                            "error": "这个 QQ 已绑定玩家账户，请直接登录。",
+                        }
+                    ), 409
                 return jsonify(
                     {
                         "ok": False,
                         "code": "QQ_ALREADY_USED",
-                        "error": "这个 QQ 已经关联其他玩家资料，请更换 QQ，或回到现场终端选择已有资料。",
+                        "qq_state": "PROFILE",
+                        "error": (
+                            "这个 QQ 已绑定玩家资料，不能另外创建玩家账户。请回到现场终端，"
+                            "在玩家资料库中打开这份资料，选择“绑定玩家账户”。"
+                        ),
                     }
                 ), 409
             connection.rollback()
@@ -3413,11 +3428,13 @@ def current_player_account_session_for_id(
 
 
 def lookup_player_account_login():
-    """Return only whether a QQ number has a current web account binding.
+    """Return what a QQ number has: a player account, only a local player profile, or nothing.
 
-    The staged login UI needs to decide whether to render a password field.
-    No profile, account, or venue data is returned here; authentication still
-    happens exclusively through ``/login``.
+    The staged login UI needs to decide whether to render a password field, and what to tell
+    a QQ without an account (maintainer, 2026-11-29: 区分“QQ 已绑定玩家账户”和“QQ 仅绑定了
+    本地玩家资料”). `bound` stays for older pages. No profile, account, or venue data is
+    returned here (whether a QQ has a profile can already be learnt from online joining);
+    authentication still happens exclusively through ``/login``.
     """
     source = request.get_json(silent=True)
     if not isinstance(source, dict) or set(source) != {"qq"}:
@@ -3461,6 +3478,20 @@ def lookup_player_account_login():
             """,
             (qq_number,),
         ).fetchone()
+        profile = None
+        if account is None:
+            profile = connection.execute(
+                """
+                SELECT 1
+                FROM player_profile AS profile
+                JOIN current_player_profile AS current_profile
+                  ON current_profile.profile_scope_id = profile.device_id
+                 AND current_profile.profile_id = profile.profile_id
+                WHERE profile.qq_number = ?
+                LIMIT 1
+                """,
+                (qq_number,),
+            ).fetchone()
         # Keep account-existence probing bounded without treating a successful
         # lookup as a failed password attempt. The lookup action has its own,
         # more generous request budget so normal staged-login retries do not
@@ -3473,7 +3504,8 @@ def lookup_player_account_login():
             limit=current_app.config["PLAYER_AUTH_LOOKUP_LIMIT_REQUESTS"],
         )
         connection.commit()
-    return jsonify({"ok": True, "bound": account is not None})
+    state = "ACCOUNT" if account is not None else "PROFILE" if profile is not None else "NONE"
+    return jsonify({"ok": True, "bound": account is not None, "state": state})
 
 
 def login_player_account():
@@ -3572,7 +3604,7 @@ def read_current_player_account():
                     {
                         "ok": False,
                         "code": "ACCOUNT_LOGIN_REQUIRED",
-                        "error": "请先登录网页账户。",
+                        "error": "请先登录玩家账户。",
                     }
                 ),
                 401,
@@ -3734,7 +3766,7 @@ def update_current_player_account_profile():
                         "ok": False,
                         "code": "QQ_ALREADY_USED",
                         "field": "qq_number",
-                        "error": "这个 QQ 已经关联其他玩家资料。",
+                        "error": "这个 QQ 已绑定其他玩家资料。",
                     }
                 ), 409
 
@@ -4076,7 +4108,7 @@ def update_current_player_account_password():
         {
             "ok": True,
             "account": serialize_player_account(updated_account),
-            "message": "密码已修改，其他设备上的网页登录已退出。",
+            "message": "密码已修改，这个账户在其他设备上的登录已退出。",
         }
     )
 
@@ -7390,7 +7422,7 @@ def read_online_profile():
                     "ok": False,
                     "code": "PROFILE_NOT_FOUND",
                     "error": (
-                        "这个 QQ 尚未关联玩家资料。请先在现场终端的玩家资料库中"
+                        "这个 QQ 尚未绑定玩家资料。请先在现场终端的玩家资料库中"
                         "创建资料并填写 QQ。"
                     ),
                 }
@@ -9900,7 +9932,7 @@ def create_queue_operation_command(
                     "ok": False,
                     "code": "PROFILE_NOT_FOUND",
                     "error": (
-                        "这个 QQ 尚未关联玩家资料。请先在现场终端的玩家资料库中"
+                        "这个 QQ 尚未绑定玩家资料。请先在现场终端的玩家资料库中"
                         "创建资料并填写 QQ。"
                     ),
                 }
@@ -11450,7 +11482,7 @@ def submit_mobile_registration_session(session_token: str):
                         else "NICKNAME_ALREADY_USED"
                     ),
                     "error": (
-                        "这个 QQ 已经关联其他玩家资料。"
+                        "这个 QQ 已绑定其他玩家资料。"
                         if duplicate_qq
                         else "这个昵称已经用于其他玩家资料。"
                     ),
@@ -12546,7 +12578,7 @@ def update_management_player_password(profile_id: str):
         if account is None or not profile["web_account_bound"]:
             connection.rollback()
             return jsonify(
-                {"ok": False, "error": "玩家尚未绑定网页后台，暂不能修改密码。"}
+                {"ok": False, "error": "这份玩家资料尚未绑定玩家账户，暂不能修改密码。"}
             ), 409
         salt = secrets.token_bytes(16)
         password_hash = hash_player_account_password(new_password, salt)
@@ -12572,7 +12604,7 @@ def update_management_player_password(profile_id: str):
         {
             "ok": True,
             "profile_id": profile_id,
-            "detail": "玩家网页后台密码已修改，原有登录会话已全部退出。",
+            "detail": "玩家账户密码已修改，原有登录会话已全部退出。",
         }
     ), 200
 

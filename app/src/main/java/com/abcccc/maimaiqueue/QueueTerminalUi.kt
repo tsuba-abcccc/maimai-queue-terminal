@@ -301,7 +301,7 @@ private suspend fun processPlayerProfileDeleteCommand(
         PlayerProfileDeletePersistenceResult.Applied ->
             PlayerProfileDeleteCommandOutcome(
                 applied = true,
-                detail = "玩家资料已删除，网页账户和现有会话已失效。",
+                detail = "玩家资料已删除，玩家账户和现有会话已失效。",
                 deletedProfile = profile,
                 persistenceFailed = false
             )
@@ -3434,7 +3434,7 @@ internal fun RegistrationApp() {
                 if (session == null) {
                     playerProfileCreationFailureDetail =
                         queueCommandClient.commandSyncFailureDetail
-                            ?: "暂时无法创建网页玩家资料页面，请稍后重试。"
+                            ?: "暂时无法创建玩家账户页面，请稍后重试。"
                 } else {
                     playerProfileCreationSession = session
                 }
@@ -3522,7 +3522,7 @@ internal fun RegistrationApp() {
             normalizedQqNumber != existingProfile.normalizedQqNumber()
         ) {
             playerProfileWriteFailureDetail =
-                "这份资料已绑定网页账户，QQ 只能在网页玩家资料中修改。"
+                "这份资料已绑定玩家账户，QQ 只能在玩家账户中修改。"
             return
         }
         val completedNewSettings = existingProfile?.hasCompleteRequiredDetails != true
@@ -4197,7 +4197,7 @@ internal fun RegistrationApp() {
                 if (session == null) {
                     playerAccountBindingFailureDetail =
                         queueCommandClient.commandSyncFailureDetail
-                            ?: "暂时无法创建网页账户绑定，请稍后重试。"
+                            ?: "暂时无法绑定玩家账户，请稍后重试。"
                 } else {
                     playerAccountBindingSession = session
                 }
@@ -6993,7 +6993,7 @@ internal fun RegistrationApp() {
                                             terminalInstallation.registrationState ==
                                                 TerminalInstallationRegistrationState.VENUE_MISMATCH ->
                                                 "当前服务器属于另一机厅，请先在应用设置中修正连接。"
-                                            else -> "正在核对服务器所属机厅，完成后才能绑定网页账户。"
+                                            else -> "正在核对服务器所属机厅，完成后才能绑定玩家账户。"
                                         },
                                         onEditProfile = {
                                             openEditPlayerProfile(profile, Screen.PLAYER_PROFILE_DETAIL)
@@ -7084,7 +7084,7 @@ internal fun RegistrationApp() {
                                         terminalInstallation.registrationState ==
                                             TerminalInstallationRegistrationState.VENUE_MISMATCH ->
                                             "当前服务器属于另一机厅，请先在应用设置中修正连接。"
-                                        else -> "正在核对服务器所属机厅，完成后才能绑定网页账户。"
+                                        else -> "正在核对服务器所属机厅，完成后才能绑定玩家账户。"
                                     },
                                     onPreferenceChange = { profileJoinPreference = it },
                                     onRememberPreferenceChange = { rememberProfileJoinPreference = it },
@@ -16542,7 +16542,7 @@ private fun WebAccountBindingButton(
 ) {
     val context = LocalContext.current
     val bindingEnabled = enabled && !loading
-    val bindingLabel = if (loading) "正在创建绑定页面" else "绑定网页账户"
+    val bindingLabel = if (loading) "正在创建绑定页面" else "绑定玩家账户"
     Box(
         Modifier.height(40.dp).clip(RoundedCornerShape(10.dp))
             .clickable {
@@ -16609,7 +16609,7 @@ private fun PlayerProfileBrowseScreen(
             FlowDetailRow("QQ 显示范围", qqVisibilityLabel(profile.qqVisibility))
             FlowDetailRow("排队通知", if (profile.notificationPreferences.enabled) "已开启" else "已关闭")
             FlowDetailRow(
-                "网页账户",
+                "玩家账户",
                 when {
                     !profile.webAccountBound -> "未绑定"
                     profile.canEditOnTerminal -> "已绑定"
@@ -16661,7 +16661,7 @@ private fun flowProfileDetails(profile: PlayerProfile, preferenceCaption: String
     ).joinToString("·")
 
 /** Says that a profile is bound to a web account, on the profile cards (usability U6). */
-internal const val BOUND_PROFILE_FACT = "已绑定网页账户"
+internal const val BOUND_PROFILE_FACT = "已绑定玩家账户"
 
 /**
  * A single choice laid out across one row of a white group, for short options such as gender.
@@ -17475,11 +17475,11 @@ private fun PlayerProfileEditorScreen(
     val normalizedQqNumber = normalizeOptionalContact(qqNumber)
     val qqSyntaxValid = normalizedQqNumber != null && isValidQqNumber(normalizedQqNumber)
     val contactValid = qqSyntaxValid && !qqAlreadyExists
-    val webBoundContactNote = "这份资料已绑定网页账户，QQ 只能在网页玩家资料中修改。"
+    val webBoundContactNote = "这份资料已绑定玩家账户，QQ 只能在玩家账户中修改。"
     val contactProblem = when {
         normalizedQqNumber == null -> "请输入 QQ 号。"
         !qqSyntaxValid -> "QQ 号应为 5 至 12 位数字。"
-        qqAlreadyExists -> "这个 QQ 号已经用于另一份玩家资料。"
+        qqAlreadyExists -> "这个 QQ 已绑定另一份玩家资料。"
         else -> null
     }
     val nicknameProblem = when {
@@ -18309,7 +18309,7 @@ private fun IncompletePlayerProfileScreen(
 }
 
 private const val terminalProfileEditingDisabledReason =
-    "这份资料已绑定网页账户，且未允许现场终端编辑。请由玩家登录网页重新开放终端编辑权限。"
+    "这份资料已绑定玩家账户，且未允许现场终端编辑。请由玩家登录账户，重新开放终端编辑权限。"
 
 @Composable
 private fun ClaimPreferenceMismatchDialog(
@@ -22130,7 +22130,7 @@ private fun PlayerProfileSavingOverlay() {
 private fun PlayerProfileCreationLoadingDialog() {
     ModalSurface(onDismiss = {}, width = 430.dp, dismissible = false) {
         Text(
-            "正在准备网页资料二维码",
+            "正在准备创建玩家账户的二维码",
             color = PrimaryText,
             fontSize = 20.sp,
             fontWeight = FontWeight.SemiBold
@@ -22161,8 +22161,10 @@ private fun PlayerProfileCreationDialog(
 ) {
     val expired = nowMillis >= session.expiresAtMillis
     ModalSurface(onDismiss, width = 500.dp) {
+        // The way in to both choices: scanning creates a player account, the button below only a
+        // local player profile (maintainer, 2026-11-29).
         Text(
-            "创建网页玩家资料",
+            "创建玩家资料",
             color = PrimaryText,
             fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold
@@ -22172,7 +22174,7 @@ private fun PlayerProfileCreationDialog(
             if (expired) {
                 "这张二维码已过期，请重新生成后再扫码。"
             } else {
-                "请使用手机扫描二维码，在网页中填写玩家资料并设置密码。完成后会立即绑定网页账户。"
+                "请使用手机扫描二维码，填写玩家资料并设置密码，创建玩家账户。"
             },
             color = if (expired) Destructive else SecondaryText,
             fontSize = 14.sp,
@@ -22183,7 +22185,7 @@ private fun PlayerProfileCreationDialog(
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 QrCodeImage(
                     content = session.profileCreationUrl,
-                    contentDescription = "创建网页玩家资料二维码",
+                    contentDescription = "创建玩家账户二维码",
                     size = 224.dp
                 )
             }
@@ -22229,7 +22231,7 @@ private fun PlayerProfileCreationFailureDialog(
 ) {
     ModalSurface(onDismiss, width = 470.dp) {
         Text(
-            "无法创建网页资料二维码",
+            "无法创建玩家账户二维码",
             color = PrimaryText,
             fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold
@@ -22242,7 +22244,7 @@ private fun PlayerProfileCreationFailureDialog(
             onRetry,
             Modifier.fillMaxWidth(),
             enabled = retryEnabled,
-            disabledReason = "正在向服务端创建网页资料页面。"
+            disabledReason = "正在向服务端创建玩家账户页面。"
         )
         Spacer(Modifier.height(8.dp))
         SecondaryButton("仅创建本地玩家资料", onCreateLocal, Modifier.fillMaxWidth())
@@ -22354,7 +22356,7 @@ private fun PlayerAccountBindingDialog(
     val expired = nowMillis >= session.expiresAtMillis
     ModalSurface(onDismiss, width = 500.dp) {
         Text(
-            "绑定网页账户",
+            "绑定玩家账户",
             color = PrimaryText,
             fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold
@@ -22396,7 +22398,7 @@ private fun PlayerAccountBindingDialog(
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 QrCodeImage(
                     content = session.bindingUrl,
-                    contentDescription = "网页账户绑定二维码",
+                    contentDescription = "绑定玩家账户二维码",
                     size = 224.dp
                 )
             }
@@ -22438,7 +22440,7 @@ private fun PlayerAccountBindingFailureDialog(
 ) {
     ModalSurface(onDismiss, width = 450.dp) {
         Text(
-            "无法绑定网页账户",
+            "无法绑定玩家账户",
             color = PrimaryText,
             fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold
@@ -23194,7 +23196,7 @@ private fun VersionHistoryDialog(onDismiss: () -> Unit) {
         Triple(
             "0.13.2",
             "自定义头像与管理端收尾",
-            "已绑定网页账户的玩家可以在网页个人资料顶部点击头像，从系统图库上传自定义头像；现场终端只在原有玩家头像位置显示，加载失败时继续使用昵称首字。管理端补齐登记开关、营业时间、机台配置与状态、终端策略和日志管理。"
+            "已绑定网页账户的玩家可以在网页个人资料顶部点击头像，从系统图库上传自定义头像；现场终端只在原有玩家头像位置显示，加载失败时继续使用昵称首字。管理后台补齐登记开关、营业时间、机台配置与状态、终端策略和日志管理。"
         ),
         Triple(
             "0.13.1",

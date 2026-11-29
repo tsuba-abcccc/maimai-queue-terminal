@@ -2778,7 +2778,7 @@ private fun ManagementProfilesPage(
                         Spacer(Modifier.height(6.dp))
                     Text(
                         text = buildString {
-                            append(if (profile.webAccountBound) "网页账户已绑定" else "网页账户未绑定")
+                            append(if (profile.webAccountBound) "已绑定玩家账户" else "未绑定玩家账户")
                             append("·")
                             append(if (profile.terminalEditingAllowed) "终端可编辑" else "终端编辑已锁定")
                         },
@@ -2992,7 +2992,7 @@ private fun ManagementPasswordDialog(
     var confirmation by remember(profile.id) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("修改“${profile.nickname}”的网页密码") },
+        title = { Text("修改“${profile.nickname}”的账户密码") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -3035,7 +3035,7 @@ private fun ManagementProfileDeleteDialog(
         title = { Text("删除玩家资料？") },
         text = {
             Text(
-                "确认后，“${profile.nickname}”的玩家资料会被删除，网页账户、密码和现有登录会话也会失效。此操作无法撤销。这份资料仍有登记在排队时，现场终端会拒绝删除。",
+                "确认后，“${profile.nickname}”的玩家资料会被删除，玩家账户和现有登录会话也会失效。此操作无法撤销。这份资料仍有登记在排队时，现场终端会拒绝删除。",
                 color = PrimaryText
             )
         },

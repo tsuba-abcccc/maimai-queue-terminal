@@ -4,7 +4,7 @@
 
 ## 数据权威关系
 
-- 机厅终端始终是队列操作和轮换结果的最终数据源。未绑定网页账户的玩家资料仍由终端管理；绑定后的账户字段由服务端按资料修订号保护，旧终端快照不能覆盖网页更新。
+- 机厅终端始终是队列操作和轮换结果的最终数据源。未绑定玩家账户的玩家资料仍由终端管理；绑定后的账户字段由服务端按资料修订号保护，旧终端快照不能覆盖网页更新。
 - 终端操作先写入本机，再上传服务器；服务器不可用时不影响现场排队。
 - 网站和 QQ Bot 的修改先保存为待执行命令，终端拉取并按本地规则校验，通过后才成为正式数据。
 - 终端可以独立关闭“QQ Bot 联动”；关闭时 Bot 接口停止服务，待执行命令失效，关闭期间不积压通知。
@@ -78,11 +78,11 @@ QUEUE_LATEST_BOT_VERSION=0.4.0
 
 `QUEUE_PUBLIC_SITE_URL` 是终端“使用移动设备登记”二维码打开的排队页面。`QUEUE_MOBILE_SESSION_TTL_SECONDS` 控制二维码有效时间，默认 10 分钟；`QUEUE_MOBILE_SESSION_RETENTION_SECONDS` 控制已结束会话和结果的保留时间，默认 24 小时。
 
-`QUEUE_PLAYER_PROFILE_CREATION_TTL_SECONDS` 控制终端“创建网页玩家资料”二维码的有效时间，默认 10 分钟；`QUEUE_PLAYER_PROFILE_CREATION_SESSION_RETENTION_SECONDS` 控制已完成或过期创建会话的保留时间，默认 24 小时。创建会话会绑定终端运行实例，终端重启后旧二维码不能继续提交。
+`QUEUE_PLAYER_PROFILE_CREATION_TTL_SECONDS` 控制终端“创建玩家资料”弹窗中创建玩家账户的二维码的有效时间，默认 10 分钟；`QUEUE_PLAYER_PROFILE_CREATION_SESSION_RETENTION_SECONDS` 控制已完成或过期创建会话的保留时间，默认 24 小时。创建会话会绑定终端运行实例，终端重启后旧二维码不能继续提交。
 
-`QUEUE_PLAYER_ACCOUNT_SITE_URL` 是终端“绑定网页账户”二维码打开的页面；留空时使用 `QUEUE_PUBLIC_SITE_URL`。公开 HTTPS 部署必须保持 `QUEUE_PLAYER_COOKIE_SECURE=true`。账户会话默认保留 30 天，绑定二维码默认 10 分钟有效；登录、绑定、修改 QQ 或修改密码连续验证失败 5 次后默认限制 15 分钟。
+`QUEUE_PLAYER_ACCOUNT_SITE_URL` 是终端“绑定玩家账户”二维码打开的页面；留空时使用 `QUEUE_PUBLIC_SITE_URL`。公开 HTTPS 部署必须保持 `QUEUE_PLAYER_COOKIE_SECURE=true`。账户会话默认保留 30 天，绑定二维码默认 10 分钟有效；登录、绑定、修改 QQ 或修改密码连续验证失败 5 次后默认限制 15 分钟。
 
-`QUEUE_PLAYER_AVATAR_DIRECTORY` 保存网页账户上传后统一生成的 512 × 512 WebP。该目录必须与 SQLite 一起持久化和备份，只允许 API 服务账户写入；不要放在每次部署都会替换的源码目录。未显式配置时默认使用数据库同级的 `avatars` 目录。头像处理依赖 `requirements.txt` 中的 Pillow。
+`QUEUE_PLAYER_AVATAR_DIRECTORY` 保存玩家账户上传后统一生成的 512 × 512 WebP。该目录必须与 SQLite 一起持久化和备份，只允许 API 服务账户写入；不要放在每次部署都会替换的源码目录。未显式配置时默认使用数据库同级的 `avatars` 目录。头像处理依赖 `requirements.txt` 中的 Pillow。
 
 ## 接口边界
 
@@ -103,7 +103,7 @@ POST /api/queue-online/join                    {"request_id":"<UUID>","qq":"<QQ�
 GET  /api/queue-online/commands/<command_id>
 ```
 
-玩家网页账户使用现场终端生成的一次性绑定凭据和浏览器会话，不使用终端或 Bot 令牌：
+玩家玩家账户使用现场终端生成的一次性绑定凭据和浏览器会话，不使用终端或 Bot 令牌：
 
 ```text
 POST /api/queue-terminal/player-bindings

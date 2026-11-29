@@ -128,8 +128,8 @@ async function submit() {
       body: JSON.stringify(payload)
     })
     resultDetail.value = result.account?.profile?.nickname
-      ? `“${result.account.profile.nickname}”已经创建并绑定网页账户。`
-      : '玩家资料已经创建并绑定网页账户。'
+      ? `“${result.account.profile.nickname}”的玩家账户已经创建。`
+      : '玩家账户已经创建。'
     step.value = 'SUCCESS'
   } catch (error) {
     if (['QQ_ALREADY_USED', 'NICKNAME_ALREADY_USED', 'PASSWORD_MISMATCH', 'PASSWORD_TOO_SHORT', 'PASSWORD_TOO_LONG'].includes(error?.code)) {
@@ -176,7 +176,7 @@ onBeforeUnmount(() => {})
           <div class="profile-creation-brand">
             <span aria-hidden="true"><Smartphone :size="22" /></span>
             <div>
-              <h1>创建网页玩家资料</h1>
+              <h1>创建玩家账户</h1>
               <p v-if="session?.venue?.name">{{ session.venue.name }}</p>
               <p v-else>连接现场玩家资料库</p>
             </div>
@@ -188,7 +188,7 @@ onBeforeUnmount(() => {})
 
         <section v-if="step === 'LOADING' || step === 'SUBMITTING'" class="profile-creation-result" aria-live="polite">
           <span class="is-progress" aria-hidden="true"><RefreshCw :size="25" /></span>
-          <h2>{{ step === 'LOADING' ? '正在准备创建页面' : '正在创建网页玩家资料' }}</h2>
+          <h2>{{ step === 'LOADING' ? '正在准备创建页面' : '正在创建玩家账户' }}</h2>
           <p>{{ step === 'LOADING' ? '请稍候。' : '请保持页面打开，不要重复提交。' }}</p>
         </section>
 
@@ -196,7 +196,7 @@ onBeforeUnmount(() => {})
           <section class="profile-creation-intro">
             <span>来自现场终端</span>
             <h2>填写玩家资料并设置密码</h2>
-            <p>创建后，这份玩家资料会保存到当前机厅的玩家资料库，并立即绑定网页账户；之后可以使用 QQ 和密码登录网页修改资料。</p>
+            <p>玩家账户包含玩家资料和登录密码。创建后，玩家资料会保存到当前机厅的玩家资料库；之后可以使用 QQ 和密码登录账户，自行修改资料。</p>
           </section>
           <form class="profile-creation-form" @submit.prevent="submit">
             <label><span>玩家昵称</span><input v-model="draft.nickname" maxlength="18" autocomplete="nickname" placeholder="输入现场容易辨认的昵称" /></label>
@@ -204,14 +204,14 @@ onBeforeUnmount(() => {})
               <button v-for="value in ['MALE', 'FEMALE', 'UNDISCLOSED']" :key="value" type="button"
                 :class="{ active: draft.gender === value }" @click="draft.gender = value">{{ genderLabel(value) }}</button>
             </div></fieldset>
-            <label><span>QQ 号</span><input v-model="draft.qq_number" inputmode="numeric" maxlength="12" autocomplete="username" placeholder="5 至 12 位数字" @input="draft.qq_number = draft.qq_number.replace(/\D/g, '').slice(0, 12)" /><small>QQ 用于网页登录、现场联系和排队通知。</small></label>
+            <label><span>QQ 号</span><input v-model="draft.qq_number" inputmode="numeric" maxlength="12" autocomplete="username" placeholder="5 至 12 位数字" @input="draft.qq_number = draft.qq_number.replace(/\D/g, '').slice(0, 12)" /><small>QQ 用于登录玩家账户、现场联系和排队通知。</small></label>
             <fieldset><legend>默认游玩偏好</legend><div class="profile-choice-row is-three">
               <button v-for="value in ['OPEN_TO_JOIN', 'SOLO', 'ASK_EVERY_TIME']" :key="value" type="button"
                 :class="{ active: draft.default_preference === value }" @click="draft.default_preference = value">{{ preferenceLabel(value) }}</button>
             </div></fieldset>
             <label><span>账户密码</span><input v-model="draft.password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="至少 8 个字符" /><small>请设置本人能够记住的密码；忘记密码时，需要联系管理员重置。</small></label>
             <label><span>再次输入密码</span><input v-model="draft.password_confirmation" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="再次输入账户密码" /></label>
-            <p class="profile-creation-fixed-note">绑定网页账户后，QQ 号会显示在网页端的登记详情中，现场终端默认不能编辑这份玩家资料；之后可以登录网页账户更改这两项设置。</p>
+            <p class="profile-creation-fixed-note">创建玩家账户后，QQ 号会显示在网页端的登记详情中，现场终端默认不能编辑这份玩家资料；之后可以登录账户更改这两项设置。</p>
             <MobileProfileSettings :settings="draft" :show-visibility="false" @change="updateSetting" />
             <p v-if="errorDetail" class="profile-form-error" role="alert">{{ errorDetail }}</p>
             <button class="profile-primary" type="submit" :disabled="!formValid || submitting"><Check :size="17" />确认创建并绑定</button>
@@ -220,15 +220,15 @@ onBeforeUnmount(() => {})
 
         <section v-else-if="step === 'SUCCESS'" class="profile-creation-result is-success" aria-live="polite">
           <span aria-hidden="true"><Check :size="28" /></span>
-          <h2>网页玩家资料已创建</h2>
+          <h2>玩家账户已创建</h2>
           <p>{{ resultDetail }}</p>
-          <p>当前浏览器已经登录该网页账户，可以返回队列继续操作。</p>
+          <p>当前浏览器已经登录这个玩家账户，可以返回队列继续操作。</p>
           <button class="profile-primary" type="button" @click="leaveFlow">返回队列</button>
         </section>
 
         <section v-else class="profile-creation-result is-error" aria-live="assertive">
           <span aria-hidden="true"><TriangleAlert :size="25" /></span>
-          <h2>{{ step === 'SUBMIT_ERROR' ? '暂时无法确认创建结果' : '无法继续创建网页玩家资料' }}</h2>
+          <h2>{{ step === 'SUBMIT_ERROR' ? '暂时无法确认创建结果' : '无法继续创建玩家账户' }}</h2>
           <p>{{ step === 'SUBMIT_ERROR' ? resultDetail : errorDetail }}</p>
           <button class="profile-primary" type="button" @click="initialize">重新打开</button>
           <button class="profile-secondary" type="button" @click="leaveFlow">返回队列</button>

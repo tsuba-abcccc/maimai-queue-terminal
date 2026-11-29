@@ -115,6 +115,9 @@ const qq = ref('')
 const password = ref('')
 const passwordConfirmation = ref('')
 const loginStep = ref('QQ')
+// What a QQ without an account has: 'PROFILE' (only a local player profile) or 'NONE'; null
+// from a server that only says whether there is an account (maintainer, 2026-11-29).
+const lookupState = ref(null)
 const forgotPasswordVisible = ref(false)
 const bindingCompleted = ref(false)
 const activeSection = ref('overview')
@@ -165,8 +168,8 @@ const queueNoticeText = computed(() => (
 ))
 
 const title = computed(() => {
-  if (props.bindingToken && !bindingCompleted.value) return '绑定网页账户'
-  return account.value ? '玩家资料' : '登录玩家资料'
+  if (props.bindingToken && !bindingCompleted.value) return '绑定玩家账户'
+  return account.value ? '玩家账户' : '登录玩家账户'
 })
 
 function cookieValue(name) {
@@ -302,6 +305,7 @@ async function lookupLoginAccount() {
       loginStep.value = 'PASSWORD'
       password.value = ''
     } else {
+      lookupState.value = ['PROFILE', 'NONE'].includes(response.state) ? response.state : null
       loginStep.value = 'UNBOUND'
     }
   } catch (lookupError) {
@@ -1021,7 +1025,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :disabled="avatarSubmitting"
-          aria-label="关闭玩家资料"
+          aria-label="关闭玩家账户"
           title="关闭"
           @click="requestClose"
         >
@@ -1043,7 +1047,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p class="account-explanation">
-          请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定网页账户；之后使用 QQ 和密码登录。
+          请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 和密码登录。
         </p>
         <form v-if="binding" @submit.prevent="completeBinding">
           <label>
@@ -1067,7 +1071,7 @@ onBeforeUnmount(() => {
       <template v-else-if="account">
         <div class="account-success">
           <CircleCheck :size="20" aria-hidden="true" />
-          <span>{{ bindingCompleted ? '网页账户已绑定' : '当前已登录' }}</span>
+          <span>{{ bindingCompleted ? '玩家账户已绑定' : '当前已登录' }}</span>
         </div>
         <div class="account-avatar-editor">
           <button
@@ -1123,7 +1127,7 @@ onBeforeUnmount(() => {
             <div><dt>排队通知</dt><dd>{{ account.profile.notification_enabled ? '已开启' : '已关闭' }}</dd></div>
             <div><dt>终端编辑</dt><dd>{{ account.profile.terminal_editing_allowed ? '已允许' : '未允许' }}</dd></div>
           </dl>
-          <p class="account-explanation">网页登录绑定的是当前机厅的玩家资料。跨端同步可能需要终端下一次连接服务端后才会完成。</p>
+          <p class="account-explanation">玩家账户绑定的是当前机厅的玩家资料。跨端同步可能需要终端下一次连接服务端后才会完成。</p>
           <div class="account-queue-heading">
             <div>
               <strong>我的排队</strong>
@@ -1445,7 +1449,7 @@ onBeforeUnmount(() => {
         </form>
 
         <form v-else-if="activeSection === 'security'" class="account-settings-form" @submit.prevent="changePassword">
-          <p class="account-explanation">修改密码后，其他设备上的网页登录会立即退出；当前页面会保持登录。</p>
+          <p class="account-explanation">修改密码后，这个账户在其他设备上的登录会立即退出；当前页面会保持登录。</p>
           <label>
             <span>当前密码</span>
             <input v-model="passwordForm.current" type="password" autocomplete="current-password" maxlength="128" required />
@@ -1478,7 +1482,7 @@ onBeforeUnmount(() => {
 
       <form v-else @submit.prevent="loginStep === 'QQ' ? lookupLoginAccount() : login()">
         <template v-if="loginStep === 'QQ'">
-          <p class="account-explanation">先输入 QQ 号，确认是否已经绑定网页玩家资料。</p>
+          <p class="account-explanation">先输入 QQ 号，确认是否已经绑定玩家账户。</p>
           <label>
             <span>QQ</span>
             <input v-model="qq" type="text" inputmode="numeric" autocomplete="username" maxlength="12"
@@ -1514,8 +1518,18 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <div class="account-unbound-note">
-            <strong>这个 QQ 尚未绑定网页玩家资料</strong>
-            <p>请先在现场终端打开对应的玩家资料，选择“绑定网页账户”并扫码设置密码。完成绑定后，再使用 QQ 和密码登录。</p>
+            <template v-if="lookupState === 'PROFILE'">
+              <strong>这个 QQ 仅绑定了本地玩家资料</strong>
+              <p>请在现场终端的玩家资料库中打开这份资料，选择“绑定玩家账户”并扫码设置密码。完成后，再使用 QQ 和密码登录。</p>
+            </template>
+            <template v-else-if="lookupState === 'NONE'">
+              <strong>这个 QQ 尚未绑定玩家资料</strong>
+              <p>请在现场终端创建玩家资料时，用手机扫描二维码创建玩家账户。完成后，再使用 QQ 和密码登录。</p>
+            </template>
+            <template v-else>
+              <strong>这个 QQ 尚未绑定玩家账户</strong>
+              <p>请先在现场终端打开对应的玩家资料，选择“绑定玩家账户”并扫码设置密码。完成绑定后，再使用 QQ 和密码登录。</p>
+            </template>
           </div>
           <button class="account-secondary account-change-qq" type="button" @click="resetLoginStep">更换 QQ</button>
         </template>

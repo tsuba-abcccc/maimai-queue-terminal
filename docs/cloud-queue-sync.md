@@ -5,10 +5,10 @@
 - Android 终端是队列的最终数据源。服务端同一时间只保存一份队列快照，并且只把一台现场终端的一个运行实例视为权威来源。
 - 现场修改先在本机生效，再异步上传；网络故障不能阻止排队。
 - 网站和 QQ Bot 的排队操作、QQ Bot 的资料修改、使用移动设备登记，以及管理端对队列、玩家资料和终端设置的修改，都以待执行命令返回终端，经本地规则校验和落盘后才算生效。服务端可以拒绝尚未完成的命令，但只有终端的回执能把命令标记为 `APPLIED`。
-- 玩家资料库同样以终端为准，网页账户则由服务端保存。玩家在网页上修改资料、上传头像、绑定账户或通过二维码建档时，服务端直接写入玩家资料，不经过命令，终端通过同步云端资料取回。已绑定网页账户的资料，其 QQ、头像、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision` 始终取服务端保存的值，见“网页账户字段”。
+- 玩家资料库同样以终端为准，玩家账户则由服务端保存。玩家在网页上修改资料、上传头像、绑定账户或通过二维码建档时，服务端直接写入玩家资料，不经过命令，终端通过同步云端资料取回。已绑定玩家账户的资料，其 QQ、头像、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision` 始终取服务端保存的值，见“玩家账户字段”。
 - 管理端删除玩家资料的命令被终端应用后，服务端永久记录这份资料已删除，之后的快照不能把它重新建立。
-- 公开队列数据与私有玩家资料分开保存和提供。公开快照和公开日志不包含玩家资料库、资料 UUID 和性别；QQ 只在玩家把公开范围设为 `PUBLIC_WEBSITE` 时出现在本人当前有效的登记上。带有全部 QQ 的玩家资料库只对持有终端令牌、Bot 令牌或管理令牌的服务开放；移动设备登记会话在有效期内可以列出资料，但 `TERMINAL_ONLY` 资料不返回 QQ 原文；其余接口只能凭 QQ、一次性会话令牌或网页账户会话读取单份资料。
-- QQ 是玩家在 Bot 中的身份键，也是网页账户的登录名；当前版本不再保存手机号。Bot 和管理端的资料修改命令不能更改 QQ，已绑定网页账户的资料只能由玩家在网页凭当前密码修改 QQ。版本 8 起每份资料另有六位玩家编号 `public_player_id`，服务端保存后不会被终端上传的值替换。
+- 公开队列数据与私有玩家资料分开保存和提供。公开快照和公开日志不包含玩家资料库、资料 UUID 和性别；QQ 只在玩家把公开范围设为 `PUBLIC_WEBSITE` 时出现在本人当前有效的登记上。带有全部 QQ 的玩家资料库只对持有终端令牌、Bot 令牌或管理令牌的服务开放；移动设备登记会话在有效期内可以列出资料，但 `TERMINAL_ONLY` 资料不返回 QQ 原文；其余接口只能凭 QQ、一次性会话令牌或玩家账户会话读取单份资料。
+- QQ 是玩家在 Bot 中的身份键，也是玩家账户的登录名；当前版本不再保存手机号。Bot 和管理端的资料修改命令不能更改 QQ，已绑定玩家账户的资料只能由玩家在网页凭当前密码修改 QQ。版本 8 起每份资料另有六位玩家编号 `public_player_id`，服务端保存后不会被终端上传的值替换。
 - 版本 8 起，终端的私有资料同步和远程操作绑定到服务端签发的机厅 ID。终端在核对服务器所属机厅之前不上传队列、不读取私有资料，也不处理远程命令，见“机厅与终端身份”。
 - 现场可以添加、删除 1 至 10 台机台，展示编号始终按 A 至 J 连续排列；公开快照只包含实际配置的机台，并携带稳定机台身份与分组信息。
 - 云端同步协议当前使用 schema 8，App 本地持久化格式仍使用 schema 7。两者是职责不同的数据格式，版本号各自演进，不能混用请求体。
@@ -440,7 +440,7 @@ Content-Type: application/json; charset=utf-8
 当前快照是测试数据时：
 
 - 公开快照带有 `test_data: true`。
-- 不能绑定网页账户，也不能创建网页玩家资料，对应接口分别返回 `409` `TEST_DATA_ACCOUNT_BINDING_UNAVAILABLE` 和 `409` `TEST_DATA_PROFILE_CREATION_UNAVAILABLE`。
+- 不能绑定玩家账户，也不能扫码创建玩家账户，对应接口分别返回 `409` `TEST_DATA_ACCOUNT_BINDING_UNAVAILABLE` 和 `409` `TEST_DATA_PROFILE_CREATION_UNAVAILABLE`。
 - 另一台终端的测试数据生效期间，正式数据的待执行命令仍归原来的正式终端。
 - 处于测试同步的终端不读取也不保存机厅营业时间。
 
@@ -500,7 +500,7 @@ Content-Type: application/json; charset=utf-8
 - `qq_number`、`qq_visibility`：`qq_number` 对尚未补充资料的旧记录可以为 `null`；在现场终端创建和编辑资料时必须填写 `5` 至 `12` 位 QQ。`qq_visibility` 为 `TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`，控制当前有效登记是否向公开网站提供 QQ，以及移动设备登记页面的资料列表是否返回 QQ，不影响完整 QQ 在私有接口中的保存和 Bot 身份识别。
 - `usage_count`、`last_used_at`、`recent_usage_at`：使用记录。用这份资料建立登记时，终端把 `usage_count` 加 `1` 并更新 `last_used_at`。`recent_usage_at` 是最近几次使用的毫秒时间戳，按升序排列，最多 `16` 条，其中包含 `last_used_at`。从未使用过的资料 `last_used_at` 为 `null`。
 - `notification_enabled`、`notify_queue_changes`、`notify_playing_position`、`notify_online_check_in`、`notify_absence`、`notify_machine_status`：六个通知字段，依次表示总开关、队列状态、游玩位置、线上登记与签到、暂缓一次/暂时离开/未到场、机台及营业状态。总开关关闭时所有分项均不投递；分项值仍保留，以便重新开启总开关后恢复原选择。
-- `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`web_profile_revision`：头像和网页账户状态，取值由服务端决定，终端保存取回的值并在快照中回显，见“网页账户字段”。
+- `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`web_profile_revision`：头像和玩家账户状态，取值由服务端决定，终端保存取回的值并在快照中回显，见“玩家账户字段”。
 - `setup_version`、`profile_revision`：`setup_version` 用于判断旧资料是否已经确认本版必填设置，当前版本为 `1`。`profile_revision` 是不小于 `1` 的整数，每次资料变更递增，用于拒绝过期修改；记录一次使用也会让它递增。
 - `created_at`、`updated_at`：终端记录的创建时间和最近修改时间，毫秒时间戳。
 
@@ -531,7 +531,7 @@ Content-Type: application/json; charset=utf-8
 
 - `public_player_id`：服务端始终保留已保存的编号。终端会为本机还没有编号的资料先分配一个，并随快照上传；资料在服务端尚无编号时，上传的编号只有在作用域内没有被任何资料或历史编号占用时才被采用，否则由服务端另行分配。
 - `recent_usage_at`：与已保存的记录合并，保留最新的 `16` 条。快照中没有这个字段时，已保存的记录保持不变。
-- 头像和网页账户字段：已绑定网页账户的资料受保护，未绑定和首次出现的资料会被恢复为默认值，见“网页账户字段”。
+- 头像和玩家账户字段：已绑定玩家账户的资料受保护，未绑定和首次出现的资料会被恢复为默认值，见“玩家账户字段”。
 
 服务端改写过的内容（版本号、六位玩家编号和受保护的字段）通过“同步云端资料”回到终端。
 
@@ -539,9 +539,9 @@ Content-Type: application/json; charset=utf-8
 
 同一个作用域内，一个 QQ 只能属于一份资料。保存一份带 QQ 的资料时，如果另一份资料已经使用这个 QQ，服务端依次判断：
 
-1. 另一份资料是这份资料的旧重复资料（见下一节）：删除另一份资料及其网页账户，并把它的六位玩家编号记为这份资料的历史编号。
+1. 另一份资料是这份资料的旧重复资料（见下一节）：删除另一份资料及其玩家账户，并把它的六位玩家编号记为这份资料的历史编号。
 2. 另一份资料的 `profile_revision` 不低于上传的版本：跳过这份上传，不保存其中任何字段。
-3. 其余情况：保存上传的资料。另一份资料的 QQ 被清除，`profile_revision` 加 `1`，同时解除网页账户绑定并删除账户，避免一项身份同时绑定两份资料。
+3. 其余情况：保存上传的资料。另一份资料的 QQ 被清除，`profile_revision` 加 `1`，同时解除玩家账户绑定并删除账户，避免一项身份同时绑定两份资料。
 
 昵称冲突不在合并时处理：服务端只拒绝同一份快照内的重复昵称，不与已保存的其他资料比较。终端取回云端资料时自行检查昵称和 QQ 冲突，见“同步云端资料”。
 
@@ -559,9 +559,9 @@ schema 3 及以上的每次上传都会整体替换终端当前资料库。这�
 - 终端据此删除本机的别名资料，并把仍引用它的登记改为引用保留的资料，见“同步云端资料”。
 - 别名资料在 QQ 冲突中被删除后，它的六位玩家编号成为保留资料的历史编号，出现在 `public_player_id_aliases` 中。历史编号不会分配给其他资料，也不会重新成为某份资料的当前编号。
 
-### 网页账户字段
+### 玩家账户字段
 
-schema 8 起，私有玩家资料增加五个与网页账户有关的字段。它们出现在快照的 `private_player_profiles`、`GET /api/queue-terminal/profiles` 的响应和账户对象中：
+schema 8 起，私有玩家资料增加五个与玩家账户有关的字段。它们出现在快照的 `private_player_profiles`、`GET /api/queue-terminal/profiles` 的响应和账户对象中：
 
 ```json
 {
@@ -573,10 +573,10 @@ schema 8 起，私有玩家资料增加五个与网页账户有关的字段。�
 }
 ```
 
-- `web_account_bound`：资料是否已绑定网页账户。只有服务端在完成绑定或二维码建档时把它设为 `true`，终端不能通过快照建立或保留绑定。
+- `web_account_bound`：资料是否已绑定玩家账户。只有服务端在完成绑定或二维码建档时把它设为 `true`，终端不能通过快照建立或保留绑定。
 - `terminal_editing_allowed`：现场终端是否可以编辑已绑定的资料。完成绑定和二维码建档时设为 `false`，玩家可以在网页重新开启。
 - `visited_venues_public`：玩家是否公开去过的机厅。该值会保存、同步并受保护，但当前服务端没有任何响应依据它过滤内容。
-- `web_profile_revision`：网页侧修改计数。完成绑定、每次实际生效的网页资料修改和每次头像上传各加 `1`，二维码建档的资料从 `1` 开始。终端保存取回的值，并在快照中回显。
+- `web_profile_revision`：网页侧修改计数。完成绑定、每次实际生效的、在玩家账户中进行的资料修改和每次头像上传各加 `1`，二维码建档的资料从 `1` 开始。终端保存取回的值，并在快照中回显。
 - `avatar_url`：玩家上传的头像地址，没有头像时为 `null`。终端上传时可以使用完整地址或其中的 64 位十六进制引用；引用的文件在服务端不存在时，快照被拒绝。
 
 快照缺少这些字段，或终端使用 schema 7 及更早版本时，服务端按 `avatar_url = null`、`web_account_bound = false`、`terminal_editing_allowed = true`、`visited_venues_public = true`、`web_profile_revision = 0` 读取。
@@ -589,13 +589,13 @@ schema 8 起，私有玩家资料增加五个与网页账户有关的字段。�
 
 schema 7 及更早版本的快照按 `web_profile_revision = 0` 处理，因此这类终端不能覆盖已绑定资料的上述字段。
 
-对服务端记录为未绑定或首次出现的资料，服务端清除头像，把其余四个字段恢复为默认值，并撤销该资料残留的网页账户。首次出现的资料如果带有其他服务端留下的网页账户字段，`profile_revision` 还会加 `1`，使终端接受未绑定状态。资料在 QQ 冲突中被更高版本的资料取代时，除清除 QQ 外也会解除绑定并删除账户。
+对服务端记录为未绑定或首次出现的资料，服务端清除头像，把其余四个字段恢复为默认值，并撤销该资料残留的玩家账户。首次出现的资料如果带有其他服务端留下的玩家账户字段，`profile_revision` 还会加 `1`，使终端接受未绑定状态。资料在 QQ 冲突中被更高版本的资料取代时，除清除 QQ 外也会解除绑定并删除账户。
 
 现场终端只在资料未绑定或 `terminal_editing_allowed` 为 `true` 时允许编辑。已绑定资料的 QQ 只能在网页修改，密码、头像和绑定状态也只在网页处理。完成绑定会把 `qq_visibility` 设为 `PUBLIC_WEBSITE`，二维码建档的资料初始也是 `PUBLIC_WEBSITE`，玩家之后可以在网页修改。
 
 ## 当前登记绑定
 
-`private_player_contacts` 把登记与玩家资料、QQ 关联起来。服务端用它识别登记属于哪一份玩家资料：决定公开快照中的登记是否附带 QQ，供 Bot 和网页账户查找本人登记，并确定通知的收件人。每一项的结构如下：
+`private_player_contacts` 把登记与玩家资料、QQ 关联起来。服务端用它识别登记属于哪一份玩家资料：决定公开快照中的登记是否附带 QQ，供 Bot 和玩家账户查找本人登记，并确定通知的收件人。每一项的结构如下：
 
 ```json
 {
@@ -638,7 +638,7 @@ schema 7 及更早版本的快照按 `web_profile_revision = 0` 处理，因此�
 - 终端在 `private_player_profiles` 中只在它为 `true` 时上传。服务端按“或”合并：上传里没有这个键或为 `false`，都不会把已经记下的 `true` 清掉。
 - 服务端在各个资料对象里返回它：账户对象的 `profile`、`GET /api/queue-terminal/profiles`、`POST /api/queue-online/profile` 的 `profile` 和移动设备登记会话的 `profiles`。
 - 请求中的 `also_queues_at_paired_machine` 为 `true` 时，服务端按请求能否确认出自玩家本人，在两个时刻之一把所用资料的这一项记为 `true`：
-  - 移动设备登记提交和网页账户的 `SET_PAIRED_MACHINE_QUEUEING`：接受请求时就记。前者需要现场终端二维码的会话，后者需要已登录的账户。
+  - 移动设备登记提交和玩家账户的 `SET_PAIRED_MACHINE_QUEUEING`：接受请求时就记。前者需要现场终端二维码的会话，后者需要已登录的账户。
   - 网站线上登记（`POST /api/queue-online/join`）：这个接口不要求登录，任何人都可以凭 QQ 提交，所以接受请求时不记；终端回报这条命令 `APPLIED` 时才记，回报 `REJECTED` 或超时都不记。
   - Bot 和管理端的操作不记，因为它们不显示说明。
 - 终端在本机弹出说明时记为 `true`；执行来自网站的 `JOIN_QUEUE` 和移动设备登记命令、并且命令带有 `also_queues_at_paired_machine: true` 时也记为 `true`。终端同步云端资料时同样按“或”合并，云端的副本不会把本机已经记下的 `true` 清掉。
@@ -668,7 +668,7 @@ schema 7 及更早版本的快照按 `web_profile_revision = 0` 处理，因此�
 
 ### 修改已有登记：`SET_PAIRED_MACHINE_QUEUEING`
 
-Bot（`POST /api/queue-bot/queue-commands`）、网页账户（`POST /api/player-account/queue-commands`）和管理端（`POST /api/queue-management/queue-commands`）的排队操作都增加 `SET_PAIRED_MACHINE_QUEUEING`，请求必须带布尔字段 `also_queues_at_paired_machine`，表示修改后的状态。缺少该字段返回 `400`；其他操作（`JOIN_QUEUE` 除外）带有该字段同样返回 `400`。
+Bot（`POST /api/queue-bot/queue-commands`）、玩家账户（`POST /api/player-account/queue-commands`）和管理端（`POST /api/queue-management/queue-commands`）的排队操作都增加 `SET_PAIRED_MACHINE_QUEUEING`，请求必须带布尔字段 `also_queues_at_paired_machine`，表示修改后的状态。缺少该字段返回 `400`；其他操作（`JOIN_QUEUE` 除外）带有该字段同样返回 `400`。
 
 服务端在生成命令前检查：登记所在机台没有 `paired_machine_id` 时返回 `409`，提示为 `系统规则不允许自动在两台机台之间安排登记`，开启和取消都是如此，这样命令不会发给不认识这项操作的旧版终端；开启时登记属于固定组合的返回 `409`。其余检查（确认状态、机台是否停止使用、待签到）与其他操作相同。
 
@@ -761,7 +761,7 @@ Bot（`POST /api/queue-bot/queue-commands`）、网页账户（`POST /api/player
 
 ### 修改已有登记：`SET_ALLOWS_PASSING`
 
-Bot（`POST /api/queue-bot/queue-commands`）、网页账户（`POST /api/player-account/queue-commands`）和管理端（`POST /api/queue-management/queue-commands`）的排队操作都增加 `SET_ALLOWS_PASSING`，请求必须带布尔字段 `allows_passing`，表示修改后的状态。缺少该字段返回 `400`，提示为 `请选择是否允许后方的登记越过这份登记。`；其他操作（`JOIN_QUEUE` 除外）带有该字段返回 `400`。
+Bot（`POST /api/queue-bot/queue-commands`）、玩家账户（`POST /api/player-account/queue-commands`）和管理端（`POST /api/queue-management/queue-commands`）的排队操作都增加 `SET_ALLOWS_PASSING`，请求必须带布尔字段 `allows_passing`，表示修改后的状态。缺少该字段返回 `400`，提示为 `请选择是否允许后方的登记越过这份登记。`；其他操作（`JOIN_QUEUE` 除外）带有该字段返回 `400`。
 
 服务端在生成命令前检查：终端没有声明 `SET_ALLOWS_PASSING` 时返回 `409`；开启时登记所在机台仅能容纳一人游玩的返回 `409`，提示为 `当前机台仅能容纳一人游玩，不能设置这项选择。`。登记是否单人游玩、是否属于固定组合由终端检查：网站在更改游玩偏好后紧接着发送这条命令，服务端此时的快照可能还没有反映新的游玩偏好。其余检查（确认状态、机台是否停止使用、待签到）与其他操作相同。通过校验的字段写入命令的 `payload.allows_passing`。
 
@@ -778,7 +778,7 @@ Bot（`POST /api/queue-bot/queue-commands`）、网页账户（`POST /api/player
 - 快照的登记字段 `allows_passing` 对固定组合的两份登记同时为 `true`。服务端保留这个字段；两份登记不一致时把两份都当作 `false`，不拒绝上传。`passing_over` 可以同时列出一组固定组合的两份登记。
 - 快照顶层新增可选的布尔字段 `fixed_pair_passing_supported`：终端支持这项选择、并接受针对固定组合成员的 `SET_ALLOWS_PASSING` 时为 `true`。旧版终端不发送，按 `false` 处理；值不是布尔值时拒绝上传（`400`）。
 - 服务端把它交给客户端：`GET /api/queue-status` 的 `capabilities.fixed_pair_passing_supported`、移动设备登记会话的 `capabilities.fixed_pair_passing_supported`、`GET /api/player-account/queue` 的 `queue.fixed_pair_passing_supported`，以及公开快照的同名顶层字段。前两个接口和账户接口只在终端在线且允许远程操作时给出 `true`。
-- `SET_ALLOWS_PASSING` 针对固定组合成员时：快照没有声明 `fixed_pair_passing_supported` 的返回 `409` `现场终端尚未更新，暂不能使用这项操作。`（开启和取消、网页账户、Bot、管理端都一样）；声明了的照常生成命令。终端把它同时作用于两份登记，回答为 `已允许后方的登记越过这组固定组合与前方的登记共同游玩。` 或 `这组固定组合不再允许后方的登记越过。`，固定组合正在游玩时句号前加“，本轮游玩结束后生效”。
+- `SET_ALLOWS_PASSING` 针对固定组合成员时：快照没有声明 `fixed_pair_passing_supported` 的返回 `409` `现场终端尚未更新，暂不能使用这项操作。`（开启和取消、玩家账户、Bot、管理端都一样）；声明了的照常生成命令。终端把它同时作用于两份登记，回答为 `已允许后方的登记越过这组固定组合与前方的登记共同游玩。` 或 `这组固定组合不再允许后方的登记越过。`，固定组合正在游玩时句号前加“，本轮游玩结束后生效”。
 - `JOIN_QUEUE` 的 `allows_passing` 不变，只用于单人游玩。线上不能组成固定组合。
 - 固定组合的选择不记入资料的 `last_allows_passing`：它由两个人共同决定。固定组合解除时终端把两份登记的 `allows_passing` 都改回 `false`。
 - 网站只在登记属于固定组合、机台能容纳两人、终端同时声明了 `SET_ALLOWS_PASSING` 和 `fixed_pair_passing_supported` 时，在“更改游玩偏好”里显示这个勾选框；只改这个勾选框时只发送一条 `SET_ALLOWS_PASSING`，不发送游玩偏好的命令。
@@ -789,7 +789,7 @@ Bot（`POST /api/queue-bot/queue-commands`）、网页账户（`POST /api/player
 
 - 终端在 `private_player_profiles` 中只在为 `true` 时发送；服务端按“或”合并，资料的其他字段没有更新时也会写入，之后不再清除。
 - 服务端在各个资料对象里返回它：账户对象的 `profile`、`GET /api/queue-terminal/profiles`、`POST /api/queue-online/profile` 的 `profile` 和移动设备登记会话的 `profiles`。终端同步云端资料时读取，同样只会把本机的记录由假变真。
-- 服务端自己记为 `true` 的时刻，与两台机台之间安排的说明相同：登录的网页账户提交带 `allows_passing: true` 的 `JOIN_QUEUE` 或 `SET_ALLOWS_PASSING` 并被接受时；移动设备登记用已有资料提交 `allows_passing: true` 并被接受时；按 QQ 的线上登记在终端回报已执行之后。Bot 和管理端的请求不记录。固定组合只记录发出请求的那份资料。
+- 服务端自己记为 `true` 的时刻，与两台机台之间安排的说明相同：登录的玩家账户提交带 `allows_passing: true` 的 `JOIN_QUEUE` 或 `SET_ALLOWS_PASSING` 并被接受时；移动设备登记用已有资料提交 `allows_passing: true` 并被接受时；按 QQ 的线上登记在终端回报已执行之后。Bot 和管理端的请求不记录。固定组合只记录发出请求的那份资料。
 - 终端自己记为 `true` 的时刻：在终端第一次勾选任何一个越过的勾选框并弹出说明时；执行带 `allows_passing: true` 的远程命令时。
 - 界面：这份资料第一次勾选时自动弹出说明，5 秒后才能关闭；此后只能从勾选框旁的入口打开，不倒计时。临时登记每次勾选都弹出。
 
@@ -808,7 +808,7 @@ Bot（`POST /api/queue-bot/queue-commands`）、网页账户（`POST /api/player
 
 服务端和网站一侧：
 
-- **`POST /api/player-account/queue-commands`**（仅登录的网页账户；QQ Bot 发送这两项操作时返回 `400` `不支持这项排队操作。`）：
+- **`POST /api/player-account/queue-commands`**（仅登录的玩家账户；QQ Bot 发送这两项操作时返回 `400` `不支持这项排队操作。`）：
   - `operation: "CREATE_FIXED_PAIR"`，带 `partner_registration_id`（24 位公开编号）和可选布尔值 `allows_passing`。仅当快照的 `supported_queue_operations` 含 `CREATE_FIXED_PAIR` 时受理；`allows_passing: true` 还要求 `fixed_pair_passing_supported`。服务端先按快照核对（机台容量、本人登记不在游玩位置、朋友登记在同一机台等待、双方都不属于其他固定组合、朋友不是待签到、双方都没有延后状态），句子与终端相同；终端再次核对并决定顺序。
   - `operation: "RENAME_REGISTRATION"`，带 `display_id`（去除首尾空白后 1 至 18 个字符，按码点计）。仅当 `supported_queue_operations` 含 `RENAME_REGISTRATION` 时受理；待签到的登记和任何机台上已有的昵称被拒绝。
   - 命令载荷带 `partner_registration_id`、`allows_passing`（仅当请求带了）和 `display_id`（已去除空白）。其他操作带这些字段时返回 `400`（`这项操作不接受 …。`）。
@@ -820,13 +820,13 @@ Bot（`POST /api/queue-bot/queue-commands`）、网页账户（`POST /api/player
 
 ### 通用约定
 
-本节接口不需要令牌；只有查询网页账户命令的结果时需要玩家会话，见“网站线上登记”。除头像文件外，响应体都是 JSON。
+本节接口不需要令牌；只有查询玩家账户命令的结果时需要玩家会话，见“网站线上登记”。除头像文件外，响应体都是 JSON。
 
 错误响应的格式为 `{"ok": false, "error": "<说明>"}`，部分错误另带稳定的 `code`。本节只有四个 `code`，都出现在网站线上登记接口：`PROFILE_NOT_FOUND`、`PROFILE_SYNC_PENDING`、`QUEUE_CONTEXT_CHANGED` 和 `PLAYER_OPERATION_SYNCING`；其余错误只能按 HTTP 状态码区分。健康检查使用独立的响应格式。请求体超过 `1 MiB` 时返回 `413`。
 
 所有读取 JSON 请求体的接口（包括私有 Bot 接口、管理端接口和终端接口）在解析后统一检查一次：整数超出有符号 64 位范围，或字符串、键名不能编码为 UTF-8（例如单独的代理字符）时，返回 `400` `请求内容包含超出范围的整数或无效字符。`。这项检查在各接口读取请求体时才进行，不改变鉴权和其他检查的先后。查询参数中的游标同样有上限：公开日志的 `before`、Bot 通知事件的 `after` 超过 `2^63−1` 时分别返回 `400` `before 数值无效。`、`after 或 limit 数值无效。`。
 
-经由服务端提交的昵称（网站建档、网页账户修改资料、手机扫码新建资料、Bot 和管理端修改资料）不能包含控制字符，包括换行、回车、制表符以及 U+2028、U+2029；含有时返回 `400` `nickname 长度或内容无效。`。首尾空白照旧去除，长度规则不变。终端上传的快照中的昵称不做这项检查：拒绝会使整份快照无法上传。
+经由服务端提交的昵称（网站建档、玩家账户修改资料、手机扫码新建资料、Bot 和管理端修改资料）不能包含控制字符，包括换行、回车、制表符以及 U+2028、U+2029；含有时返回 `400` `nickname 长度或内容无效。`。首尾空白照旧去除，长度规则不变。终端上传的快照中的昵称不做这项检查：拒绝会使整份快照无法上传。
 
 所有时间字段都是毫秒时间戳。服务端生成的时间精确到秒，包括 `received_at`、`terminal.last_seen_at`、`checked_at`、版本状态的 `updated_at` 以及命令的 `created_at`、`claimed_at` 和 `completed_at`；终端生成的 `captured_at`、事件的 `occurred_at` 和登记的 `created_at` 原样返回。
 
@@ -843,7 +843,7 @@ X-Content-Type-Options: nosniff
 Vary: Origin
 ```
 
-`Access-Control-Allow-Origin` 固定为 `QUEUE_CORS_ORIGIN` 配置的单一来源，不回显请求中的 `Origin`。未配置时该响应头为空值，也不发送 `Access-Control-Allow-Credentials`，浏览器只能同源访问。`Access-Control-Allow-Credentials: true` 让网站可以跨域携带网页账户的会话 Cookie。允许的方法不包含 `PUT` 和 `DELETE`；使用这两种方法的接口只由现场终端和管理端调用，不经过浏览器。
+`Access-Control-Allow-Origin` 固定为 `QUEUE_CORS_ORIGIN` 配置的单一来源，不回显请求中的 `Origin`。未配置时该响应头为空值，也不发送 `Access-Control-Allow-Credentials`，浏览器只能同源访问。`Access-Control-Allow-Credentials: true` 让网站可以跨域携带玩家账户的会话 Cookie。允许的方法不包含 `PUT` 和 `DELETE`；使用这两种方法的接口只由现场终端和管理端调用，不经过浏览器。
 
 `/api/player-avatars/` 路径下的响应改用 `Cache-Control: public, max-age=31536000, immutable`，并且不带 `Pragma`。`OPTIONS /api/queue-status` 返回 `204` 和空响应体。
 
@@ -1188,7 +1188,7 @@ Vary: Origin
 
 ### 网站线上登记
 
-网站用三个接口完成线上登记：按 QQ 查询玩家资料、提交加入排队的请求、查询终端的处理结果。服务端只保存一条待执行命令，登记由现场终端校验后建立。前两个接口不需要令牌，也不读取网页账户的会话；登录网页账户的玩家同样通过它们加入排队，网站只是预先填入本人的 QQ，`POST /api/player-account/queue-commands` 不接受 `JOIN_QUEUE`。两个 `POST` 接口的请求必须使用 `Content-Type: application/json`，请求体必须是 JSON 对象，否则返回 `400`。
+网站用三个接口完成线上登记：按 QQ 查询玩家资料、提交加入排队的请求、查询终端的处理结果。服务端只保存一条待执行命令，登记由现场终端校验后建立。前两个接口不需要令牌，也不读取玩家账户的会话；登录玩家账户的玩家同样通过它们加入排队，网站只是预先填入本人的 QQ，`POST /api/player-account/queue-commands` 不接受 `JOIN_QUEUE`。两个 `POST` 接口的请求必须使用 `Content-Type: application/json`，请求体必须是 JSON 对象，否则返回 `400`。
 
 `POST /api/queue-online/profile`
 
@@ -1285,13 +1285,13 @@ Vary: Origin
 
 因超时被拒绝的命令不一定是最终状态：此前已领取该命令的终端实例之后仍可以提交实际结果，状态可能由 `REJECTED` 变为 `APPLIED`。已完成的命令保留 `QUEUE_COMMAND_RETENTION_SECONDS`（默认 `2592000` 秒），之后被删除，再查询时返回 `404`。
 
-这个接口只能读取来源为 `WEBSITE_REMOTE` 的命令。未登录的线上加入命令凭命令编号即可读取。登录玩家通过网页账户提交的本人排队操作也在这里查询结果，但请求必须带有同一份玩家资料的会话 Cookie `maimai_q_session`。命令不存在、来源不是网站，或会话不属于命令所有者时，统一返回 `404`，说明为 `没有找到这条命令`；`command_id` 不是 UUID 时返回 `400`。
+这个接口只能读取来源为 `WEBSITE_REMOTE` 的命令。未登录的线上加入命令凭命令编号即可读取。登录玩家通过玩家账户提交的本人排队操作也在这里查询结果，但请求必须带有同一份玩家资料的会话 Cookie `maimai_q_session`。命令不存在、来源不是网站，或会话不属于命令所有者时，统一返回 `404`，说明为 `没有找到这条命令`；`command_id` 不是 UUID 时返回 `400`。
 
 这组接口不返回完整玩家资料库，查询和加入接口也不能修改已有登记。只有终端在线、与服务端同步开启、不处于闭店收尾、现场规则允许线上登记、登记排队开放、目标机台正常使用且未满，并且该玩家没有登记也没有待执行命令时，服务端才接受新的加入请求；终端执行时按最新状态再次校验。线上登记进入等待末端后带有待签到状态，并按正常登记参与公开位置和等待时间估算。签到时限为 30 分钟，从登记的 `online_check_in_started_at` 开始计算；该时间默认是终端实际建立登记的时间，终端重新开始待签到计时后会更新。到期仍未签到时终端会自动移除，如果登记更早轮到进入游玩位置，也会立即移除。服务器不独立计时或修改队列。
 
-## 网页账户接口
+## 玩家账户接口
 
-网页账户让玩家在公开网站登录自己的玩家资料，修改资料、上传头像并管理本人登记。一个账户只对应一份玩家资料，并且只能由现场终端发起的一次性会话建立：为已有资料生成绑定二维码，或生成建档二维码，让玩家在手机上新建资料并同时绑定账户。服务端不提供自助注册、找回密码或解除绑定的网页接口。
+玩家账户让玩家在公开网站登录自己的玩家资料，修改资料、上传头像并管理本人登记。一个账户只对应一份玩家资料，并且只能由现场终端发起的一次性会话建立：为已有资料生成绑定二维码，或生成建档二维码，让玩家在手机上新建资料并同时绑定账户。服务端不提供自助注册、找回密码或解除绑定的网页接口。
 
 这组接口有三种互相独立的鉴权方式：
 
@@ -1420,7 +1420,7 @@ Vary: Origin
 - 当前快照是测试数据时返回 `409` 和 `TEST_DATA_ACCOUNT_BINDING_UNAVAILABLE`。
 - 资料必须属于当前机厅，并且在终端当前资料库（终端最近一次上传的资料集合）中，否则返回 `404`。
 - 资料尚未完成必填设置或没有 QQ 时返回 `409` 和 `PLAYER_PROFILE_INCOMPLETE`。
-- 资料已经绑定网页账户时返回 `409` 和 `PLAYER_ACCOUNT_ALREADY_BOUND`。
+- 资料已经绑定玩家账户时返回 `409` 和 `PLAYER_ACCOUNT_ALREADY_BOUND`。
 
 与二维码建档不同，创建绑定会话不检查终端在线时限，也不检查 `website_remote_enabled`。
 
@@ -1457,7 +1457,7 @@ Vary: Origin
 - `404`：令牌格式无效或不存在，不带 `code`。
 - `409` 和 `PLAYER_BINDING_USED`：这次绑定已经完成。
 - `410` 和 `PLAYER_BINDING_EXPIRED`：会话已过期或已被作废。
-- `409` 和 `PLAYER_ACCOUNT_ALREADY_BOUND`：资料已经绑定网页账户。
+- `409` 和 `PLAYER_ACCOUNT_ALREADY_BOUND`：资料已经绑定玩家账户。
 - `409` 和 `PLAYER_PROFILE_INCOMPLETE`：资料尚未完成必填设置或没有 QQ。
 
 ### 完成绑定
@@ -1480,7 +1480,7 @@ Vary: Origin
 
 `POST /api/queue-terminal/player-profile-sessions`，JSON 请求体为 `{"request_id":"<UUID>"}`
 
-现场终端创建一次性建档会话，并把返回的 `profile_creation_url` 显示为二维码，供玩家在手机上新建玩家资料并同时绑定网页账户。请求体只能包含 `request_id`，它同时是会话编号和幂等键；终端每次请求生成新的 UUID。请求体不是只含 `request_id` 的对象，或 `request_id` 不是 UUID 时返回 `400`，不带 `code`。鉴权和请求头与创建绑定会话相同。
+现场终端创建一次性建档会话，并把返回的 `profile_creation_url` 显示为二维码，供玩家在手机上新建玩家资料并同时绑定玩家账户。请求体只能包含 `request_id`，它同时是会话编号和幂等键；终端每次请求生成新的 UUID。请求体不是只含 `request_id` 的对象，或 `request_id` 不是 UUID 时返回 `400`，不带 `code`。鉴权和请求头与创建绑定会话相同。
 
 新建会话返回 `201`；同一终端运行实例重复发送相同的 `request_id` 时返回 `200` 和已保存的会话：
 
@@ -1512,7 +1512,7 @@ Vary: Origin
 
 会话记录创建它的终端、运行实例编号、实例代次和当时的资料作用域。有效期由 `QUEUE_PLAYER_PROFILE_CREATION_TTL_SECONDS` 决定，默认 `600` 秒，最短 `60` 秒。已完成或已过期的会话在 `QUEUE_PLAYER_PROFILE_CREATION_SESSION_RETENTION_SECONDS`（默认 `86400` 秒）之后删除。
 
-云端同步不可用、与服务端同步已关闭、未配置连接或当前不允许联网时，终端不调用这个接口，而是直接打开本机资料编辑页；这样建立的资料不绑定网页账户。
+云端同步不可用、与服务端同步已关闭、未配置连接或当前不允许联网时，终端不调用这个接口，而是直接打开本机资料编辑页；这样建立的资料不绑定玩家账户。
 
 ### 读取建档会话
 
@@ -1558,7 +1558,7 @@ Vary: Origin
 - 终端在线，否则返回 `503`。
 - 当前快照不是测试数据且 `website_remote_enabled` 为 `true`，否则返回 `409` 和 `PLAYER_PROFILE_CREATION_UNAVAILABLE`。
 - 快照对应的资料作用域与创建会话时相同，否则返回 `409` 和 `PLAYER_PROFILE_CREATION_STALE`。
-- 作用域内没有资料使用相同的 QQ 或相同的昵称（不区分大小写），否则返回 `409` 和 `QQ_ALREADY_USED` 或 `NICKNAME_ALREADY_USED`，不带 `field`。昵称和 QQ 分别与不同资料冲突时只返回其中一个，客户端不应假定哪一个优先。
+- 作用域内没有资料使用相同的 QQ 或相同的昵称（不区分大小写），否则返回 `409` 和 `QQ_ALREADY_USED` 或 `NICKNAME_ALREADY_USED`，不带 `field`。已绑定玩家资料的 QQ 不能另外创建玩家账户：`QQ_ALREADY_USED` 带 `qq_state`，为 `ACCOUNT` 时说明是 `这个 QQ 已绑定玩家账户，请直接登录。`，为 `PROFILE` 时说明这个 QQ 已绑定玩家资料、要在现场终端为这份资料绑定玩家账户（1.1.0 起）。昵称和 QQ 分别与不同资料冲突时只返回其中一个，客户端不应假定哪一个优先。
 
 查重范围是该作用域内保存的全部资料，不限于终端当前资料库；不检查昵称是否与当前队列中的登记冲突，不验证 QQ 归属，也没有次数限制。
 
@@ -1570,7 +1570,7 @@ Vary: Origin
 
 `POST /api/player-account/login-lookup`，JSON 请求体为 `{"qq":"<QQ号>"}`
 
-分步登录的第一步。请求体只能包含 `qq`。返回 `{"ok": true, "bound": true}`；`bound` 只表示这个 QQ 当前是否有可以登录的网页账户，响应不包含昵称、六位玩家编号、资料 UUID 或机厅信息。页面据此决定是否显示密码输入框。
+分步登录的第一步。请求体只能包含 `qq`。返回 `{"ok": true, "bound": false, "state": "PROFILE"}`：`bound` 表示这个 QQ 当前是否有可以登录的玩家账户；`state` 是这个 QQ 的三种情况之一：`ACCOUNT`（已绑定玩家账户）、`PROFILE`（只绑定了本地玩家资料）、`NONE`（尚未绑定玩家资料）（1.1.0 起；旧服务端只返回 `bound`）。响应不包含昵称、六位玩家编号、资料 UUID 或机厅信息；一个 QQ 是否有玩家资料，线上登记本来就能查到。页面据此决定显示密码输入框，还是说明要在现场终端绑定或创建玩家账户。
 
 - `400`：请求体不是只含 `qq` 的对象。
 - `400` 和 `QQ_INVALID`：`qq` 不是 `5` 至 `12` 位数字。
@@ -1788,11 +1788,11 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 ### 网页修改回流终端
 
-完成绑定、二维码建档、网页资料修改和头像上传都只写入服务端，不创建终端命令；除二维码建档在提交时要求终端在线并开启与服务端同步外，也不要求终端在线。修改资料和上传头像的响应用 `sync_status` 说明状态：`WAITING_FOR_TERMINAL` 表示修改已保存、尚待现场终端取回，`CURRENT` 表示本次请求没有改变任何值。
+完成绑定、二维码建档、在玩家账户中修改资料和头像上传都只写入服务端，不创建终端命令；除二维码建档在提交时要求终端在线并开启与服务端同步外，也不要求终端在线。修改资料和上传头像的响应用 `sync_status` 说明状态：`WAITING_FOR_TERMINAL` 表示修改已保存、尚待现场终端取回，`CURRENT` 表示本次请求没有改变任何值。
 
 现场终端在与服务端同步开启且可以联网时，约每 `30` 秒读取一次 `GET /api/queue-terminal/profiles`。云端 `profile_revision` 更高或本机没有这个 UUID 时，终端接受该资料，保存 `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`，并在下一次 schema 8 快照中回显。资料的昵称或 QQ 与本机其他资料冲突，或昵称与当前队列冲突时，终端不接受。
 
-终端回显之前，服务端按“网页账户字段”中的合并规则保留网页侧的值，较旧的终端快照不会覆盖网页修改。
+终端回显之前，服务端按“玩家账户字段”中的合并规则保留网页侧的值，较旧的终端快照不会覆盖网页修改。
 
 ### 账户与会话失效
 
@@ -1844,7 +1844,7 @@ Authorization: Bearer <QUEUE_BOT_TOKEN>
 
 它是服务级凭据，不是某一名玩家的登录凭据。持有者可以：
 
-- 读取完整玩家资料库，包括 QQ、性别、资料 UUID、六位玩家编号、头像地址、通知设置、使用记录和网页账户状态。
+- 读取完整玩家资料库，包括 QQ、性别、资料 UUID、六位玩家编号、头像地址、通知设置、使用记录和玩家账户状态。
 - 读取当前登记绑定及通知事件的全部 QQ 收件人。
 - 以任意 QQ 的名义请求创建玩家资料修改命令和排队操作命令。
 - 按命令编号读取任何终端命令及其完整内容，不限于 Bot 创建的命令。
@@ -1951,7 +1951,7 @@ Authorization: Bearer <QUEUE_BOT_TOKEN>
 
 只有带有当前登记绑定、并且仍在快照的游玩位置或等待位置中的登记才会出现，按 `registration_id` 排序。临时登记和没有 QQ 的玩家资料不产生绑定（见“当前登记绑定”），因此不会出现在这里；一份玩家资料最多对应一份当前登记。管理端删除玩家资料完成后，它的登记绑定一并删除。响应不包含六位玩家编号、头像和机厅信息。
 
-QQ 按玩家资料的最新 QQ 匹配：服务端保存有这份资料时使用资料当前的 QQ，没有时才使用终端随登记绑定上传的 QQ，`qq_number` 返回的也是这个值。玩家在网页账户中修改 QQ 后立即生效，不必等终端同步：用旧 QQ 查询不到登记，用新 QQ 可以查到。资料的 QQ 为空时，任何 QQ 都匹配不到它的登记。
+QQ 按玩家资料的最新 QQ 匹配：服务端保存有这份资料时使用资料当前的 QQ，没有时才使用终端随登记绑定上传的 QQ，`qq_number` 返回的也是这个值。玩家在玩家账户中修改 QQ 后立即生效，不必等终端同步：用旧 QQ 查询不到登记，用新 QQ 可以查到。资料的 QQ 为空时，任何 QQ 都匹配不到它的登记。
 
 受控服务也可以使用 `GET /api/queue-bot/players` 读取全部当前登记绑定。响应包含登记对应的 QQ，仅供 Bot 服务内部处理。QQ 只能放在 `POST` 请求体中：`GET` 请求带有 `qq` 查询参数时返回 `400`，查询资料和查询通知事件的 `GET` 形式也是如此。
 
@@ -1959,7 +1959,7 @@ QQ 按玩家资料的最新 QQ 匹配：服务端保存有这份资料时使用�
 
 `POST /api/queue-bot/profiles`，JSON 请求体为 `{"qq":"<QQ号>"}`
 
-返回该 QQ 对应的私有玩家资料。请求体的规则与查询玩家相同。服务端保证同一玩家资料库中 QQ 不重复，因此按 QQ 查询时 `profiles` 最多包含一份资料；没有资料使用该 QQ 时返回 `200` 和空数组。匹配使用服务端保存的资料当前的 QQ，网页账户修改 QQ 后不必等终端同步即按新 QQ 匹配。
+返回该 QQ 对应的私有玩家资料。请求体的规则与查询玩家相同。服务端保证同一玩家资料库中 QQ 不重复，因此按 QQ 查询时 `profiles` 最多包含一份资料；没有资料使用该 QQ 时返回 `200` 和空数组。匹配使用服务端保存的资料当前的 QQ，玩家账户修改 QQ 后不必等终端同步即按新 QQ 匹配。
 
 ```json
 {
@@ -1977,7 +1977,7 @@ QQ 按玩家资料的最新 QQ 匹配：服务端保存有这份资料时使用�
 
 示例省略了 `profiles` 的内容。
 
-- `profiles`：按昵称和资料 UUID 排序。每一项包含“玩家资料字段”一节的全部字段和“网页账户字段”中的五个字段，另有 `public_player_id`（六位玩家编号，六位数字的字符串或 `null`）、`public_player_id_aliases`（仍然指向这份资料的历史玩家编号）、`recent_usage_at`（最近的使用时间，按升序排列，最多 16 项）和 `synced_at`（服务端接收这份资料的时间）。
+- `profiles`：按昵称和资料 UUID 排序。每一项包含“玩家资料字段”一节的全部字段和“玩家账户字段”中的五个字段，另有 `public_player_id`（六位玩家编号，六位数字的字符串或 `null`）、`public_player_id_aliases`（仍然指向这份资料的历史玩家编号）、`recent_usage_at`（最近的使用时间，按升序排列，最多 16 项）和 `synced_at`（服务端接收这份资料的时间）。
 - `bot_qq`：最近一次通过 `POST /api/queue-bot/identity` 上报的 Bot QQ，从未上报时为 `null`。
 - `profile_aliases`：以旧别名资料的 UUID 为键、保留资料的 UUID 为值的对象。旧别名是旧版本遗留的重复资料：它与终端当前资料库中的一份资料昵称（不区分大小写）、性别和默认偏好都相同，两者不同时带有 QQ，并且其中一份没有 QQ 且 `setup_version` 小于 `1`。旧别名不出现在 `profiles` 中。
 - `capabilities`：两个值固定为 `true`。
@@ -2095,7 +2095,7 @@ Koishi 在连接 OneBot 后上报实际登录 QQ，并定期刷新：每 `30` �
 
 正常轮换引起的等待顺序前移属于游玩位置变化的结果，不会再额外触发 `notify_queue_changes`；玩家正常完成游玩并清除未到场记录时，会另建只关联该玩家的 `notify_absence` 事件。这样关闭某一分项后，不会因为同一轮操作中夹带的其他状态而绕过设置。
 
-服务器在建立事件收件关系时按当时设置过滤；Koishi 实际发送前再次读取最新资料，因此玩家关闭总开关或对应分项后，尚在重试中的同类消息也会停止。按收件人的 QQ 查不到玩家资料时，Koishi 同样不发送。玩家在网页账户中修改 QQ 后，终端取回新 QQ 并重新上传登记绑定之前产生的事件仍记在旧 QQ 名下，按旧 QQ 已查不到资料，这些通知不会发出。
+服务器在建立事件收件关系时按当时设置过滤；Koishi 实际发送前再次读取最新资料，因此玩家关闭总开关或对应分项后，尚在重试中的同类消息也会停止。按收件人的 QQ 查不到玩家资料时，Koishi 同样不发送。玩家在玩家账户中修改 QQ 后，终端取回新 QQ 并重新上传登记绑定之前产生的事件仍记在旧 QQ 名下，按旧 QQ 已查不到资料，这些通知不会发出。
 
 收件关系只保留 `QUEUE_EVENT_RECIPIENT_RETENTION_SECONDS`（默认 `2592000` 秒），过期的记录在服务端接受快照上传或读取事件时删除。现场终端关闭 QQ Bot 联动、事件因超出每个批次 `2000` 条的上限被删除，或管理端删除玩家资料完成后，相应的收件关系也会删除。
 
@@ -2140,7 +2140,7 @@ QQ 不能通过此接口修改。`setup_version`、头像、`terminal_editing_al
 - `409`：目标昵称与资料库中另一份资料的昵称相同，比较时不区分大小写。没有提交 `nickname` 时用资料现有的昵称比较，比较范围包括不在查询资料响应中列出的旧别名资料。
 - `409`：当前终端上已有一条属于同一 QQ 或同一玩家资料的待执行命令，不限命令类型。
 
-已绑定网页账户的资料同样可以通过这个接口修改，服务端创建命令时不检查 `terminal_editing_allowed`；终端应用命令后上传的资料按“网页账户字段”中的合并规则被服务端接受。玩家刚在网页修改过资料或 QQ、终端尚未取回时，终端会因本机资料的版本或 QQ 与命令不符而拒绝这条命令，需要等终端同步后重新提交。
+已绑定玩家账户的资料同样可以通过这个接口修改，服务端创建命令时不检查 `terminal_editing_allowed`；终端应用命令后上传的资料按“玩家账户字段”中的合并规则被服务端接受。玩家刚在网页修改过资料或 QQ、终端尚未取回时，终端会因本机资料的版本或 QQ 与命令不符而拒绝这条命令，需要等终端同步后重新提交。
 
 ### 查询命令
 
@@ -2224,7 +2224,7 @@ Koishi 创建命令后每秒查询一次，直到状态不再是 `PENDING`，或
 
 服务器创建一条 `QUEUE_OPERATION` 命令，来源为 `QQ_BOT`，交给当前快照对应的终端。创建成功返回 `202` 和命令对象（见“私有 Bot 接口”的“查询命令”）。相同 `request_id` 保证幂等：内容完全相同的重复请求返回 `200` 和已保存的命令，内容不同时返回 `409`。这项判断先于快照和终端状态的检查，因此终端离线后重复提交仍然返回原命令及其当前状态。`payload` 中的队列批次、机台配置修订号、机台稳定身份、登记编号、位置、固定组合编号、暂缓或暂离状态、轮空次数和签到状态由服务端按当前快照写入，不照抄请求中的 `expected_*` 值；各字段的含义见“拉取命令”。
 
-服务器只接受与 `actor_qq` 当前绑定相符的本人登记。玩家资料和登记都按资料的最新 QQ 查找，规则与查询玩家相同，网页账户修改 QQ 后立即按新 QQ 生效。终端执行前还会核对本机资料的 QQ 与 `actor_qq` 一致，不一致时拒绝命令。
+服务器只接受与 `actor_qq` 当前绑定相符的本人登记。玩家资料和登记都按资料的最新 QQ 查找，规则与查询玩家相同，玩家账户修改 QQ 后立即按新 QQ 生效。终端执行前还会核对本机资料的 QQ 与 `actor_qq` 一致，不一致时拒绝命令。
 
 加入排队的游玩偏好按以下规则确定：容量为 1 的机台一律使用 `SOLO`，不看提交的值；其他机台在资料默认偏好为 `ASK_EVERY_TIME` 时必须提供 `preference`，否则使用资料的默认偏好，`preference` 可以省略，提交时必须与默认偏好相同。
 
@@ -2247,7 +2247,7 @@ Koishi 创建命令后每秒查询一次，直到状态不再是 `PENDING`，或
 
 管理端是独立的 Android 应用，供机厅管理员在手机上查看完整队列和玩家资料库、执行现场队列操作、修改终端设置并维护玩家资料。它只访问服务端，不直接连接现场终端。这组接口在 0.13.0 加入。
 
-除重置网页账户密码外，本节的写接口都不直接修改队列快照或玩家资料。服务端校验请求后只保存一条待执行命令，交给上传当前快照的现场终端；终端按本机最新状态重新校验，写入本机并回执后，修改才算生效，结果随之后的快照回到服务端。各类命令的内容和终端的处理规则见“终端回流接口”的“拉取命令”。
+除重置玩家账户密码外，本节的写接口都不直接修改队列快照或玩家资料。服务端校验请求后只保存一条待执行命令，交给上传当前快照的现场终端；终端按本机最新状态重新校验，写入本机并回执后，修改才算生效，结果随之后的快照回到服务端。各类命令的内容和终端的处理规则见“终端回流接口”的“拉取命令”。
 
 ### 鉴权与令牌
 
@@ -2259,7 +2259,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 `QUEUE_MANAGEMENT_TOKEN` 至少为 32 个 UTF-8 字节，并且必须与 `QUEUE_SYNC_TOKEN`、`QUEUE_BOT_TOKEN` 都不同。没有配置、长度不足或与另外两个令牌之一相同时，所有管理接口返回 `503` `管理端鉴权配置无效。`，而不是接受共用的凭据；这项检查先于令牌比较。请求没有携带令牌、请求头不以 `Bearer ` 开头或令牌不符时返回 `401` `管理端认证失败，请核对管理令牌。`。终端同步令牌和 Bot 令牌不能访问这组接口。
 
-管理令牌是服务级凭据，不对应某一位管理员，服务端也不登记或配对管理设备。持有者可以读取完整玩家资料库中的 QQ、性别和资料 UUID，读取全部当前登记对应的 QQ，提交本节的任何命令，并重置玩家的网页账户密码。它只能保存在受控的管理端中，不能交给玩家、浏览器或其他不受控客户端。
+管理令牌是服务级凭据，不对应某一位管理员，服务端也不登记或配对管理设备。持有者可以读取完整玩家资料库中的 QQ、性别和资料 UUID，读取全部当前登记对应的 QQ，提交本节的任何命令，并重置玩家的玩家账户密码。它只能保存在受控的管理端中，不能交给玩家、浏览器或其他不受控客户端。
 
 服务端只读取 `Authorization`，不读取 `X-Device-ID`、`X-Queue-Schema-Version`、`X-Queue-Venue-ID` 等终端请求头。请求不能指定终端：命令总是交给上传当前快照的那台终端。
 
@@ -2267,7 +2267,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 ### 通用约定
 
-`PATCH`、`POST` 和 `DELETE` 请求使用 `Content-Type: application/json`，请求体必须是 JSON 对象，否则返回 `400` `请求内容必须是 JSON 对象。`；删除玩家资料的 `DELETE` 请求同样带有请求体。除重置网页账户密码外，请求体出现未列出的字段时返回 `400`。完整请求体限制为 `1 MiB`，超过时返回 `413`。
+`PATCH`、`POST` 和 `DELETE` 请求使用 `Content-Type: application/json`，请求体必须是 JSON 对象，否则返回 `400` `请求内容必须是 JSON 对象。`；删除玩家资料的 `DELETE` 请求同样带有请求体。除重置玩家账户密码外，请求体出现未列出的字段时返回 `400`。完整请求体限制为 `1 MiB`，超过时返回 `413`。
 
 字段按 JSON 类型严格校验：布尔值必须是 `true` 或 `false`，整数不能写成浮点数或字符串。UUID 不区分大小写，服务端统一保存为小写的标准形式。以下可选字段按键是否出现判断，省略才表示不提供，值为 `null` 时返回 `400`：`expected_management_policy_revision`、`expected_machine_stable_id`、`expected_target_machine_stable_id`、`source_position_index`、`destination_position_index`、`desired_registration_order`、`start_next_when_playing_becomes_empty` 和 `advance_when_playing_empty`。登记排队操作接口中可以省略的 `expected_machine_configuration_revision` 和修改玩家资料接口的各个可修改字段同样如此。
 
@@ -2279,7 +2279,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 - `request_id` 是必填的 UUID，同时作为命令编号和幂等键。创建成功返回 `202` 和命令对象。用相同的 `request_id` 再次提交时，如果命令类型相同且规范化后的请求内容（包括补上的默认 `reason`）完全一致，返回 `200` 和已保存的命令及其当前状态；有任何不同则返回 `409` `request_id 已用于其他命令。`。这项判断先于下面的快照和在线检查，终端离线后重复请求仍然得到原命令；只有修改玩家资料接口先检查是否已有快照。管理端每次请求都生成新的 UUID。
 - 服务端还没有队列快照时返回 `404` `排队终端暂未同步。`。
-- 终端离线时返回 `503`。在线指最新快照的接收时间在 `QUEUE_ONLINE_TIMEOUT_SECONDS`（默认 `90` 秒）以内。管理总览、管理日志、查询命令和重置网页账户密码不检查终端是否在线。
+- 终端离线时返回 `503`。在线指最新快照的接收时间在 `QUEUE_ONLINE_TIMEOUT_SECONDS`（默认 `90` 秒）以内。管理总览、管理日志、查询命令和重置玩家账户密码不检查终端是否在线。
 - 请求回传的上下文与当前快照不一致时返回 `409`，此时应重新读取管理总览后再提交。
 - 同一对象已有待处理的命令时返回 `409`，范围见各接口。管理端的命令不带操作者 QQ，判断是否“同一对象”时不比较它：针对不同玩家、不同登记的命令互不阻塞。同一份玩家资料同一类型的命令同时只能有一条待处理：终端队列操作对一份资料已有待处理的同类命令（即使针对另一台机台）时返回 `409` `这名玩家已有一项操作正在等待终端处理。`；登记排队操作在创建这份登记的加入命令尚未处理完时返回 `409` `这份登记已有一项操作正在等待终端处理。`。
 - 管理接口不检查快照的 `website_remote_enabled`。
@@ -2314,7 +2314,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 各接口对接管状态的要求：
 
 - 要求已接管：终端设置、登记排队开关、机台状态和删除玩家资料。未接管时返回 `409` `请先绑定并接管现场终端设置。`，不带 `code`。终端执行这四类命令时会再检查一次，接管已被解除的命令被拒绝。
-- 不要求接管：管理总览、管理日志、查询命令、由管理端接管的设置、终端队列操作、立即签到、登记排队操作、调整登记顺序、新建登记、修改玩家资料和重置网页账户密码。
+- 不要求接管：管理总览、管理日志、查询命令、由管理端接管的设置、终端队列操作、立即签到、登记排队操作、调整登记顺序、新建登记、修改玩家资料和重置玩家账户密码。
 
 因此接管只限制现场终端的本机修改，并作为上述四个接口的前提。四个策略开关在未接管时同样可以通过“由管理端接管的设置”接口修改，队列操作也不需要接管。
 
@@ -2434,7 +2434,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 服务端还没有队列快照时返回 `404` `排队终端暂未同步。`。终端离线不是错误，响应照常返回，`terminal.online` 为 `false`。这个接口对快照的协议版本没有要求：没有声明管理能力的旧版本终端同样可以读取，只是 `terminal_policy.supported` 和 `terminal_settings.supported` 为 `false`。当前快照是测试同步数据时，玩家资料和登记的联系信息取自隔离保存的测试数据。
 
-管理端每 `30` 秒读取一次管理总览，并在每次命令请求成功返回后再读取一次；请求失败时和重置网页账户密码之后不会额外读取。
+管理端每 `30` 秒读取一次管理总览，并在每次命令请求成功返回后再读取一次；请求失败时和重置玩家账户密码之后不会额外读取。
 
 ### 由管理端接管的设置
 
@@ -2770,7 +2770,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 }
 ```
 
-代任意一份登记执行玩家可以远程进行的操作：暂缓一次、轮空一次、暂时离开、取消对应状态、转至其他机台、更改本次游玩偏好和退出排队。它与 Bot 和网页账户的排队操作共用同一套处理流程，确认状态字段及其取值规则与“请求本人排队操作”相同，创建的也是 `QUEUE_OPERATION` 命令，来源为 `MANAGEMENT_APP`。0.13.0 加入；当前版本的管理端（0.13.2）不调用这个接口，改用终端队列操作。
+代任意一份登记执行玩家可以远程进行的操作：暂缓一次、轮空一次、暂时离开、取消对应状态、转至其他机台、更改本次游玩偏好和退出排队。它与 Bot 和玩家账户的排队操作共用同一套处理流程，确认状态字段及其取值规则与“请求本人排队操作”相同，创建的也是 `QUEUE_OPERATION` 命令，来源为 `MANAGEMENT_APP`。0.13.0 加入；当前版本的管理端（0.13.2）不调用这个接口，改用终端队列操作。
 
 与玩家接口的差别：
 
@@ -2912,7 +2912,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 }
 ```
 
-永久删除一份玩家资料及其网页账户。0.13.5 加入。服务端收到请求时只创建 `DELETE_PLAYER_PROFILE` 命令，不删除任何数据；现场终端确认删除之后，服务端才清理自己保存的内容。
+永久删除一份玩家资料及其玩家账户。0.13.5 加入。服务端收到请求时只创建 `DELETE_PLAYER_PROFILE` 命令，不删除任何数据；现场终端确认删除之后，服务端才清理自己保存的内容。
 
 `expected_profile_revision` 和 `expected_updated_at` 取管理总览中该资料的 `profile_revision` 和 `updated_at`，都是不小于 `1` 的整数。`confirm` 必须是 `true`，否则返回 `400` `必须明确确认删除玩家资料。`。`reason` 的默认值为 `管理端删除玩家资料`。
 
@@ -2933,12 +2933,12 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - 资料仍关联当前登记：回执 `REJECTED`。
 - 本机资料的版本或更新时间与命令不一致：回执 `REJECTED`。
 - 终端已经解除接管：回执 `REJECTED`。
-- 其余情况：删除本机资料，在本机操作日志中记录这次删除（来源为管理端），回执 `APPLIED`，说明为 `玩家资料已删除，网页账户和现有会话已失效。`。
+- 其余情况：删除本机资料，在本机操作日志中记录这次删除（来源为管理端），回执 `APPLIED`，说明为 `玩家资料已删除，玩家账户和现有会话已失效。`。
 
 服务端收到 `APPLIED` 回执时，在保存命令结果的同一事务中完成清理：
 
 - 写入删除标记，记录资料作用域、资料 UUID、删除时间和命令编号。
-- 撤销该资料网页账户的全部会话，作废并删除它的绑定会话，删除账户。
+- 撤销该资料玩家账户的全部会话，作废并删除它的绑定会话，删除账户。
 - 删除与该资料有关的二维码建档会话、待同步索引和当前资料库索引。
 - 删除所有队列批次中指向该资料的登记绑定，以及它的通知收件关系。
 - 删除归并到该资料的历史玩家编号（`public_player_id_aliases`）。
@@ -2946,11 +2946,11 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 终端回执 `REJECTED` 时服务端不做任何清理。服务端只在命令仍为 `PENDING`，或命令已因超时被拒绝而回执来自此前领取它的终端运行实例时采纳回执；后一种情况下结果为 `APPLIED` 同样执行清理。命令已经因其他原因被服务端拒绝时，回执不被采纳，也不执行清理。资料在终端本机已经删除而服务端仍然保留时，重新提交删除请求即可完成服务端的清理。
 
-删除标记按资料作用域和资料 UUID 保存，服务端没有清除它的逻辑。此后终端快照的 `private_player_profiles` 中再出现这个 UUID 时，服务端跳过这份资料，不会重新建立，它也不会进入当前资料库。再次请求删除返回 `404` 和 `PROFILE_ALREADY_DELETED`；修改玩家资料、新建登记和重置网页账户密码不区分已删除和不存在，都返回 `404` `没有找到这份玩家资料。`，登记排队操作返回 `PROFILE_NOT_FOUND`。
+删除标记按资料作用域和资料 UUID 保存，服务端没有清除它的逻辑。此后终端快照的 `private_player_profiles` 中再出现这个 UUID 时，服务端跳过这份资料，不会重新建立，它也不会进入当前资料库。再次请求删除返回 `404` 和 `PROFILE_ALREADY_DELETED`；修改玩家资料、新建登记和重置玩家账户密码不区分已删除和不存在，都返回 `404` `没有找到这份玩家资料。`，登记排队操作返回 `PROFILE_NOT_FOUND`。
 
 删除不会移除玩家已上传的头像文件，原头像地址仍然可以读取。0.13.5 之前的终端不认识这类命令，不会回执，命令在超时后被拒绝。
 
-### 重置网页账户密码
+### 重置玩家账户密码
 
 `POST /api/queue-management/profiles/<profile_id>/password`
 
@@ -2961,13 +2961,13 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 }
 ```
 
-为已绑定网页账户的玩家设置新密码，并撤销该账户的全部网页会话；玩家需要用新密码重新登录。不需要提供原密码。密码规则与“密码与尝试次数限制”相同。成功返回 `200`：
+为已绑定玩家账户的玩家设置新密码，并撤销该账户的全部网页会话；玩家需要用新密码重新登录。不需要提供原密码。密码规则与“密码与尝试次数限制”相同。成功返回 `200`：
 
 ```json
 {
   "ok": true,
   "profile_id": "37e41698-46f8-489b-92dc-d29c71f00f7d",
-  "detail": "玩家网页后台密码已修改，原有登录会话已全部退出。"
+  "detail": "玩家账户密码已修改，原有登录会话已全部退出。"
 }
 ```
 
@@ -2977,7 +2977,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - `400`，`code` 为 `PASSWORD_REQUIRED`、`PASSWORD_TOO_SHORT`、`PASSWORD_TOO_LONG` 或 `PASSWORD_INVALID`，`field` 为 `password`：新密码或确认密码不符合密码规则。
 - `400` 和 `PASSWORD_CONFIRMATION_MISMATCH`：两次输入的新密码不同。
 - `404` `没有找到这份玩家资料。`。
-- `409` `玩家尚未绑定网页后台，暂不能修改密码。`：资料没有网页账户，或没有处于已绑定状态。
+- `409` `这份玩家资料尚未绑定玩家账户，暂不能修改密码。`：资料没有玩家账户，或没有处于已绑定状态。
 
 ### 查询命令
 
@@ -3017,7 +3017,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 `GET /api/queue-terminal/profiles`
 
-终端读取服务端保存的完整私有资料库，用来补回本机缺失的资料，并取回只在服务端产生的变化：六位玩家编号、网页账户对资料和头像的修改、二维码建档的新资料，以及重复资料的别名。接口只读，没有查询参数，带有非空的 `qq` 参数时返回 `400`；服务端还没有队列快照时返回 `404`。
+终端读取服务端保存的完整私有资料库，用来补回本机缺失的资料，并取回只在服务端产生的变化：六位玩家编号、玩家账户对资料和头像的修改、二维码建档的新资料，以及重复资料的别名。接口只读，没有查询参数，带有非空的 `qq` 参数时返回 `400`；服务端还没有队列快照时返回 `404`。
 
 终端约每 `30` 秒读取一次，与拉取命令在同一个循环中进行。读取失败时不等下一个 30 秒，而是在下一轮循环（约 3 秒后）重试。
 
@@ -3075,7 +3075,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 `GET /api/queue-terminal/commands`
 
-服务端把来自 Bot、网站、网页账户、移动设备登记页面和管理端的修改保存为待执行命令，由现场终端取回、校验并执行。终端约每 `3` 秒读取一次：上一轮处理结束后等待 3 秒再开始下一轮。请求没有查询参数和请求体。
+服务端把来自 Bot、网站、玩家账户、移动设备登记页面和管理端的修改保存为待执行命令，由现场终端取回、校验并执行。终端约每 `3` 秒读取一次：上一轮处理结束后等待 3 秒再开始下一轮。请求没有查询参数和请求体。
 
 ```json
 {
@@ -3126,7 +3126,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 `UPDATE_PLAYER_PROFILE`
 
-修改一份玩家资料。由 `PATCH /api/queue-bot/profiles/<profile_id>`（`operation_source` 为 `QQ_BOT`）和 `PATCH /api/queue-management/profiles/<profile_id>`（`MANAGEMENT_APP`）创建。网页账户修改资料不产生命令，见“网页修改回流终端”。
+修改一份玩家资料。由 `PATCH /api/queue-bot/profiles/<profile_id>`（`operation_source` 为 `QQ_BOT`）和 `PATCH /api/queue-management/profiles/<profile_id>`（`MANAGEMENT_APP`）创建。玩家账户修改资料不产生命令，见“网页修改回流终端”。
 
 - `profile_id`、`qq_number`：目标资料及其在服务端保存的 QQ；资料没有 QQ 时 `qq_number` 是空字符串。QQ 不能通过命令修改。
 - `actor_qq`、`operation_source`：发起请求的 QQ 和来源。管理端的命令中 `actor_qq` 可以是空字符串，终端不读取它；`operation_source` 缺失时终端按 `QQ_BOT` 处理。
@@ -3148,7 +3148,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 针对一份登记或一台机台的排队操作，`operation_source` 为 `QQ_BOT`、`WEBSITE_REMOTE` 或 `MANAGEMENT_APP`。`operation` 的取值和来源：
 
 - `JOIN_QUEUE`：网站线上登记和 Bot 的线上加入。
-- `DEFER_ONE_ROUND`、`CANCEL_DEFER_ONE_ROUND`、`SKIP_ONE_TURN`、`CANCEL_SKIP_ONE_TURN`、`TEMPORARILY_LEAVE`、`CANCEL_TEMPORARY_LEAVE`、`TRANSFER_MACHINE`、`CHANGE_PLAY_PREFERENCE`、`LEAVE_QUEUE`：Bot、网页账户（`POST /api/player-account/queue-commands`）和管理端（`POST /api/queue-management/queue-commands`）对已有登记的操作。
+- `DEFER_ONE_ROUND`、`CANCEL_DEFER_ONE_ROUND`、`SKIP_ONE_TURN`、`CANCEL_SKIP_ONE_TURN`、`TEMPORARILY_LEAVE`、`CANCEL_TEMPORARY_LEAVE`、`TRANSFER_MACHINE`、`CHANGE_PLAY_PREFERENCE`、`LEAVE_QUEUE`：Bot、玩家账户（`POST /api/player-account/queue-commands`）和管理端（`POST /api/queue-management/queue-commands`）对已有登记的操作。
 - `CHECK_IN`：管理端为待签到的线上登记立即签到（`POST /api/queue-management/commands`）。
 - `CREATE_REGISTRATION`：管理端用玩家资料新建登记（`POST /api/queue-management/registrations`）。
 - `REORDER_QUEUE`：管理端调整一台机台的登记顺序（`POST /api/queue-management/queue-reorders`）。
@@ -3158,7 +3158,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - `queue_id`、`machine_configuration_revision`：创建命令时的队列批次和机台配置修订号。
 - `actor_qq`：玩家的 QQ。管理端的命令中可以是空字符串，但键必须存在。
 - `profile_id`：玩家资料 UUID。只有管理端针对没有关联资料的登记时可以缺失。
-- `profile_identity_verified`：只出现在网页账户的命令中，值为 `true`，表示服务端已凭登录会话确认资料身份。`WEBSITE_REMOTE` 的非加入操作必须带有它，其他命令带有它时无效。
+- `profile_identity_verified`：只出现在玩家账户的命令中，值为 `true`，表示服务端已凭登录会话确认资料身份。`WEBSITE_REMOTE` 的非加入操作必须带有它，其他命令带有它时无效。
 - `machine_id`、`machine_stable_id`：登记所在或要加入的机台编号及其稳定身份。
 - `JOIN_QUEUE` 和 `CREATE_REGISTRATION`：另有服务端确定后的 `preference`，不含 `registration_id` 和 `target_machine_id`。
 - 针对已有登记的操作：另有 `registration_id` 和确认时的登记状态 `expected_position`（`WAITING` 或 `PLAYING`）、`expected_fixed_pair_id`（固定组合编号或 `null`）、`expected_absence_status`（`NONE`、`DEFER_ONE_ROUND`、`SKIP_ONE_TURN` 或 `TEMPORARILY_AWAY`）、`expected_temporary_away_skipped_turns`（`0` 至 `3`）和 `expected_pending_check_in`。服务端总是按创建命令时的快照填写这五项；`expected_position` 出现时，后三项必须同时出现。
@@ -3455,9 +3455,9 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - 写入时服务端记录 `status`、`completed_at`、`result_detail` 和 `result_registration_id`，`result_source` 为 `TERMINAL`。
 - 其他情况下命令已有最终结果：服务端不作修改，返回 `200` 和已保存的命令。先到的结果生效，重复提交是幂等的。
 
-服务端只记录结果，不据此修改队列或玩家资料，也不能自行把待执行命令直接改成正式资料；数据变化随终端的下一次快照到达。唯一的例外是 `DELETE_PLAYER_PROFILE`：收到 `APPLIED` 时，服务端在同一事务中记下删除标记，删除这份资料及其网页账户（并撤销会话）、绑定会话、建档会话、待同步索引、当前资料库索引、登记绑定、通知收件关系和历史编号。此后快照中的同一 UUID 被忽略。
+服务端只记录结果，不据此修改队列或玩家资料，也不能自行把待执行命令直接改成正式资料；数据变化随终端的下一次快照到达。唯一的例外是 `DELETE_PLAYER_PROFILE`：收到 `APPLIED` 时，服务端在同一事务中记下删除标记，删除这份资料及其玩家账户（并撤销会话）、绑定会话、建档会话、待同步索引、当前资料库索引、登记绑定、通知收件关系和历史编号。此后快照中的同一 UUID 被忽略。
 
-已记录的 `APPLIED` 结果还有两个用途：已绑定网页账户的资料凭它认定终端上传的修改来自一条已应用的资料修改命令，见“网页账户字段”；线上加入和移动设备登记被应用后的 `30` 秒内，快照尚未跟上时，服务端以 `PLAYER_OPERATION_SYNCING` 拒绝同一玩家的再次加入。
+已记录的 `APPLIED` 结果还有两个用途：已绑定玩家账户的资料凭它认定终端上传的修改来自一条已应用的资料修改命令，见“玩家账户字段”；线上加入和移动设备登记被应用后的 `30` 秒内，快照尚未跟上时，服务端以 `PLAYER_OPERATION_SYNCING` 拒绝同一玩家的再次加入。
 
 终端把队列变动和命令首次处理结果写入同一份本机状态后才提交回执，随后正常上传新的快照。回执记录另有一份独立存储；它暂时写入失败时，重启后仍可从队列状态恢复首次结果并继续补写。回执请求失败时终端不单独重试：命令在租约结束后再次下发，终端重发已记录的首次结果。
 
@@ -3477,8 +3477,8 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 ### 网站与 QQ Bot
 
 - 网站未登录时只开放查看队列、查看公开日志和创建线上登记。线上登记接口不要求登录，只凭提交的 QQ 找到玩家资料；这样建立的登记带有待签到状态，需要到现场签到，见“网站线上登记”。
-- 登录网页账户后，可以管理账户所属玩家资料的本人登记，包括暂缓一次、轮空一次、暂时离开、取消对应状态、转至其他机台、修改本次偏好、与朋友组成固定组合（选择同一机台上已有的登记）、修改登记昵称和退出排队。登记按资料 UUID 匹配，请求不能自行指定 QQ。登录后加入排队仍使用线上登记接口。
-- QQ Bot 可以为 `actor_qq` 对应的玩家创建线上登记，对其本人登记执行与网页账户相同的操作，并请求修改该 QQ 对应的玩家资料。服务端只按 Bot 提交的 `actor_qq` 认定操作者，不另行验证玩家身份，见“私有 Bot 接口”。
+- 登录玩家账户后，可以管理账户所属玩家资料的本人登记，包括暂缓一次、轮空一次、暂时离开、取消对应状态、转至其他机台、修改本次偏好、与朋友组成固定组合（选择同一机台上已有的登记）、修改登记昵称和退出排队。登记按资料 UUID 匹配，请求不能自行指定 QQ。登录后加入排队仍使用线上登记接口。
+- QQ Bot 可以为 `actor_qq` 对应的玩家创建线上登记，对其本人登记执行与玩家账户相同的操作，并请求修改该 QQ 对应的玩家资料。服务端只按 Bot 提交的 `actor_qq` 认定操作者，不另行验证玩家身份，见“私有 Bot 接口”。
 - 使用移动设备登记由现场终端发起：玩家扫描终端显示的二维码，在手机上选择或填写玩家资料，由终端建立不带待签到状态的普通现场登记。
 - 玩家在网页上对本人玩家资料的修改不是命令，直接保存在服务端，不要求终端在线，见“网页修改回流终端”。
 
@@ -3510,7 +3510,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 接管期间，现场终端不能在本机修改由管理端控制的设置（三项排队规则、QQ Bot 联动、共同游玩预览、营业时间、机台分组和机台配置），也不能在本机报告机台停止使用或恢复机台。
 
-重置网页账户密码是管理端唯一不经过终端的写操作：服务端直接更新密码，并撤销该账户的全部网页会话。
+重置玩家账户密码是管理端唯一不经过终端的写操作：服务端直接更新密码，并撤销该账户的全部网页会话。
 
 ### 现场开关
 
@@ -3528,7 +3528,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 命令只交给持有当前快照的终端运行实例。风险操作携带玩家身份和确认时的登记状态；终端按最新状态重新校验队列批次、机台配置修订号、机台稳定身份、登记状态和来源对应的开关，任一项不符即拒绝，本机持久化成功后才回执 `APPLIED`。终端还按来源限制操作：
 
 - `QUEUE_OPERATION` 中的 `CHECK_IN`、`REORDER_QUEUE` 和 `CREATE_REGISTRATION` 只接受来自 `MANAGEMENT_APP` 的命令。
-- `WEBSITE_REMOTE` 的非加入类命令必须带有 `profile_identity_verified`，即由登录的网页账户提交。
+- `WEBSITE_REMOTE` 的非加入类命令必须带有 `profile_identity_verified`，即由登录的玩家账户提交。
 - `QQ_BOT` 和未登录网站的命令要求本机玩家资料的 QQ 与 `actor_qq` 一致；`MANAGEMENT_APP` 和带有 `profile_identity_verified` 的命令不做这项比较。
 
 ## 构建与安全
@@ -3580,7 +3580,7 @@ QUEUE_SYNC_TOKEN=<终端令牌>
 
 三个令牌都是服务级凭据，不是某一名玩家的登录凭据，不能交给玩家、浏览器或其他不受控客户端；网站前端不使用其中任何一个。玩家在浏览器中的访问凭据另有两种：
 
-- 网页账户使用会话 Cookie 和 CSRF 令牌，见“会话与 CSRF”。
+- 玩家账户使用会话 Cookie 和 CSRF 令牌，见“会话与 CSRF”。
 - 使用移动设备登记、账户绑定和二维码建档使用一次性会话令牌。令牌包含在现场终端显示的二维码地址中，在有效期内持有地址即可访问对应会话。
 
 `X-Device-ID` 会作为 `terminal.id` 出现在公开快照中，不是凭据。需要限制可以同步的终端时，在服务端配置 `QUEUE_DEVICE_ID`，见“终端请求头”。
