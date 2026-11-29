@@ -130,6 +130,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.State
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -642,8 +644,20 @@ internal fun RegistrationApp() {
     var pendingNewRegistrationHomeRequests by remember {
         mutableStateOf<List<NewRegistrationHomeRequest>>(emptyList())
     }
-    val nowMillis = rememberCurrentTimeMillis()
-    val businessHoursStatus = evaluateBusinessHours(queueRuleSettings.businessHours, nowMillis)
+    // The clock is read where it is used: `nowMillis` reads the state at each use, so a dialog
+    // showing the time composes again each second without this whole screen. What this screen
+    // itself needs changes far less often and is derived (perf review 2026-11-28).
+    val nowMillisState = rememberCurrentTimeMillisState()
+    val nowMillis by nowMillisState
+    val businessHoursStatus by remember(nowMillisState) {
+        derivedStateOf {
+            evaluateBusinessHours(queueRuleSettings.businessHours, nowMillisState.value)
+        }
+    }
+    // Estimates and previews follow the clock twice a minute.
+    val nowHalfMinute by remember(nowMillisState) {
+        derivedStateOf { nowMillisState.value / 30_000L }
+    }
     val closingOccurrencePending = hasUnhandledClosingOccurrence(
         businessHoursStatus,
         lastHandledClosingOccurrenceId
@@ -1403,7 +1417,7 @@ internal fun RegistrationApp() {
         configuredMachineStateSnapshot,
         pairedArrangements,
         queueRuleSettings,
-        nowMillis / 30_000L
+        nowHalfMinute
     ) {
         val inputs = waitEstimateInputs
         val state = currentQueueEngineState()
@@ -1428,8 +1442,11 @@ internal fun RegistrationApp() {
         configuredMachineStateSnapshot,
         pairedArrangements,
         queueRuleSettings,
-        nowMillis / 30_000L
-    ) { pairedMachineForecast(nowMillis) }
+        nowHalfMinute
+    ) {
+        // The time of this update, read without making this screen follow every second.
+        pairedMachineForecast(Snapshot.withoutReadObservation { nowMillisState.value })
+    }
     val homeNewRegistrationWaits = configuredMachineIds.associateWith(::newRegistrationWaitMinutes)
 
     /**
@@ -4673,43 +4690,46 @@ internal fun RegistrationApp() {
         reorderSession = ReorderSession(machineId, queue, explicit, initialRegistrationKey)
     }
 
+    // Checked at every tick of the clock, as before, but by following the clock here instead of
+    // restarting with it, which made the whole screen compose again every second.
     LaunchedEffect(
-        nowMillis,
         queuePersistenceReady,
         pendingQueueRestore,
         configuredMachineStateSnapshot
     ) {
         if (!queuePersistenceReady || pendingQueueRestore != null) return@LaunchedEffect
-        val removalNotices = mutableListOf<String>()
-        configuredMachineIds.forEach { machineId ->
-            if (!statusFor(machineId).isOperational) return@forEach
-            val queueBeforeRemoval = queueFor(machineId)
-            val expiredKeys = queueBeforeRemoval.expiredOnlineRegistrationKeys(nowMillis)
-            if (expiredKeys.isNotEmpty()) {
-                val expiredNames = queueBeforeRemoval.allRegistrations
-                    .filter { it.key in expiredKeys }
-                    .joinToString("、") { "“${it.displayId}”" }
-                val removed = updateQueueByAction(
-                    action = QueueAction.RemoveExpiredOnlineRegistrations(machineId.name),
-                    publicEventTypeOverride = PublicQueueEventType.ONLINE_CHECK_IN_TIMED_OUT,
-                    affectedRegistrationKeysOverride = expiredKeys,
-                    source = AuditLogSource.SYSTEM_AUTOMATIC,
-                    origin = QueueActionOrigin.SYSTEM,
-                    atMillis = nowMillis
-                )
-                if (removed) {
-                    removalNotices += "${configuredMachineName(machineId)}：$expiredNames"
+        snapshotFlow { nowMillisState.value }.collect { tickMillis ->
+            val removalNotices = mutableListOf<String>()
+            configuredMachineIds.forEach { machineId ->
+                if (!statusFor(machineId).isOperational) return@forEach
+                val queueBeforeRemoval = queueFor(machineId)
+                val expiredKeys = queueBeforeRemoval.expiredOnlineRegistrationKeys(tickMillis)
+                if (expiredKeys.isNotEmpty()) {
+                    val expiredNames = queueBeforeRemoval.allRegistrations
+                        .filter { it.key in expiredKeys }
+                        .joinToString("、") { "“${it.displayId}”" }
+                    val removed = updateQueueByAction(
+                        action = QueueAction.RemoveExpiredOnlineRegistrations(machineId.name),
+                        publicEventTypeOverride = PublicQueueEventType.ONLINE_CHECK_IN_TIMED_OUT,
+                        affectedRegistrationKeysOverride = expiredKeys,
+                        source = AuditLogSource.SYSTEM_AUTOMATIC,
+                        origin = QueueActionOrigin.SYSTEM,
+                        atMillis = tickMillis
+                    )
+                    if (removed) {
+                        removalNotices += "${configuredMachineName(machineId)}：$expiredNames"
+                    }
                 }
             }
-        }
-        if (removalNotices.isNotEmpty()) {
-            showHomeOperationFeedback(
-                title = "未签到登记已自动移除",
-                detail = removalNotices.joinToString("\n") +
-                    "\n以上线上登记未在本次 30 分钟签到时限内完成现场签到，已自动移除。",
-                contextLabel = "系统自动",
-                tone = HomeSidePanelFeedbackTone.WARNING
-            )
+            if (removalNotices.isNotEmpty()) {
+                showHomeOperationFeedback(
+                    title = "未签到登记已自动移除",
+                    detail = removalNotices.joinToString("\n") +
+                        "\n以上线上登记未在本次 30 分钟签到时限内完成现场签到，已自动移除。",
+                    contextLabel = "系统自动",
+                    tone = HomeSidePanelFeedbackTone.WARNING
+                )
+            }
         }
     }
 
@@ -4826,7 +4846,7 @@ internal fun RegistrationApp() {
         pairedMachineSettleKey,
         configuredMachineStateSnapshot,
         queueRuleSettings.machineConfigurations,
-        nowMillis / 30_000L
+        nowHalfMinute
     ) {
         if (queuePersistenceReady && pendingQueueRestore == null) refreshPairedArrangements()
     }
@@ -7123,6 +7143,10 @@ internal fun RegistrationApp() {
                     }
                 }
 
+                // The dialogs below are composed in blocks of their own (DialogBlock): as one block they
+                // exceeded what Android compiles and always ran in its slow interpreter (perf review
+                // 2026-11-28). The blocks are not indented further, to keep the change small.
+                DialogBlock {
                 inlineReorderProposal?.let { proposal ->
                     ReorderConfirmation(
                         originalQueue = proposal.originalQueue,
@@ -7670,6 +7694,8 @@ internal fun RegistrationApp() {
                     }
                 }
 
+                }
+                DialogBlock {
                 moveIntoPlayingTarget?.let { selection ->
                     val queue = queueFor(selection.machineId)
                     val currentPlayer = queue.playing.singleOrNull()
@@ -8035,6 +8061,8 @@ internal fun RegistrationApp() {
                     }
                 }
 
+                }
+                DialogBlock {
                 finishConfirmation?.let { request ->
                     val machineId = request.machineId
                     val sourceQueue = queueFor(machineId)
@@ -8384,6 +8412,8 @@ internal fun RegistrationApp() {
                     }
                 }
 
+                }
+                DialogBlock {
                 if (moreMenuVisible) {
                     MoreMenu(
                         registrationOpen = registrationOpen,
@@ -8572,6 +8602,8 @@ internal fun RegistrationApp() {
                     }
                 }
 
+                }
+                DialogBlock {
                 selectedPosition?.let { selection ->
                     val selectedPositionRegistrations = queueFor(selection.machineId)
                         .allRegistrations.filter { it.key in selection.registrationKeys }
@@ -8770,6 +8802,8 @@ internal fun RegistrationApp() {
                     }
                 }
 
+                }
+                DialogBlock {
                 returnPlayingTarget?.let { selection ->
                     val queue = queueFor(selection.machineId)
                     if (queue.matchesExactPosition(selection)) {
@@ -9133,6 +9167,8 @@ internal fun RegistrationApp() {
                     }
                 }
 
+                }
+                DialogBlock {
                 noShowTarget?.let { selection ->
                     val queue = queueFor(selection.machineId)
                     val registration = queue.allRegistrations
@@ -9615,6 +9651,8 @@ internal fun RegistrationApp() {
                     )
                 }
 
+                }
+                DialogBlock {
                 mobileRegistrationSession?.let { session ->
                     val machineId = selectedMachine
                     if (machineId != null) {
@@ -9789,7 +9827,7 @@ internal fun RegistrationApp() {
                         onDismiss = { pairedMachineQueueIntroduction = null }
                     )
                 }
-
+                }
                 if (!queuePersistenceReady || !playerProfilesLoaded) {
                     QueueStateLoadingOverlay()
                 } else {
@@ -12599,7 +12637,12 @@ private fun HomeScreen(
     }
     val isEmpty = machines.all { it.queue.registrationCount == 0 }
     val hasStoppedMachine = machines.any { !it.status.isOperational }
-    val nowMillis = rememberCurrentTimeMillis()
+    // The header shows hours and minutes and each lane whole minutes played, so this page
+    // composes again once a minute and a lane when its minutes change, not every second.
+    val nowMillisState = rememberCurrentTimeMillisState()
+    val nowMinuteMillis by remember(nowMillisState) {
+        derivedStateOf { nowMillisState.value / 60_000L * 60_000L }
+    }
     val completedRegistration = highlightedRegistration?.let { highlight ->
         val machine = machines.firstOrNull { it.machineId == highlight.machineId }
             ?: return@let null
@@ -12663,7 +12706,7 @@ private fun HomeScreen(
         joinableMachines.isEmpty() -> "所有机台当前都不能接收新的登记。"
         else -> "当前暂不接收新的排队登记。"
     }
-    val batteryStatus = rememberTerminalBatteryStatus(nowMillis)
+    val batteryStatus = rememberTerminalBatteryStatus()
     val terminalNeedsAttention = batteryStatus.low || cloudSyncStatus?.needsAttention() == true
     val banner = when {
         queueUndoAction != null -> HomeBannerContent(
@@ -12747,7 +12790,7 @@ private fun HomeScreen(
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 20.dp)) {
             AppHeader(
-                nowMillis = nowMillis,
+                nowMillis = nowMinuteMillis,
                 registrationOpen = registrationOpen,
                 outsideBusinessHours = businessHoursStatus.outsideBusinessHours,
                 machineCount = machines.size,
@@ -12888,7 +12931,7 @@ private fun HomeScreen(
                                             onPairedPreviewClick(machineId, registration)
                                         },
                                         machineManagementEditable = machineManagementEditable,
-                                        nowMillis = nowMillis,
+                                        nowMillis = nowMillisState,
                                         inlineReorderSession = inlineReorderSession
                                             ?.takeIf { it.machineId == machineId },
                                         inlineReorderResetToken = inlineReorderResetToken,
@@ -13131,17 +13174,27 @@ internal const val LOW_BATTERY_PERCENT = 20
 internal fun QueueCloudSyncStatus.needsAttention(): Boolean =
     phase == QueueCloudSyncPhase.WAITING_TO_RETRY || phase == QueueCloudSyncPhase.NOT_CONFIGURED
 
+/**
+ * The battery, read every second as before; the caller composes again only when the level or the
+ * charging changes (it used to follow the clock and compose every second).
+ */
 @Composable
-private fun rememberTerminalBatteryStatus(nowMillis: Long): TerminalBatteryStatus {
+private fun rememberTerminalBatteryStatus(): TerminalBatteryStatus {
     val context = LocalContext.current
     val batteryManager = remember(context) { context.getSystemService(BatteryManager::class.java) }
-    return remember(nowMillis, batteryManager) {
-        TerminalBatteryStatus(
-            level = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                ?.takeIf { it in 0..100 },
-            charging = batteryManager?.isCharging == true
-        )
+    fun read() = TerminalBatteryStatus(
+        level = batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            ?.takeIf { it in 0..100 },
+        charging = batteryManager?.isCharging == true
+    )
+    val status = remember(batteryManager) { mutableStateOf(read()) }
+    LaunchedEffect(batteryManager) {
+        while (true) {
+            delay(1_000L)
+            status.value = read()
+        }
     }
+    return status.value
 }
 
 private val HomeHeaderHeight = 96.dp
@@ -13153,6 +13206,7 @@ private val HomeHeaderHeight = 96.dp
  */
 @Composable
 private fun AppHeader(
+    /** The time shown as hours and minutes: the start of the minute is enough. */
     nowMillis: Long,
     registrationOpen: Boolean,
     outsideBusinessHours: Boolean,
@@ -13662,7 +13716,8 @@ private fun MachineLane(
     pairedArrangementNotices: Map<Int, String> = emptyMap(),
     onPairedPreviewClick: (Registration) -> Unit = {},
     machineManagementEditable: Boolean = true,
-    nowMillis: Long,
+    /** The clock, read only for the minutes the round has been played. */
+    nowMillis: State<Long>,
     inlineReorderSession: ReorderSession?,
     inlineReorderResetToken: Int,
     positionReorderResetToken: Int,
@@ -13882,9 +13937,10 @@ private fun MachineLane(
                     },
                     label = "${letter} 机台队列演进"
                 ) { displayedQueue ->
-                    val playingMinutes = displayedQueue.playingStartedAtMillis?.let {
-                        (nowMillis - it).coerceAtLeast(0L) / 60_000L
-                    }
+                    val playingMinutes = rememberElapsedWholeMinutes(
+                        nowMillis,
+                        displayedQueue.playingStartedAtMillis
+                    )
                     val machineStopped = !status.isOperational
                     // No round runs on a stopped machine, and its waiting order is not rearranged.
                     val playingOvertime = !machineStopped &&
@@ -16248,7 +16304,7 @@ private fun StepFlowPage(
     content: @Composable ColumnScope.() -> Unit
 ) {
     if (onBack != null) BackHandler(onBack = onBack)
-    val nowMillis = rememberCurrentTimeMillis()
+    val nowMillis = rememberCurrentMinuteMillis()
     Column(
         Modifier.fillMaxSize().imePadding()
             .padding(start = 32.dp, end = 32.dp, top = 20.dp, bottom = QueueSpacing.XL)
@@ -16886,7 +16942,6 @@ private fun MachineSelectionScreen(
     onBack: () -> Unit,
     onSelect: (MachineId) -> Unit
 ) {
-    val nowMillis = rememberCurrentTimeMillis()
     StepFlowPage(
         summary = summary,
         title = "选择机台",
@@ -20890,7 +20945,11 @@ private fun PositionActions(
 ) {
     val registrations = queue.allRegistrations.filter { it.key in selection.registrationKeys }
     val playingPositionLabel = playingPositionName(selection.machineId)
-    val nowMillis = rememberCurrentTimeMillis()
+    // Whole minutes of the round: the menu composes again when they change, not every second.
+    val playedMinutes = rememberElapsedWholeMinutes(
+        rememberCurrentTimeMillisState(),
+        queue.playingStartedAtMillis
+    )
     // On a stopped machine registrations can still be removed or moved to another machine.
     val stoppedActionReason = "当前机台已停止使用，恢复正常使用前只能移除登记或转至其他机台。"
     val isFixedPair = registrations.size == 2 &&
@@ -20930,9 +20989,7 @@ private fun PositionActions(
         queue.canMarkNoShow(registration.key, nextEnteringKeys) &&
             (selection.isPlayingPosition || registration.key in nextEnteringKeys)
     }
-    val playingOvertime = queue.playingStartedAtMillis?.let { startedAt ->
-        (nowMillis - startedAt).coerceAtLeast(0L) / 60_000L > 20
-    } == true
+    val playingOvertime = playedMinutes?.let { it > 20 } == true
     val canAdvanceToPlaying = machineConfiguration.capacity == 2 &&
         playingOvertime &&
         isPhysicalWaitingPosition &&
@@ -21154,7 +21211,6 @@ private fun PositionActions(
             Spacer(Modifier.height(6.dp))
             RegistrationMenuStatusLine(pairPassingStatus, TextAlign.Start)
         }
-        val playedMinutes = queue.playingStartedAtMillis?.let { (nowMillis - it).coerceAtLeast(0L) / 60_000L }
         if (
             selection.isPlayingPosition && machineOperational && registrations.isNotEmpty() &&
             playedMinutes != null && playedMinutes > 20
@@ -23113,7 +23169,7 @@ private fun MoreMenu(
     ModalSurface(onDismiss, width = 560.dp) {
         Text("更多", color = PrimaryText, fontSize = QueueTextSize.DialogTitle, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(QueueSpacing.L))
-        val battery = rememberTerminalBatteryStatus(rememberCurrentTimeMillis())
+        val battery = rememberTerminalBatteryStatus()
         MenuSectionHeader("终端状态")
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Max),
@@ -24262,7 +24318,7 @@ private fun ReorderScreen(
         }
     }
     BackHandler(onBack = requestCancel)
-    val nowMillis = rememberCurrentTimeMillis()
+    val nowMillis = rememberCurrentMinuteMillis()
     val listState = rememberLazyListState()
     val dragOverlayController = LocalGlobalDragOverlayController.current
     val dragOverlayOwner = remember(initialQueue) { Any() }
@@ -25686,16 +25742,62 @@ private fun StraightCheckMark(
     }
 }
 
+/**
+ * Composes [content] as a function of its own. The root screen's dialogs are written in one place;
+ * compiled as a single method they exceeded the size Android compiles (about 16,000 instructions),
+ * so that method ran in the interpreter at every update of the screen (perf review 2026-11-28,
+ * docs/releases/terminal-performance-2026-11.md). Each block becomes a method of its own.
+ */
 @Composable
-private fun rememberCurrentTimeMillis(): Long {
-    var currentTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+private fun DialogBlock(content: @Composable () -> Unit) {
+    content()
+}
+
+/**
+ * The time, updated every second, as a state. Every part of the screen that reads its value is
+ * composed again each second, so read it only where the screen shows something that follows the
+ * second, and otherwise through [derivedStateOf] for what changes less often (the minute of a
+ * clock, the minutes of a round, the business-hours state). The whole root screen used to read
+ * it and was rebuilt every second (perf review 2026-11-28,
+ * docs/releases/terminal-performance-2026-11.md).
+ */
+@Composable
+private fun rememberCurrentTimeMillisState(): State<Long> {
+    val currentTime = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(currentTime) {
         while (true) {
             delay(1_000L)
-            currentTime = System.currentTimeMillis()
+            currentTime.longValue = System.currentTimeMillis()
         }
     }
     return currentTime
+}
+
+/**
+ * The start of the current minute, for a clock that shows hours and minutes: it shows the same
+ * text as the exact time, and composes again once a minute instead of every second.
+ */
+@Composable
+private fun rememberCurrentMinuteMillis(): Long {
+    val nowMillis = rememberCurrentTimeMillisState()
+    val minuteMillis by remember(nowMillis) {
+        derivedStateOf { nowMillis.value / 60_000L * 60_000L }
+    }
+    return minuteMillis
+}
+
+/**
+ * Whole minutes since [startedAtMillis] (null when there is none), as the round timers show
+ * them: composes again when the number of minutes changes, not every second.
+ */
+@Composable
+private fun rememberElapsedWholeMinutes(nowMillis: State<Long>, startedAtMillis: Long?): Long? {
+    val minutes by remember(nowMillis, startedAtMillis) {
+        derivedStateOf {
+            startedAtMillis?.let { (nowMillis.value - it).coerceAtLeast(0L) / 60_000L }
+        }
+    }
+    return minutes
 }
 
 /**
