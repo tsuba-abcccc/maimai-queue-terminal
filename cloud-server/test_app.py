@@ -896,6 +896,42 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual("TEST_DATA", response.get_json()["code"])
         self.assertEqual("当前数据是测试数据，不能使用玩家账户登记。", response.get_json()["error"])
 
+    def test_an_old_profile_gone_from_the_library_does_not_hold_the_nickname(self):
+        # 2026-11-30: an old profile of the same nickname (no QQ, another default preference),
+        # no longer in the terminal's library, made the server refuse the player's own account
+        # with “这个昵称已经用于其他玩家资料。” although the terminal would accept it.
+        snapshot = self.remote_ready_snapshot(revision=4)
+        old = self.player_profile()
+        old.update(
+            profile_id="00000000-0000-0000-0000-000000000903",
+            qq_number=None,
+            default_preference="SOLO",
+            setup_version=0,
+        )
+        # An earlier library had only the old profile; the terminal's library now has the
+        # player's current one instead.
+        snapshot["private_player_profiles"] = [old]
+        snapshot["private_player_contacts"] = []
+        self.publish(snapshot)
+        later = self.remote_ready_snapshot(revision=5)
+        self.publish(later)
+        bearer = self.mobile_bearer_for_bound_profile()
+        token = self.open_mobile_session(later, 76)
+        app_client = self.app.test_client()
+        view = app_client.get(f"/api/queue-mobile/sessions/{token}", headers=bearer).get_json()
+
+        own = app_client.post(
+            f"/api/queue-mobile/sessions/{token}/submit",
+            json={
+                "request_id": "00000000-0000-0000-0000-000000000877",
+                "profile_id": self.profile_id,
+                "expected_profile_revision": view["profiles"][0]["profile_revision"],
+            },
+            headers=bearer,
+        )
+
+        self.assertEqual(202, own.status_code, own.get_json())
+
     def test_signed_in_app_sees_and_registers_only_its_own_profile(self):
         snapshot = self.remote_ready_snapshot(revision=4)
         other = self.player_profile()

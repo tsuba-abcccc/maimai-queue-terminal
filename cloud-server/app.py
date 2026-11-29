@@ -11462,7 +11462,12 @@ def submit_mobile_registration_session(session_token: str):
             (
                 candidate
                 for candidate in duplicates
-                if not (
+                # A profile that is no longer in the terminal's library holds no nickname or
+                # QQ: the terminal checks its own library only (MobileDeviceRegistration.kt).
+                # 2026-11-30: an old profile of a player's nickname, gone from the library,
+                # kept the player from registering with their own account.
+                if (not current_profile_ids or candidate["profile_id"] in current_profile_ids)
+                and not (
                     profile_id_value is not None
                     and profile["profile_id"] in current_profile_ids
                     and candidate["profile_id"] not in current_profile_ids
