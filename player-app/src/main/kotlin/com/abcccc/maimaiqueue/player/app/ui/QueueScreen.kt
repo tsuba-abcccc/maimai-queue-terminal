@@ -153,8 +153,19 @@ fun QueueStatusTab(
         NoticeBox(availability.label, "连接中断，当前显示上次同步结果", NoticeTone.WARNING)
     }
     if (state != null && (state.outsideBusinessHours || !state.registrationOpen)) {
-        ClosedQueueNotice(state)
-        return
+        // As the website: the notice sits above the queue, which stays visible (outside business
+        // hours the terminal may have opened registration again, or be finishing the queue). Only
+        // a queue that takes no registrations and has none shows the notice alone (mockup Q1-f).
+        // Maintainer 2026-11-30: “营业时间外无论终端是否重新开启登记排队，移动端都看不到队列，这是不应该的”.
+        if (!state.registrationOpen && QueueSnapshot.totalRegistrationCount(view.machines) == 0) {
+            ClosedQueueNotice(state)
+            return
+        }
+        NoticeBox(
+            closedQueueTitle(state),
+            closedQueueText(state),
+            if (state.outsideBusinessHours) NoticeTone.WARNING else NoticeTone.INFO
+        )
     }
     MyQueueCard(view, onSignIn, onOwnAction, onExplain, onOpenOwn)
     val groups = snapshot.layout.groups
@@ -174,16 +185,22 @@ fun QueueStatusTab(
     )
 }
 
-/** Q1-f: the website's notice for a queue without registrations; no machines are shown. */
+/** The website's notice (.queue-natural-notice): its title… */
+private fun closedQueueTitle(state: QueuePageState): String = if (state.outsideBusinessHours) "不在营业时间" else "当前未使用登记排队"
+
+/** …and its sentence. */
+private fun closedQueueText(state: QueuePageState): String = when {
+    !state.outsideBusinessHours -> "请按照现场顺序排队，并留意其他玩家的安排。"
+    state.closingGrace -> "今日营业时间已结束，现场正在完成现有队列；收尾期间不再接收新的排队登记。"
+    state.registrationOpen -> "现场已在营业时间外手动开启登记排队。"
+    else -> "登记排队已经关闭；现场手动开启后，可以继续使用登记排队。"
+}
+
+/** Q1-f: the notice alone, for a queue that takes no registrations and has none. */
 @Composable
 private fun ClosedQueueNotice(state: QueuePageState) {
-    val title = if (state.outsideBusinessHours) "不在营业时间" else "当前未使用登记排队"
-    val text = when {
-        !state.outsideBusinessHours -> "请按照现场顺序排队，并留意其他玩家的安排。"
-        state.closingGrace -> "今日营业时间已结束，现场正在完成现有队列；收尾期间不再接收新的排队登记。"
-        state.registrationOpen -> "现场已在营业时间外手动开启登记排队。"
-        else -> "登记排队已经关闭；现场手动开启后，可以继续使用登记排队。"
-    }
+    val title = closedQueueTitle(state)
+    val text = closedQueueText(state)
     RowGroup(top = 40.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 28.sp, textAlign = TextAlign.Center)

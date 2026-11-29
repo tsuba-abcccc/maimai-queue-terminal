@@ -604,7 +604,7 @@ class AppState(private val context: Context) {
                 onlineJoin = null
             },
             onSuccess = { join ->
-                scope.launch { repository?.refresh() }
+                repository?.refreshAfterChange()
                 if (join.audience == OnlineJoinAudience.SELF && !join.inBackground && !graph.preferences.joinReminderAsked) {
                     join.reminderTick = true
                 }
@@ -969,7 +969,7 @@ class AppState(private val context: Context) {
         if (scanJoin !== join) return
         val step = join.state.step
         if (step == ScanStep.SUCCESS) {
-            scope.launch { repository?.refresh() }
+            repository?.refreshAfterChange()
             if (!join.inBackground && !graph.preferences.joinReminderAsked) join.reminderTick = true
         }
         if (join.inBackground && step !in listOf(ScanStep.LOADING, ScanStep.SUBMITTING, ScanStep.PENDING)) {

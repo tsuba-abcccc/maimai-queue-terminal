@@ -10,6 +10,7 @@ import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -146,6 +147,26 @@ class VenueRepository(
         mutableState.update { it.copy(account = null) }
     }
 
+    private val followUps = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var followUp: Job? = null
+
+    /**
+     * After the player's own operation (maintainer 2026-11-30: “移动端执行任何操作后，应该在稍后立刻
+     * 刷新队列，而不是等待玩家手动刷新”): the terminal uploads its new queue a moment after it has
+     * done the command, so one reading at once often still gets the old queue. Reads at once and
+     * again after [FOLLOW_UP_DELAYS_MS] ([now] false: only the later readings), besides the usual reading every 10 seconds.
+     */
+    fun refreshAfterChange(now: Boolean = true) {
+        followUp?.cancel()
+        followUp = followUps.launch {
+            if (now) refresh()
+            for (wait in FOLLOW_UP_DELAYS_MS) {
+                delay(wait)
+                refresh()
+            }
+        }
+    }
+
     /** Reads every [REFRESH_INTERVAL_MS] until [scope] ends (排队状态 is left or the app goes to the background). */
     fun poll(scope: CoroutineScope): Job = scope.launch {
         restore()
@@ -158,5 +179,8 @@ class VenueRepository(
     companion object {
         /** As the website (QueueStatusPanel.vue, REFRESH_INTERVAL). */
         const val REFRESH_INTERVAL_MS = 10_000L
+
+        /** The readings after an operation, each this long after the one before (internal rule). */
+        val FOLLOW_UP_DELAYS_MS = listOf(1_500L, 2_500L, 4_000L)
     }
 }

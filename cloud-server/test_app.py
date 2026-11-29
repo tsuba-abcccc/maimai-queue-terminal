@@ -868,6 +868,28 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual([], answer["events"])
         self.assertGreater(answer["latest_event_cursor"], start["latest_event_cursor"])
 
+    def test_signed_in_app_is_told_that_test_data_takes_no_account_registrations(self):
+        # 2026-11-30: a terminal in test sync keeps its own profiles, so the account (of the
+        # venue's real profiles) cannot register there; the app is told why, not “another venue”.
+        snapshot = self.remote_ready_snapshot(revision=4)
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        test_snapshot = self.remote_ready_snapshot(revision=5)
+        started = self.client.post(
+            "/api/queue-status",
+            json=test_snapshot,
+            headers={**self.headers, "X-Queue-Sync-Mode": "test"},
+        )
+        self.assertEqual(204, started.status_code, started.get_json())
+        self.assertTrue(self.client.get("/api/queue-status").get_json()["test_data"])
+        token = self.open_mobile_session(test_snapshot, 72)
+
+        response = self.app.test_client().get(f"/api/queue-mobile/sessions/{token}", headers=bearer)
+
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("TEST_DATA", response.get_json()["code"])
+        self.assertEqual("当前数据是测试数据，不能使用玩家账户登记。", response.get_json()["error"])
+
     def test_signed_in_app_sees_and_registers_only_its_own_profile(self):
         snapshot = self.remote_ready_snapshot(revision=4)
         other = self.player_profile()

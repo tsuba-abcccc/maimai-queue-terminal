@@ -201,6 +201,8 @@ class OwnActions(private val apiOf: () -> PlayerApi?, private val repositoryOf: 
             }
             repositoryOf()?.refresh()
             show(outcome, title)
+            // The terminal's new queue may arrive a moment later (maintainer 2026-11-30).
+            repositoryOf()?.refreshAfterChange(now = false)
         }
     }
 

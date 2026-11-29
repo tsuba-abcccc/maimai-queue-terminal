@@ -10977,12 +10977,25 @@ def mobile_app_own_profile(
         ), None
     _, account = current
     if account["profile_scope_id"] != profile_scope_id:
+        # A terminal in test sync keeps its own profiles (profile_scope_id_for_snapshot), so a
+        # player account, which belongs to the venue's real profiles, cannot register there.
+        if f"{current_app.config['PROFILE_SCOPE_ID']}:test:" in profile_scope_id:
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "code": "TEST_DATA",
+                        "error": "当前数据是测试数据，不能使用玩家账户登记。",
+                    }
+                ),
+                409,
+            ), None
         return (
             jsonify(
                 {
                     "ok": False,
                     "code": "ACCOUNT_OTHER_VENUE",
-                    "error": "当前登录的网页账户不属于这个机厅。",
+                    "error": "当前登录的玩家账户不属于这个机厅。",
                 }
             ),
             409,
