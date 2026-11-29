@@ -98,8 +98,11 @@ import com.abcccc.maimaiqueue.ui.theme.MaimaiQueueTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** How much smaller the phone's text is than the terminal's sizes (maintainer, 2026-11-29). */
-const val PHONE_TEXT_SCALE = 0.92f
+/**
+ * How much smaller the phone's text is than the terminal's sizes: 92 % (maintainer 2026-11-29),
+ * then 86 % (2026-11-30: “移动端的文字字体小一点……说过了移动端美观为主，默认字号小一点，不要太挤”).
+ */
+const val PHONE_TEXT_SCALE = 0.86f
 
 /** How long a notification button's sheet waits for the queue to show the player's registration. */
 private const val NOTIFICATION_ACTION_WAIT_MS = 15_000L

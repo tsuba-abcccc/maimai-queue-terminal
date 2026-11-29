@@ -34,7 +34,7 @@ import com.abcccc.maimaiqueue.CardBackground
 import com.abcccc.maimaiqueue.FaintMarkColor
 import com.abcccc.maimaiqueue.MenuAction
 import com.abcccc.maimaiqueue.NeutralBadgeBackground
-import com.abcccc.maimaiqueue.OperationCircleRow
+import androidx.compose.material3.HorizontalDivider
 import com.abcccc.maimaiqueue.OperationIcon
 import com.abcccc.maimaiqueue.PageBackground
 import com.abcccc.maimaiqueue.PrimaryText
@@ -279,12 +279,14 @@ private fun MenuContent(actions: OwnActions, view: QueueView, onLog: () -> Unit,
     val location = view.resolution.location ?: return
     val registration = location.registration
     val name = registration.displayId
-    // The header, with the pencil of 修改登记昵称 over its top right (mockup Q5) where offered.
-    Box(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            PlayerAvatarCircle(view.data.account?.profile?.profileId ?: name, name, 60)
-            Text(name, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 28.sp, modifier = Modifier.padding(top = 10.dp))
-            Row(Modifier.padding(top = 8.dp)) {
+    // On a phone (maintainer 2026-11-30: “登记菜单的显示效果也可以优化”): one compact row — the
+    // avatar, the nickname with its two labels, and the pencil of 修改登记昵称 beside them — instead
+    // of the centred column with the pencil far off at the top right (mockup Q5).
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        PlayerAvatarCircle(view.data.account?.profile?.profileId ?: name, name, 52)
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(name, color = PrimaryText, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp)
+            Row(Modifier.padding(top = 6.dp)) {
                 Pill(QueueSnapshot.preferencePillLabel(registration))
                 Spacer(Modifier.width(6.dp))
                 Pill(QueueSnapshot.registrationTypeLabel(registration))
@@ -292,10 +294,10 @@ private fun MenuContent(actions: OwnActions, view: QueueView, onLog: () -> Unit,
         }
         if (QueueActions.registrationRenameOffered(view.ownRegistration, view.snapshot?.fields?.capabilities?.queueOperations)) {
             Box(
-                Modifier.align(Alignment.TopEnd).size(44.dp).clip(CircleShape).clickable { actions.openRename(view) },
+                Modifier.size(44.dp).clip(CircleShape).clickable { actions.openRename(view) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(AppIcons.Pencil, contentDescription = QueueActions.RENAME_ENTRY_LABEL, tint = SystemBlue, modifier = Modifier.size(22.dp))
+                Icon(AppIcons.Pencil, contentDescription = QueueActions.RENAME_ENTRY_LABEL, tint = SystemBlue, modifier = Modifier.size(21.dp))
             }
         }
     }
@@ -304,18 +306,21 @@ private fun MenuContent(actions: OwnActions, view: QueueView, onLog: () -> Unit,
         QueueSnapshot.registrationTimeText(registration.lastPlayedAt, "尚未游玩", view.nowMillis),
         view.selfState?.let { QueueSnapshot.selfStatusTitle(it) }
     ).filterNotNull().joinToString("·")
-    Row(Modifier.padding(top = 12.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(facts, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(8.dp))
-        Row(Modifier.clickable(onClick = onLog), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(facts, color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onLog).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(OperationIcon.LOG.imageVector, null, tint = SystemBlue, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
-            Text("查看日志", color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("查看日志", color = SystemBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
     }
     PassingSentence(view, registration, tellsHowToCancel = true)
-    Spacer(Modifier.height(18.dp))
-    OperationCircleRow(ownMenuActions(actions, view))
+    HorizontalDivider(Modifier.padding(top = 16.dp, bottom = 16.dp), thickness = 1.dp, color = Hairline)
+    MenuCircleRow(ownMenuActions(actions, view)) { action ->
+        action.icon?.let { actions.explain(action.title, action.description, it) }
+    }
+    Spacer(Modifier.height(4.dp))
     SheetTextButton("关闭", close)
 }
 
@@ -335,12 +340,11 @@ fun ownMenuActions(actions: OwnActions, view: QueueView): List<MenuAction> {
     }
     val playing = location.kind == com.abcccc.maimaiqueue.player.RegistrationPlace.PLAYING
     val pending = location.registration.onlineRegistrationPendingCheckIn
-    val third = when {
-        location.registration.deferredOnce -> QueueActionMode.CANCEL_DEFER to "取消暂缓一次"
-        location.registration.skipsOneTurn -> QueueActionMode.CANCEL_SKIP_ONE_TURN to "取消轮空一次"
-        location.registration.temporarilyAway -> QueueActionMode.CANCEL_TEMPORARY_LEAVE to "取消暂时离开"
-        else -> QueueActionMode.POSTPONE to "延后这份登记"
-    }
+    val third = QueueActions.postponeEntry(
+        location.registration.deferredOnce,
+        location.registration.skipsOneTurn,
+        location.registration.temporarilyAway
+    )
     val entries = buildList {
         if (!pending) add(Triple(QueueActionMode.PREFERENCE, "更改游玩偏好", OperationIcon.CHANGE_PREFERENCE))
         if (!pending && !playing) add(Triple(QueueActionMode.TRANSFER, QueueActions.transferEntryLabel(others), OperationIcon.TRANSFER))
