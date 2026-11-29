@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abcccc.maimaiqueue.player.ConnectionLostException
+import com.abcccc.maimaiqueue.player.OnlineJoinAudience
+import com.abcccc.maimaiqueue.player.OnlineJoinContext
+import com.abcccc.maimaiqueue.player.OnlineJoinStep
 import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.PlayerApiException
 import com.abcccc.maimaiqueue.player.QrLink
@@ -50,6 +53,9 @@ sealed interface Screen {
 
     /** J1–J3-a: the code of 使用移动设备登记 (AppState.scanJoin). */
     data object ScanJoin : Screen
+
+    /** J4, J4-a: 线上登记 (AppState.onlineJoin). */
+    data object OnlineJoin : Screen
 }
 
 /** The sheets over the camera (design 3.7). */
@@ -379,8 +385,92 @@ class AppState(private val context: Context) {
         if (rescan) scanRescan += 1
     }
 
-    /** 线上登记 of J0 (J4); written next. */
-    fun openOnlineJoin() = Unit
+    // 线上登记 (J4)
+    /** The online join on screen or waiting in the background. */
+    var onlineJoin by mutableStateOf<OnlineJoinController?>(null)
+        private set
+
+    /**
+     * 线上登记 of J0: with the own profile when signed in (SELF), otherwise, or with [audience]
+     * OTHER, for someone else by QQ number. A join whose result is still open is shown again.
+     */
+    fun openOnlineJoin(audience: OnlineJoinAudience? = null, qq: String = "") {
+        val api = api() ?: return
+        val data = repository?.state?.value
+        val ownQq = data?.account?.profile?.qqNumber?.takeIf { signedIn && data.sessionExpired != true && it.isNotEmpty() }
+        val chosen = audience ?: if (ownQq != null) OnlineJoinAudience.SELF else OnlineJoinAudience.OTHER
+        val previous = onlineJoin
+        if (audience == null && previous != null && previous.audience == chosen &&
+            previous.state.step in listOf(OnlineJoinStep.PENDING, OnlineJoinStep.REJECTED, OnlineJoinStep.UNKNOWN)
+        ) {
+            previous.inBackground = false
+            screen = Screen.OnlineJoin
+            return
+        }
+        val controller = OnlineJoinController(
+            audience = chosen,
+            scope = scope,
+            api = api,
+            contextOf = ::onlineJoinContext,
+            locationsOf = { QueueSnapshot.registrationLocations(repository?.state?.value?.snapshot?.machines.orEmpty()) },
+            current = { it === onlineJoin },
+            onBackgroundResult = { banner ->
+                ownActions.banner = banner
+                onlineJoin = null
+            },
+            onSuccess = { join ->
+                scope.launch { repository?.refresh() }
+                if (join.audience == OnlineJoinAudience.SELF && !join.inBackground && !graph.preferences.joinReminderAsked) {
+                    join.reminderTick = true
+                }
+            }
+        )
+        controller.qq = qq
+        onlineJoin = controller
+        screen = Screen.OnlineJoin
+        controller.start(if (chosen == OnlineJoinAudience.SELF) ownQq else null)
+    }
+
+    /** The queue page as it is now, for the online join's checks. */
+    private fun onlineJoinContext(): OnlineJoinContext? {
+        val data = repository?.state?.value ?: return null
+        val snapshot = data.snapshot ?: return null
+        return OnlineJoinContext(
+            queueId = snapshot.fields.queueId,
+            machineConfigurationRevision = snapshot.fields.machineConfigurationRevision,
+            machines = snapshot.machines,
+            groups = snapshot.layout.groups,
+            state = QueueSnapshot.pageState(snapshot, System.currentTimeMillis(), loading = false, loadError = data.loadError),
+            businessHours = snapshot.fields.businessHours,
+            queueOperations = snapshot.fields.capabilities.queueOperations
+        )
+    }
+
+    /** 返回 of J4 and J4-a: someone else's confirmation goes back to the lookup, the rest to 排队状态. */
+    fun backFromOnlineJoin() {
+        val join = onlineJoin ?: return
+        if (join.audience == OnlineJoinAudience.OTHER && join.state.step == OnlineJoinStep.CONFIRM) {
+            openOnlineJoin(OnlineJoinAudience.OTHER, join.qq)
+            return
+        }
+        onlineJoin = null
+        screen = Screen.Main
+        tab = AppTab.QUEUE
+    }
+
+    /** 重新读取本人资料 / 重新查询. */
+    fun retryOnlineJoin() {
+        val join = onlineJoin ?: return
+        openOnlineJoin(join.audience, if (join.audience == OnlineJoinAudience.OTHER) join.qq else "")
+    }
+
+    /** 在后台等待 of the online join. */
+    fun onlineJoinInBackground() {
+        val join = onlineJoin ?: return
+        join.inBackground = true
+        screen = Screen.Main
+        tab = AppTab.QUEUE
+    }
 
     /** 返回 of the sign-in page drops a code waiting for it. */
     fun forgetLinkAfterSignIn() {
@@ -472,7 +562,7 @@ class AppState(private val context: Context) {
             join.showingCompletion = true
             return
         }
-        leaveScanJoin()
+        leaveJoin()
     }
 
     /** 完成并加入排队; 可能无法在闭店前游玩 is asked first when the wait runs past closing (J5). */
@@ -559,13 +649,21 @@ class AppState(private val context: Context) {
         tab = AppTab.QUEUE
     }
 
+    /** The join page on screen (J1–J3-a or J4), which may ask the first-time reminder question. */
+    private fun currentJoin(): JoinReminderQuestion? = when (screen) {
+        Screen.ScanJoin -> scanJoin
+        Screen.OnlineJoin -> onlineJoin
+        else -> null
+    }
+
     /**
-     * 查看排队状态 and 返回排队状态. On J3 the first-time tick is applied here: [canNotify] says
-     * whether the system lets the app post notifications; [askPermission] asks for it (Android 13
-     * and later) and comes back through [reminderPermissionAnswered].
+     * 查看排队状态 and the other ways back from a join. On J3 and J4's result the first-time tick
+     * is applied here: [canNotify] says whether the system lets the app post notifications;
+     * [askPermission] asks for it (Android 13 and later) and comes back through
+     * [reminderPermissionAnswered].
      */
-    fun leaveScanJoin(canNotify: Boolean = true, askPermission: (() -> Unit)? = null) {
-        val join = scanJoin
+    fun leaveJoin(canNotify: Boolean = true, askPermission: (() -> Unit)? = null) {
+        val join = currentJoin()
         val tick = join?.reminderTick
         if (join != null && tick != null) {
             if (!tick) {
@@ -582,20 +680,21 @@ class AppState(private val context: Context) {
                 return
             }
         }
-        scanJoin = null
+        if (screen == Screen.ScanJoin) scanJoin = null
+        if (screen == Screen.OnlineJoin && onlineJoin?.state?.step != OnlineJoinStep.PENDING) onlineJoin = null
         screen = Screen.Main
         tab = AppTab.QUEUE
-        if (join?.state?.step == ScanStep.SUCCESS) scope.launch { repository?.refresh() }
+        scope.launch { repository?.refresh() }
     }
 
-    /** The answer to the notification permission asked when leaving J3. */
+    /** The answer to the notification permission asked when leaving a join's result. */
     fun reminderPermissionAnswered(granted: Boolean) {
-        val join = scanJoin ?: return
+        val join = currentJoin() ?: return
         graph.preferences.joinReminderAsked = true
         if (granted) {
             turnRemindersOnFromJoin()
             join.reminderTick = null
-            leaveScanJoin()
+            leaveJoin()
         } else {
             // Design 3.5: the tick is cleared and the reason written under it; P5 can switch it on later.
             join.reminderTick = false

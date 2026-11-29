@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -75,8 +76,15 @@ import com.abcccc.maimaiqueue.player.WaitEstimateCopy
 // (MobileRegistrationFlow.vue) through ScanRegistrationFlow; where the app words a sentence
 // differently, the copy table (docs/releases/player-app-copy.md, 二之三) says why.
 
+/** A join page that may ask 排队期间在这台手机上提醒 the first time (design 3.5). */
+interface JoinReminderQuestion {
+    /** The tick; null when it is not asked. */
+    var reminderTick: Boolean?
+    var reminderError: String
+}
+
 /** The scan flow of one QR code. It lives in AppState, so that 在后台等待 keeps it going. */
-class ScanJoinState(val link: QrLink) {
+class ScanJoinState(val link: QrLink) : JoinReminderQuestion {
     var flow: ScanRegistrationFlow? = null
     var state by mutableStateOf(ScanState(ScanStep.LOADING))
     var choices by mutableStateOf(ScanChoices(selectedPreference = null))
@@ -90,8 +98,8 @@ class ScanJoinState(val link: QrLink) {
     /** 在后台等待 was pressed: the result comes as a banner on 排队状态. */
     var inBackground by mutableStateOf(false)
     /** J3's tick 排队期间在这台手机上提醒; null when it is not asked (design 3.5: the first join only). */
-    var reminderTick by mutableStateOf<Boolean?>(null)
-    var reminderError by mutableStateOf("")
+    override var reminderTick by mutableStateOf<Boolean?>(null)
+    override var reminderError by mutableStateOf("")
     var explanation by mutableStateOf<Explanation?>(null)
     /** The explanations opened by themselves in this flow, so that each opens once. */
     val explained = mutableSetOf<String>()
@@ -428,10 +436,16 @@ private fun WaitingPage(state: ScanState, callbacks: ScanJoinCallbacks) {
         state.step == ScanStep.SUBMITTING -> "正在提交登记" to "重复提交不会创建多份登记。"
         else -> "正在等待现场终端确认" to "现场终端会再次检查机台状态、玩家资料和重复登记，完成后会显示最终结果。"
     }
+    WaitingLayout(title, text, onBackground = if (state.step == ScanStep.LOADING) null else callbacks.onBackground)
+}
+
+/** J2's layout: the spinner 44 at 220, the title, the text, a note, and 在后台等待 when there is one. */
+@Composable
+internal fun WaitingLayout(title: String, text: String, note: String? = null, onBackground: (() -> Unit)?) {
     FullPage(
         title = "",
         onBack = null,
-        bottom = if (state.step == ScanStep.LOADING) null else ({ BarButton("在后台等待", onClick = callbacks.onBackground, secondary = true) })
+        bottom = if (onBackground == null) null else ({ BarButton("在后台等待", onClick = onBackground, secondary = true) })
     ) {
         Spacer(Modifier.height(220.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -439,6 +453,7 @@ private fun WaitingPage(state: ScanState, callbacks: ScanJoinCallbacks) {
         }
         CentredTitle(title, top = 20.dp)
         CentredText(text, top = 8.dp, horizontal = 12.dp)
+        if (note != null) CentredText(note, top = 8.dp, horizontal = 12.dp)
     }
 }
 
@@ -464,18 +479,19 @@ private fun JoinedPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJoi
     }
 }
 
-enum class ResultMark { DONE, FAILED, WARNING }
+enum class ResultMark { DONE, FAILED, WARNING, INFO }
 
 /** J3-a and the scan page's other end states: the mark, the title, the reason, a note and the buttons. */
 @Composable
-private fun ResultPage(
+internal fun ResultPage(
     mark: ResultMark,
     top: Dp,
     title: String,
     text: String,
     note: String? = null,
     primary: Pair<String, () -> Unit>,
-    secondary: Pair<String, () -> Unit>? = null
+    secondary: Pair<String, () -> Unit>? = null,
+    extra: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {}
 ) {
     FullPage(
         title = "",
@@ -501,6 +517,7 @@ private fun ResultPage(
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp)
             )
         }
+        extra()
     }
 }
 
@@ -510,6 +527,7 @@ private fun ResultMarkCircle(mark: ResultMark, top: Dp) {
         ResultMark.DONE -> Triple(SuccessBackground, SuccessText, Icons.Filled.Check)
         ResultMark.FAILED -> Triple(NoShowStatusBackground, NoShowStatusColor, Icons.Filled.Close)
         ResultMark.WARNING -> Triple(WarningBackground, WarningText, Icons.Filled.Warning)
+        ResultMark.INFO -> Triple(SoftBlue, SystemBlue, Icons.Filled.Person)
     }
     Box(Modifier.padding(top = top).fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(Modifier.size(60.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {

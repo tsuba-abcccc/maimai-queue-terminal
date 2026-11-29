@@ -314,7 +314,8 @@ fun PageNote(text: String, color: Color = SecondaryText, centred: Boolean = fals
     )
 }
 
-enum class NoticeTone { WARNING, DANGER, INFO }
+/** ONLINE: the teal of 待签到 (J4); ABSENCE: the orange of 暂缓 and 为他人创建线上登记 (J4-a). */
+enum class NoticeTone { WARNING, DANGER, INFO, ONLINE, ABSENCE }
 
 /** A notice box (.notice): a bold first line and the explanation. */
 @Composable
@@ -323,6 +324,8 @@ fun NoticeBox(title: String?, text: String, tone: NoticeTone, top: Dp = 12.dp) {
         NoticeTone.WARNING -> WarningBackground to WarningText
         NoticeTone.DANGER -> NoShowStatusBackground to NoShowStatusColor
         NoticeTone.INFO -> CardBackground to SecondaryText
+        NoticeTone.ONLINE -> com.abcccc.maimaiqueue.OnlineRegistrationStatusBackground to com.abcccc.maimaiqueue.OnlineRegistrationStatusColor
+        NoticeTone.ABSENCE -> com.abcccc.maimaiqueue.AbsenceStatusBackground to com.abcccc.maimaiqueue.AbsenceStatusColor
     }
     Column(
         Modifier.padding(top = top).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(background)

@@ -41,7 +41,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.abcccc.maimaiqueue.PageBackground
+import com.abcccc.maimaiqueue.player.OnlineJoinAudience
+import com.abcccc.maimaiqueue.player.OnlineJoinStep
 import com.abcccc.maimaiqueue.player.ScanStep
+import com.abcccc.maimaiqueue.player.app.ui.OnlineJoinCallbacks
+import com.abcccc.maimaiqueue.player.app.ui.OnlineJoinScreen
 import com.abcccc.maimaiqueue.player.app.ui.BackgroundRunningSheet
 import com.abcccc.maimaiqueue.player.app.ui.JoinChooserSheet
 import com.abcccc.maimaiqueue.player.app.ui.ScanJoinCallbacks
@@ -181,8 +185,62 @@ private fun PlayerApp(state: AppState) {
             )
         }
         Screen.ScanJoin -> ScanJoinRoute(state)
+        Screen.OnlineJoin -> OnlineJoinRoute(state)
         Screen.Main -> MainTabs(state)
     }
+}
+
+/** J4 and J4-a over the current venue's data. */
+@Composable
+private fun OnlineJoinRoute(state: AppState) {
+    val join = state.onlineJoin
+    if (join == null) {
+        LaunchedEffect(Unit) { state.screen = Screen.Main }
+        return
+    }
+    val context = LocalContext.current
+    val repository = state.repository
+    val data by (repository?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(VenueScreenData()) }).collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // The machines' counts and waits stay current while the player decides.
+    LaunchedEffect(repository) {
+        if (repository == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { repository.poll(this) }
+    }
+    val view = remember(data, state.signedIn) {
+        QueueView(data, System.currentTimeMillis(), state.signedIn, state.venue?.name.orEmpty(), data.newRegistrationWaits)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        state.reminderPermissionAnswered(granted)
+    }
+    val leave = {
+        state.leaveJoin(
+            canNotify = ReminderService.canNotify(context),
+            askPermission = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+            } else {
+                null
+            }
+        )
+    }
+    BackHandler {
+        when (join.state.step) {
+            OnlineJoinStep.PENDING -> state.onlineJoinInBackground()
+            OnlineJoinStep.LOOKUP, OnlineJoinStep.CONFIRM -> state.backFromOnlineJoin()
+            else -> leave()
+        }
+    }
+    OnlineJoinScreen(
+        join,
+        view,
+        OnlineJoinCallbacks(
+            onBack = state::backFromOnlineJoin,
+            onOther = { state.openOnlineJoin(OnlineJoinAudience.OTHER) },
+            onRetry = state::retryOnlineJoin,
+            onBackground = state::onlineJoinInBackground,
+            onLeave = leave
+        )
+    )
 }
 
 /** J1–J3-a over the current venue's data (for the machine's counts and the new position). */
@@ -210,7 +268,7 @@ private fun ScanJoinRoute(state: AppState) {
         state.reminderPermissionAnswered(granted)
     }
     val leave = {
-        state.leaveScanJoin(
+        state.leaveJoin(
             canNotify = ReminderService.canNotify(context),
             askPermission = if (android.os.Build.VERSION.SDK_INT >= 33) {
                 { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
