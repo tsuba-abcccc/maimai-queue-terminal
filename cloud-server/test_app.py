@@ -25,6 +25,8 @@ from app import (
     fetch_published_release,
     initialize_database,
     normalize_avatar_upload,
+    on_site_code_key,
+    on_site_code_signature,
 )
 
 # What a terminal from 2026-11-26 on declares in supported_queue_operations.
@@ -896,6 +898,129 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual("TEST_DATA", response.get_json()["code"])
         self.assertEqual("当前数据是测试数据，不能使用玩家账户登记。", response.get_json()["error"])
 
+    def on_site_code(self, minutes_ago=0, machine_id=None, device_id="terminal-1"):
+        """The terminal's on-site code (S7) as the terminal works it out."""
+        with self.app.app_context():
+            key = on_site_code_key()
+        step = int(time.time() // 60) - minutes_ago
+        return f"{step}.{on_site_code_signature(key, device_id, step, machine_id)}"
+
+    def test_the_terminal_reads_what_it_needs_for_its_on_site_codes(self):
+        before = int(time.time() * 1000)
+        answer = self.client.get("/api/queue-terminal/on-site-code", headers=self.headers)
+        self.assertEqual(200, answer.status_code)
+        payload = answer.get_json()
+        self.assertEqual("https://queue.example.test/queue-status", payload["site_url"])
+        self.assertEqual(60, payload["step_seconds"])
+        self.assertGreaterEqual(payload["server_time"], before)
+        self.assertEqual(
+            401, self.client.get("/api/queue-terminal/on-site-code").status_code
+        )
+
+    def test_an_on_site_code_without_a_machine_opens_a_session_whose_machine_the_phone_chooses(self):
+        self.publish(self.remote_ready_snapshot())
+        opened = self.client.post(
+            "/api/queue-mobile/on-site",
+            json={"request_id": "00000000-0000-0000-0000-000000000a01", "code": self.on_site_code()},
+        )
+        self.assertEqual(201, opened.status_code, opened.get_json())
+        self.assertEqual("JOIN", opened.get_json()["kind"])
+        self.assertIsNone(opened.get_json()["machine_id"])
+        token = opened.get_json()["session_token"]
+        view = self.client.get(
+            f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id}
+        ).get_json()
+        self.assertIsNone(view["session"]["machine_id"])
+        self.assertEqual({"A", "B"}, {machine["id"] for machine in view["machines"]})
+        submit = {
+            "request_id": "00000000-0000-0000-0000-000000000a02",
+            "profile_id": self.profile_id,
+            "expected_profile_revision": view["profiles"][0]["profile_revision"],
+        }
+        without_machine = self.client.post(f"/api/queue-mobile/sessions/{token}/submit", json=submit)
+        self.assertEqual(400, without_machine.status_code)
+        self.assertEqual("MACHINE_REQUIRED", without_machine.get_json()["code"])
+        with_machine = self.client.post(
+            f"/api/queue-mobile/sessions/{token}/submit", json={**submit, "machine_id": "B"}
+        )
+        self.assertEqual(202, with_machine.status_code, with_machine.get_json())
+        self.assertEqual("B", self.pending_command_payloads()[-1]["machine_id"])
+
+    def test_an_on_site_code_with_a_machine_opens_a_session_for_that_machine_only(self):
+        self.publish(self.remote_ready_snapshot())
+        code = self.on_site_code(machine_id="A")
+        opened = self.client.post(
+            "/api/queue-mobile/on-site",
+            json={"request_id": "00000000-0000-0000-0000-000000000a03", "code": code, "machine_id": "A"},
+        )
+        self.assertEqual(201, opened.status_code, opened.get_json())
+        self.assertEqual("A", opened.get_json()["machine_id"])
+        # The machine is part of the code: the code of machine A does not open machine B.
+        other = self.client.post(
+            "/api/queue-mobile/on-site",
+            json={"request_id": "00000000-0000-0000-0000-000000000a04", "code": code, "machine_id": "B"},
+        )
+        self.assertEqual(410, other.status_code)
+
+    def test_old_or_forged_on_site_codes_are_refused(self):
+        self.publish(self.remote_ready_snapshot())
+        good = self.on_site_code(minutes_ago=3)
+        forged = good[:-1] + ("A" if good[-1] != "A" else "B")
+        for number, code in enumerate(
+            [self.on_site_code(minutes_ago=4), forged, self.on_site_code(device_id="terminal-2"), "123.abc"]
+        ):
+            answer = self.client.post(
+                "/api/queue-mobile/on-site",
+                json={"request_id": f"00000000-0000-0000-0000-000000000b0{number}", "code": code},
+            )
+            self.assertEqual(410, answer.status_code, code)
+            self.assertEqual("CODE_STALE", answer.get_json()["code"])
+        still_good = self.client.post(
+            "/api/queue-mobile/on-site",
+            json={"request_id": "00000000-0000-0000-0000-000000000b09", "code": good},
+        )
+        self.assertEqual(201, still_good.status_code)
+
+    def test_a_signed_in_player_whose_registration_waits_for_check_in_is_checked_in_by_the_code(self):
+        snapshot = self.remote_ready_snapshot(with_registration=True, pending_check_in=True)
+        snapshot["on_site_code_supported"] = True
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        answer = self.app.test_client().post(
+            "/api/queue-mobile/on-site",
+            json={"request_id": "00000000-0000-0000-0000-000000000c01", "code": self.on_site_code()},
+            headers=bearer,
+        )
+        self.assertEqual(202, answer.status_code, answer.get_json())
+        self.assertEqual("CHECK_IN", answer.get_json()["kind"])
+        payload = self.pending_command_payloads()[-1]
+        self.assertEqual("CHECK_IN", payload["operation"])
+        self.assertEqual("a" * 24, payload["registration_id"])
+        self.assertTrue(payload["on_site"])
+        self.assertEqual("MOBILE", payload["operation_client"])
+
+    def test_check_in_by_the_code_waits_for_a_terminal_that_can_do_it(self):
+        self.publish(self.remote_ready_snapshot(with_registration=True, pending_check_in=True))
+        bearer = self.mobile_bearer_for_bound_profile()
+        answer = self.app.test_client().post(
+            "/api/queue-mobile/on-site",
+            json={"request_id": "00000000-0000-0000-0000-000000000c02", "code": self.on_site_code()},
+            headers=bearer,
+        )
+        self.assertEqual(409, answer.status_code)
+        self.assertEqual("TERMINAL_OUTDATED", answer.get_json()["code"])
+
+    def test_a_signed_in_player_without_a_registration_to_check_in_gets_a_session(self):
+        self.publish(self.remote_ready_snapshot())
+        bearer = self.mobile_bearer_for_bound_profile()
+        answer = self.app.test_client().post(
+            "/api/queue-mobile/on-site",
+            json={"request_id": "00000000-0000-0000-0000-000000000c03", "code": self.on_site_code()},
+            headers=bearer,
+        )
+        self.assertEqual(201, answer.status_code, answer.get_json())
+        self.assertEqual("JOIN", answer.get_json()["kind"])
+
     def test_an_old_profile_gone_from_the_library_does_not_hold_the_nickname(self):
         # 2026-11-30: an old profile of the same nickname (no QQ, another default preference),
         # no longer in the terminal's library, made the server refuse the player's own account
@@ -947,8 +1072,17 @@ class QueueStatusApiTest(unittest.TestCase):
         app_client = self.app.test_client()
 
         web_view = self.app.test_client().get(f"/api/queue-mobile/sessions/{token}").get_json()
+        web_search = self.app.test_client().get(
+            f"/api/queue-mobile/sessions/{token}", query_string={"q": "别的"}
+        ).get_json()
         app_view = app_client.get(f"/api/queue-mobile/sessions/{token}", headers=bearer).get_json()
-        self.assertEqual(2, len(web_view["profiles"]))
+        # Without a signed-in player only a search finds profiles (decided 2026-11-28).
+        self.assertTrue(web_view["search_only"])
+        self.assertEqual([], web_view["profiles"])
+        self.assertEqual(
+            [other["profile_id"]], [profile["profile_id"] for profile in web_search["profiles"]]
+        )
+        self.assertFalse(app_view["search_only"])
         self.assertEqual(
             [self.profile_id], [profile["profile_id"] for profile in app_view["profiles"]]
         )
@@ -4129,7 +4263,7 @@ class QueueStatusApiTest(unittest.TestCase):
         snapshot = self.paired_remote_snapshot(70)
         self.publish(snapshot)
         token = self.open_mobile_session(snapshot, 61)
-        opened = self.client.get(f"/api/queue-mobile/sessions/{token}").get_json()
+        opened = self.client.get(f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id}).get_json()
 
         submitted = self.client.post(
             f"/api/queue-mobile/sessions/{token}/submit",
@@ -4329,7 +4463,7 @@ class QueueStatusApiTest(unittest.TestCase):
             "expected_profile_revision": 3,
         }
 
-        opened = self.client.get(f"/api/queue-mobile/sessions/{token}").get_json()
+        opened = self.client.get(f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id}).get_json()
         # The page of the removed setting sent this key; unknown keys are refused here.
         removed_field = self.client.post(
             f"/api/queue-mobile/sessions/{token}/submit",
@@ -11970,7 +12104,7 @@ class QueueStatusApiTest(unittest.TestCase):
             snapshot["supported_queue_operations"] = CURRENT_TERMINAL_QUEUE_OPERATIONS
             self.publish(snapshot)
             token = self.open_mobile_session(snapshot, session_number)
-            opened = self.client.get(f"/api/queue-mobile/sessions/{token}").get_json()
+            opened = self.client.get(f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id}).get_json()
             submitted = self.client.post(
                 f"/api/queue-mobile/sessions/{token}/submit",
                 json={
@@ -12892,7 +13026,7 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertIn("/queue-status?mobile_registration=", registration_url)
         self.assertNotIn("abcccc.top", registration_url)
 
-        opened = self.client.get(f"/api/queue-mobile/sessions/{token}")
+        opened = self.client.get(f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id})
         self.assertEqual(200, opened.status_code)
         opened_payload = opened.get_json()
         self.assertEqual("87654321", opened_payload["bot_qq"])
@@ -13073,7 +13207,7 @@ class QueueStatusApiTest(unittest.TestCase):
         ).get_json()
         token = created["session_token"]
         opened_profile = self.client.get(
-            f"/api/queue-mobile/sessions/{token}"
+            f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id}
         ).get_json()["profiles"][0]
         self.assertFalse(opened_profile["notify_queue_changes"])
         self.assertTrue(opened_profile["notify_playing_position"])
@@ -13173,7 +13307,7 @@ class QueueStatusApiTest(unittest.TestCase):
         ).get_json()
         token = created["session_token"]
         opened = self.client.get(
-            f"/api/queue-mobile/sessions/{token}"
+            f"/api/queue-mobile/sessions/{token}", query_string={"remembered": alias_id}
         ).get_json()
 
         self.assertEqual(

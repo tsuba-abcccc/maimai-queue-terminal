@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -50,6 +51,15 @@ QQ_NUMBER_PATTERN = re.compile(r"^[0-9]{5,12}$")
 PLAYER_PUBLIC_ID_PATTERN = re.compile(r"^[0-9]{6}$")
 PLAYER_AVATAR_REFERENCE_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 MOBILE_SESSION_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+# The terminal's on-site code (S7, plan 7.1): <minute>.<signature>, worked out by the terminal
+# itself every minute from its sync token, shown on the home page and in the join flow.
+JOIN_CODE_PATTERN = re.compile(r"^(\d{1,12})\.([A-Za-z0-9_-]{16})$")
+JOIN_CODE_STEP_SECONDS = 60
+# A code is accepted for this many minutes after it was shown (and one minute early, for the
+# clocks of the terminal and the server not agreeing): a photo sent away soon goes stale.
+JOIN_CODE_STEPS_BACK = 3
+JOIN_CODE_STEPS_AHEAD = 1
+JOIN_CODE_KEY_LABEL = b"maimai-q/on-site-code/v1"
 PLAYER_ACCOUNT_SESSION_COOKIE = "maimai_q_session"
 # Who holds a player session. A WEB session lives in the browser's HttpOnly cookie and its
 # writes need the CSRF token; a MOBILE session is the player app's token, sent in the
@@ -1965,6 +1975,20 @@ def register_routes(app: Flask) -> None:
         if venue_error is not None:
             return venue_error
         return create_mobile_registration_session()
+
+    @app.get("/api/queue-terminal/on-site-code")
+    def queue_terminal_on_site_code():
+        authorization_error = authorize_terminal()
+        if authorization_error is not None:
+            return authorization_error
+        venue_error = authorize_terminal_venue()
+        if venue_error is not None:
+            return venue_error
+        return read_on_site_code_settings()
+
+    @app.post("/api/queue-mobile/on-site")
+    def queue_mobile_on_site():
+        return open_on_site_code()
 
     @app.get("/api/queue-mobile/sessions/<session_token>")
     def queue_mobile_registration_session(session_token: str):
@@ -10752,13 +10776,329 @@ def create_mobile_registration_session():
     return jsonify(serialize_mobile_session(created)), 201
 
 
+ON_SITE_CODE_LIMITER = SlidingWindowLimiter()
+ON_SITE_CODE_LIMIT_PER_MINUTE = 60
+
+
+def on_site_code_key() -> bytes | None:
+    """The key of the on-site codes, derived from the sync token the terminal and the server share."""
+    token = configured_auth_token("SYNC_TOKEN", "BOT_TOKEN")
+    if token is None:
+        return None
+    return hmac.new(token, JOIN_CODE_KEY_LABEL, hashlib.sha256).digest()
+
+
+def on_site_code_signature(key: bytes, device_id: str, step: int, machine_id: str | None) -> str:
+    """16 characters: the first 12 bytes of HMAC-SHA256 over the terminal, the minute and the machine."""
+    message = f"{device_id}\n{step}\n{machine_id or ''}".encode("utf-8")
+    digest = hmac.new(key, message, hashlib.sha256).digest()[:12]
+    return base64.urlsafe_b64encode(digest).decode("ascii")
+
+
+def on_site_code_is_current(
+    code: str, machine_id: str | None, device_id: str, now: float
+) -> bool:
+    """Whether [code] was shown by the terminal [device_id] within the last few minutes."""
+    match = JOIN_CODE_PATTERN.fullmatch(code)
+    key = on_site_code_key()
+    if match is None or key is None:
+        return False
+    step = int(match.group(1))
+    current = int(now // JOIN_CODE_STEP_SECONDS)
+    if not current - JOIN_CODE_STEPS_BACK <= step <= current + JOIN_CODE_STEPS_AHEAD:
+        return False
+    expected = on_site_code_signature(key, device_id, step, machine_id)
+    return hmac.compare_digest(expected.encode("ascii"), match.group(2).encode("ascii"))
+
+
+def read_on_site_code_settings():
+    """What the terminal needs to draw its on-site codes (GET /api/queue-terminal/on-site-code)."""
+    site_url = current_app.config.get("PUBLIC_SITE_URL", "").strip()
+    return jsonify(
+        {
+            "ok": True,
+            "version": 1,
+            "site_url": site_url or None,
+            "step_seconds": JOIN_CODE_STEP_SECONDS,
+            # The terminal counts the minutes by the server's clock, so that a terminal clock
+            # that is a little off does not make its codes stale.
+            "server_time": int(time.time() * 1000),
+        }
+    )
+
+
+def mobile_machine_refusal(
+    snapshot: dict[str, Any], machine_id: str, machine_stable_id: str | None
+):
+    """Why a mobile registration cannot go to [machine_id] now, or the machine."""
+    machine = snapshot.get("machines", {}).get(machine_id)
+    if machine is None:
+        return "目标机台已经不存在。", 409, "MACHINE_NOT_FOUND"
+    current_machine_stable_id = machine.get("stable_id") or default_machine_stable_id(
+        machine_id
+    )
+    if machine_stable_id is not None and machine_stable_id != current_machine_stable_id:
+        return "目标机台已经变化，请在终端重新打开移动设备登记。", 409, "MACHINE_CHANGED"
+    if not machine.get("operational", False):
+        return f"{machine['name']}已停止使用。", 409, "MACHINE_STOPPED"
+    if machine.get("registration_count", 0) >= MAX_REGISTRATIONS_PER_MACHINE:
+        return f"{machine['name']}的登记已满。", 409, "MACHINE_FULL"
+    return machine
+
+
+def open_on_site_code():
+    """POST /api/queue-mobile/on-site: a phone has read the terminal's on-site code (S7).
+
+    The player signed in (the app, or the website with its page token) whose registration
+    waits to be checked in is checked in at once (maintainer 2026-11-30: “如果他已经有线上
+    登记，就签到”); anyone else gets a mobile registration session, for the machine of the
+    code or, for a code without one, for the machine they choose on the phone.
+    """
+    source = request.get_json(silent=True)
+    if not isinstance(source, dict) or set(source) - {"request_id", "code", "machine_id"}:
+        return jsonify({"ok": False, "error": "请求包含不支持的字段。"}), 400
+    try:
+        request_id = read_uuid(source, "request_id")
+        code = source.get("code")
+        if not isinstance(code, str) or len(code) > 64:
+            raise ValidationError("code 无效。")
+        machine_id = read_optional_machine_id(source, "machine_id")
+    except ValidationError as error:
+        return jsonify({"ok": False, "error": str(error)}), 400
+    address = (request.headers.get("X-Real-IP") or request.remote_addr or "")[:64]
+    if not ON_SITE_CODE_LIMITER.allow(address, ON_SITE_CODE_LIMIT_PER_MINUTE, time.monotonic()):
+        return jsonify(
+            {"ok": False, "code": "RATE_LIMITED", "error": "请求过于频繁，请稍后再试。"}
+        ), 429
+    if not current_app.config.get("PUBLIC_SITE_URL", "").strip():
+        return jsonify(
+            {"ok": False, "error": "服务端尚未配置网页端地址，暂不能使用移动设备登记。"}
+        ), 503
+
+    now = time.time()
+    with open_database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        cleanup_mobile_registration_sessions(connection, int(now))
+        existing = connection.execute(
+            "SELECT * FROM mobile_registration_session WHERE session_id = ?",
+            (request_id,),
+        ).fetchone()
+        if existing is not None:
+            connection.commit()
+            return jsonify({"kind": "JOIN", **serialize_mobile_session(existing)}), 200
+        snapshot_row = connection.execute(
+            "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE id = 1"
+        ).fetchone()
+        if snapshot_row is None:
+            connection.commit()
+            return jsonify({"ok": False, "error": "排队终端暂未同步。"}), 404
+        if not on_site_code_is_current(code, machine_id, snapshot_row["device_id"], now):
+            connection.commit()
+            return jsonify(
+                {
+                    "ok": False,
+                    "code": "CODE_STALE",
+                    "error": "这张二维码已经更换，请扫描终端上正在显示的二维码。",
+                }
+            ), 410
+        snapshot = json.loads(snapshot_row["payload"])
+        if not snapshot_is_online(snapshot_row):
+            connection.commit()
+            return jsonify(
+                {"ok": False, "code": "TERMINAL_OFFLINE", "error": "现场终端暂时离线，请稍后重试。"}
+            ), 503
+
+        current = current_player_account_session(connection)
+        if current is not None:
+            session_row, account = current
+            queue_storage_id, profile_scope_id = snapshot_storage_context(
+                snapshot_row, snapshot
+            )
+            if account["profile_scope_id"] == profile_scope_id:
+                pending = [
+                    context
+                    for context in find_profile_registration_contexts(
+                        connection, queue_storage_id, snapshot, account["profile_id"]
+                    )
+                    if context["position"] == "WAITING"
+                    and context["registration"].get("online_registration_pending_check_in", False)
+                ]
+                if pending:
+                    csrf_error = require_player_account_csrf(session_row)
+                    if csrf_error is not None:
+                        connection.commit()
+                        return csrf_error
+                    result = create_on_site_check_in_command(
+                        connection,
+                        request_id,
+                        snapshot_row,
+                        snapshot,
+                        pending[0],
+                        account,
+                        session_row,
+                        now,
+                    )
+                    connection.commit()
+                    return result
+
+        refusal = mobile_join_refusal(snapshot)
+        if refusal is not None:
+            connection.commit()
+            detail, status_code, error_code = refusal
+            return jsonify({"ok": False, "code": error_code, "error": detail}), status_code
+        machine_stable_id = None
+        if machine_id is not None:
+            machine = mobile_machine_refusal(snapshot, machine_id, None)
+            if isinstance(machine, tuple):
+                connection.commit()
+                detail, status_code, error_code = machine
+                return jsonify({"ok": False, "code": error_code, "error": detail}), status_code
+            machine_stable_id = machine.get("stable_id") or default_machine_stable_id(machine_id)
+        session_token = secrets.token_urlsafe(32)
+        created_at = int(now)
+        connection.execute(
+            """
+            INSERT INTO mobile_registration_session
+                (session_id, session_token, queue_id, device_id, machine_id,
+                 machine_stable_id, status, created_at, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
+            """,
+            (
+                request_id,
+                session_token,
+                snapshot_row["queue_id"],
+                snapshot_row["device_id"],
+                # "" is a session whose machine the phone chooses at submit.
+                machine_id or "",
+                machine_stable_id,
+                created_at,
+                created_at + max(60, current_app.config["MOBILE_SESSION_TTL_SECONDS"]),
+            ),
+        )
+        created = connection.execute(
+            "SELECT * FROM mobile_registration_session WHERE session_id = ?",
+            (request_id,),
+        ).fetchone()
+        connection.commit()
+    return jsonify({"kind": "JOIN", **serialize_mobile_session(created)}), 201
+
+
+def mobile_join_refusal(snapshot: dict[str, Any]):
+    """Why no mobile registration can be made now, whatever the machine; None when one can."""
+    if not snapshot.get("website_remote_enabled", False):
+        return "与服务端同步已关闭，暂不能使用移动设备登记。", 409, "SYNC_DISABLED"
+    if snapshot_in_closing_grace(snapshot):
+        return "闭店收尾期间不再接收新的排队登记。", 409, "REGISTRATION_CLOSED"
+    if not online_registration_allowed(snapshot):
+        return "系统规则不允许线上登记。", 409, "ONLINE_REGISTRATION_DISABLED"
+    if not snapshot.get("registration_open", True):
+        return "现场当前未使用登记排队。", 409, "REGISTRATION_CLOSED"
+    return None
+
+
+def create_on_site_check_in_command(
+    connection: sqlite3.Connection,
+    command_id: str,
+    snapshot_row: sqlite3.Row,
+    snapshot: dict[str, Any],
+    context: dict[str, Any],
+    account: sqlite3.Row,
+    session_row: sqlite3.Row,
+    now: float,
+):
+    """The check-in of the signed-in player's own online registration (T2): carried out by the
+    terminal as 已到场, because the code proves that the player stands in front of it."""
+    if not snapshot.get("on_site_code_supported", False):
+        return jsonify(
+            {"ok": False, "code": "TERMINAL_OUTDATED", "error": "现场终端版本过旧，请在终端上点击“已到场”。"}
+        ), 409
+    registration = context["registration"]
+    registration_id = registration["registration_id"]
+    machine_id = context["machine_id"]
+    machine = snapshot.get("machines", {}).get(machine_id) or {}
+    queue_storage_id, profile_scope_id = snapshot_storage_context(snapshot_row, snapshot)
+    profile = connection.execute(
+        "SELECT * FROM player_profile WHERE device_id = ? AND profile_id = ?",
+        (profile_scope_id, account["profile_id"]),
+    ).fetchone()
+    if profile is None or not profile["qq_number"]:
+        return jsonify({"ok": False, "error": "玩家资料尚未完成 QQ 关联。"}), 409
+    pending = connection.execute(
+        """
+        SELECT 1 FROM terminal_command
+        WHERE status = 'PENDING' AND device_id = ? AND command_type = ?
+          AND (json_extract(payload, '$.registration_id') = ?
+               OR json_extract(payload, '$.profile_id') = ?)
+        LIMIT 1
+        """,
+        (snapshot_row["device_id"], QUEUE_OPERATION_COMMAND, registration_id, profile["profile_id"]),
+    ).fetchone()
+    if pending is not None:
+        return jsonify(
+            {
+                "ok": False,
+                "code": "PLAYER_OPERATION_PENDING",
+                "error": "这份登记已有一项操作正在等待终端处理。",
+            }
+        ), 409
+    payload = {
+        "_queue_storage_id": queue_storage_id,
+        "queue_id": snapshot_row["queue_id"],
+        "machine_configuration_revision": snapshot.get("machine_configuration_revision", 1),
+        "profile_id": profile["profile_id"],
+        "actor_qq": profile["qq_number"],
+        "operation": "CHECK_IN",
+        "operation_source": "WEBSITE_REMOTE",
+        # Proven on site by the terminal's code; 1.1.0 terminals check in such a command.
+        "on_site": True,
+        "registration_id": registration_id,
+        "machine_id": machine_id,
+        "machine_stable_id": machine.get("stable_id") or default_machine_stable_id(machine_id),
+        "expected_position": "WAITING",
+        "expected_fixed_pair_id": registration.get("fixed_pair_id"),
+        "expected_absence_status": registration_absence_status(registration),
+        "expected_temporary_away_skipped_turns": registration.get(
+            "temporary_away_skipped_turns", 0
+        ),
+        "expected_pending_check_in": True,
+    }
+    if session_row["client"] == PLAYER_SESSION_CLIENT_MOBILE:
+        payload["operation_client"] = "MOBILE"
+    connection.execute(
+        """
+        INSERT INTO terminal_command
+            (command_id, device_id, command_type, payload, status, created_at)
+        VALUES (?, ?, ?, ?, 'PENDING', ?)
+        """,
+        (
+            command_id,
+            snapshot_row["device_id"],
+            QUEUE_OPERATION_COMMAND,
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+            int(now),
+        ),
+    )
+    command = connection.execute(
+        "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
+    ).fetchone()
+    return jsonify(
+        {
+            "kind": "CHECK_IN",
+            "registration_id": registration_id,
+            "machine_id": machine_id,
+            "command": serialize_command(command),
+        }
+    ), 202
+
+
 def serialize_mobile_session(row: sqlite3.Row) -> dict[str, Any]:
     token = row["session_token"]
     return {
         "session_id": row["session_id"],
         "session_token": token,
         "queue_id": row["queue_id"],
-        "machine_id": row["machine_id"],
+        # None: opened from the on-site code without a machine, chosen on the phone.
+        "machine_id": row["machine_id"] or None,
         "machine_stable_id": row["machine_stable_id"],
         "status": row["status"],
         "command_id": row["command_id"],
@@ -10815,21 +11155,14 @@ def validate_open_mobile_session(
         return "系统规则不允许线上登记。", 409, "ONLINE_REGISTRATION_DISABLED"
     if not snapshot.get("registration_open", True):
         return "现场当前未使用登记排队。", 409, "REGISTRATION_CLOSED"
-    machine = snapshot.get("machines", {}).get(session["machine_id"])
-    if machine is None:
-        return "目标机台已经不存在。", 409, "MACHINE_NOT_FOUND"
-    current_machine_stable_id = machine.get("stable_id") or default_machine_stable_id(
-        session["machine_id"]
+    if session["machine_id"] == "":
+        # Opened from the on-site code without a machine: the phone chooses it at submit.
+        return snapshot_row, snapshot, None
+    machine = mobile_machine_refusal(
+        snapshot, session["machine_id"], session["machine_stable_id"]
     )
-    if (
-        session["machine_stable_id"] is not None
-        and session["machine_stable_id"] != current_machine_stable_id
-    ):
-        return "目标机台已经变化，请在终端重新打开移动设备登记。", 409, "MACHINE_CHANGED"
-    if not machine.get("operational", False):
-        return f"{machine['name']}已停止使用。", 409, "MACHINE_STOPPED"
-    if machine.get("registration_count", 0) >= MAX_REGISTRATIONS_PER_MACHINE:
-        return f"{machine['name']}的登记已满。", 409, "MACHINE_FULL"
+    if isinstance(machine, tuple):
+        return machine
     return snapshot_row, snapshot, machine
 
 
@@ -10862,6 +11195,10 @@ def read_mobile_registration_session(session_token: str):
             if own_profile_error is not None:
                 connection.commit()
                 return own_profile_error
+        # Without a signed-in player (the app, or the website's player account) only a search
+        # finds profiles, and the one profile this browser chose last time, which it names.
+        search_only = own_profile_id is None and current_player_account_session(connection) is None
+        remembered_profile_id = request.args.get("remembered", "").strip()[:64]
         profiles = connection.execute(
             """
             SELECT profile_id, nickname, gender, default_preference, qq_number,
@@ -10924,6 +11261,12 @@ def read_mobile_registration_session(session_token: str):
             profile
             for profile in canonical_profiles
         ]
+        if search_only and not query:
+            profiles = [
+                profile
+                for profile in profiles
+                if remembered_profile_id and profile["profile_id"] == remembered_profile_id
+            ]
         if own_profile_id is not None:
             profiles = [
                 profile for profile in profiles if profile["profile_id"] == own_profile_id
@@ -10942,19 +11285,31 @@ def read_mobile_registration_session(session_token: str):
             "session": {
                 "session_id": session["session_id"],
                 "queue_id": session["queue_id"],
-                "machine_id": session["machine_id"],
-                "machine_name": machine["name"],
+                # None: opened from the on-site code without a machine; the phone chooses one
+                # of "machines" below and names it at submit (design J1-p2).
+                "machine_id": session["machine_id"] or None,
+                "machine_name": machine["name"] if machine is not None else None,
                 "machine_configuration_revision": snapshot.get(
                     "machine_configuration_revision", 1
                 ),
-                "machine_configuration": machine.get("configuration")
-                or default_machine_configuration(machine),
+                "machine_configuration": (
+                    machine.get("configuration") or default_machine_configuration(machine)
+                )
+                if machine is not None
+                else None,
                 "expires_at": session["expires_at"] * 1000,
-                **mobile_session_paired_machine(snapshot, machine),
+                **(
+                    mobile_session_paired_machine(snapshot, machine)
+                    if machine is not None
+                    else {"paired_machine_id": None, "paired_machine_name": None}
+                ),
                 "paired_machine_queueing_available": paired_machine_queueing_available(
                     snapshot
                 ),
             },
+            # Without a signed-in player only a search finds profiles (decided 2026-11-28,
+            # plan 12.10): the code on the terminal's home page can be read by anyone.
+            "search_only": search_only,
             # For 新登记预计等待 and the warning that a new registration may not play before
             # closing time, under the names the online join reads them by
             # (read_online_profile): every machine with the wait of a new registration
@@ -11212,6 +11567,9 @@ def submit_mobile_registration_session(session_token: str):
         "allows_passing",
         # 将本次选择保存为默认游玩偏好 (2026-11-28).
         "remember_preference",
+        # The machine chosen on the phone, for a session opened from the on-site code
+        # without one (design J1-p2).
+        "machine_id",
     }
     if set(source) - allowed_fields:
         return jsonify({"ok": False, "error": "请求包含不支持的移动设备登记字段。"}), 400
@@ -11233,6 +11591,7 @@ def submit_mobile_registration_session(session_token: str):
             if "remember_preference" in source
             else False
         )
+        requested_machine_id = read_optional_machine_id(source, "machine_id")
     except ValidationError as error:
         return jsonify({"ok": False, "error": str(error)}), 400
     profile_id_value = source.get("profile_id")
@@ -11299,6 +11658,28 @@ def submit_mobile_registration_session(session_token: str):
             connection.commit()
             return jsonify({"ok": False, "code": code, "error": detail}), status_code
         snapshot_row, snapshot, machine = validation
+        chosen_machine_id = session["machine_id"]
+        chosen_machine_stable_id = session["machine_stable_id"]
+        if machine is None:
+            if requested_machine_id is None:
+                connection.commit()
+                return jsonify(
+                    {"ok": False, "code": "MACHINE_REQUIRED", "error": "请选择排队机台。"}
+                ), 400
+            machine = mobile_machine_refusal(snapshot, requested_machine_id, None)
+            if isinstance(machine, tuple):
+                connection.commit()
+                detail, status_code, code = machine
+                return jsonify({"ok": False, "code": code, "error": detail}), status_code
+            chosen_machine_id = requested_machine_id
+            chosen_machine_stable_id = machine.get("stable_id") or default_machine_stable_id(
+                requested_machine_id
+            )
+        elif requested_machine_id is not None and requested_machine_id != chosen_machine_id:
+            connection.commit()
+            return jsonify(
+                {"ok": False, "error": "这次移动设备登记的机台已经确定，不能更换。"}
+            ), 400
         single_player_machine = machine_capacity(machine) == 1
 
         # request_id is the command's global primary key, not just a key within
@@ -11561,8 +11942,8 @@ def submit_mobile_registration_session(session_token: str):
             "machine_configuration_revision": snapshot.get(
                 "machine_configuration_revision", 1
             ),
-            "machine_id": session["machine_id"],
-            "machine_stable_id": session["machine_stable_id"],
+            "machine_id": chosen_machine_id,
+            "machine_stable_id": chosen_machine_stable_id,
             "actor_qq": actor_qq,
             "preference": resolved_preference,
             "operation_source": "MOBILE_DEVICE",
@@ -11606,10 +11987,11 @@ def submit_mobile_registration_session(session_token: str):
         connection.execute(
             """
             UPDATE mobile_registration_session
-            SET status = 'SUBMITTED', command_id = ?, submitted_at = ?
+            SET status = 'SUBMITTED', command_id = ?, submitted_at = ?,
+                machine_id = ?, machine_stable_id = ?
             WHERE session_id = ? AND status = 'OPEN'
             """,
-            (command_id, now, session["session_id"]),
+            (command_id, now, chosen_machine_id, chosen_machine_stable_id, session["session_id"]),
         )
         connection.commit()
         command = connection.execute(
@@ -13416,6 +13798,10 @@ def normalize_snapshot(payload: dict[str, Any], device_id: str) -> dict[str, Any
     onebot_sync_enabled = payload.get("onebot_sync_enabled", True)
     if type(onebot_sync_enabled) is not bool:
         raise ValidationError("onebot_sync_enabled 必须是布尔值。")
+    # 1.1.0 terminals show the on-site codes (S7) and carry out the check-ins they open.
+    on_site_code_supported = payload.get("on_site_code_supported", False)
+    if type(on_site_code_supported) is not bool:
+        raise ValidationError("on_site_code_supported 必须是布尔值。")
     queue_rules = normalize_public_queue_rules(payload.get("queue_rules"))
     terminal_policy = normalize_terminal_policy(
         payload,
@@ -13527,6 +13913,7 @@ def normalize_snapshot(payload: dict[str, Any], device_id: str) -> dict[str, Any
         "registration_open": registration_open,
         "website_remote_enabled": website_remote_enabled,
         "onebot_sync_enabled": onebot_sync_enabled,
+        "on_site_code_supported": on_site_code_supported,
         "queue_rules": queue_rules,
         "management_policy_supported": terminal_policy["supported"],
         "management_app_bound": terminal_policy["management_app_bound"],
