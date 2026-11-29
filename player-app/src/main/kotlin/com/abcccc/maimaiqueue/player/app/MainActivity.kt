@@ -1,6 +1,9 @@
 package com.abcccc.maimaiqueue.player.app
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -38,6 +41,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.abcccc.maimaiqueue.PageBackground
+import com.abcccc.maimaiqueue.player.ScanStep
+import com.abcccc.maimaiqueue.player.app.ui.BackgroundRunningSheet
+import com.abcccc.maimaiqueue.player.app.ui.JoinChooserSheet
+import com.abcccc.maimaiqueue.player.app.ui.ScanJoinCallbacks
+import com.abcccc.maimaiqueue.player.app.ui.ScanJoinScreen
+import com.abcccc.maimaiqueue.player.app.ui.ScanSheetCallbacks
+import com.abcccc.maimaiqueue.player.app.ui.ScanSheetView
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
 import com.abcccc.maimaiqueue.player.app.reminders.ReminderService
 import com.abcccc.maimaiqueue.player.app.ui.AppState
@@ -72,8 +82,20 @@ const val PHONE_TEXT_SCALE = 0.92f
 
 /** The app's only activity: the pages of design 二, the four tabs, and the sheets over them. */
 class MainActivity : ComponentActivity() {
+    /**
+     * Debug builds only: a link handed over as if the camera had read it
+     * (`am start ... --es debug_scanned_text <link>`), for testing on an emulator without a camera picture.
+     */
+    private val debugScannedText = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (BuildConfig.DEBUG) intent.getStringExtra(DEBUG_SCANNED_TEXT)?.let { debugScannedText.value = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) intent?.getStringExtra(DEBUG_SCANNED_TEXT)?.let { debugScannedText.value = it }
         enableEdgeToEdge()
         setContent {
             // Always light (design 1.1): colours carry states and have no dark version yet.
@@ -87,10 +109,22 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val context = LocalContext.current
                     val state = remember { AppState(context) }
+                    val scanned = debugScannedText.value
+                    LaunchedEffect(scanned) {
+                        if (scanned != null) {
+                            debugScannedText.value = null
+                            if (state.screen !is Screen.Scan) state.screen = Screen.Scan(state.screen)
+                            state.handleScannedText(scanned)
+                        }
+                    }
                     PlayerApp(state)
                 }
             }
         }
+    }
+
+    private companion object {
+        const val DEBUG_SCANNED_TEXT = "debug_scanned_text"
     }
 }
 
@@ -106,16 +140,107 @@ private fun PlayerApp(state: AppState) {
             VenueAddressScreen(state, onBack = { state.screen = if (state.venue == null) Screen.Welcome else Screen.Main })
         }
         Screen.Login -> {
-            val leave = { state.screen = if (state.venue == null) Screen.Welcome else Screen.Main }
+            val leave = {
+                state.forgetLinkAfterSignIn()
+                state.screen = if (state.venue == null) Screen.Welcome else Screen.Main
+            }
             BackHandler(onBack = leave)
             LoginScreen(state, onBack = leave, onScan = { state.screen = Screen.Scan(Screen.Login) })
         }
         is Screen.Scan -> {
-            BackHandler { state.screen = screen.returnTo }
-            ScanScreen(onBack = { state.screen = screen.returnTo }, onText = state::handleScannedText)
+            val context = LocalContext.current
+            BackHandler {
+                state.closeScanSheet(rescan = false)
+                state.screen = screen.returnTo
+            }
+            ScanScreen(
+                onBack = {
+                    state.closeScanSheet(rescan = false)
+                    state.screen = screen.returnTo
+                },
+                onText = state::handleScannedText,
+                rescanKey = state.scanRescan,
+                sheet = {
+                    state.scanSheet?.let { sheet ->
+                        ScanSheetView(
+                            sheet,
+                            ScanSheetCallbacks(
+                                onSwitchVenue = state::switchVenue,
+                                onSignIn = state::signInFor,
+                                onOpenInBrowser = { signInFirst ->
+                                    state.closeScanSheet(rescan = false)
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(signInFirst.link.link)))
+                                    }
+                                },
+                                onClose = state::closeScanSheet
+                            )
+                        )
+                    }
+                }
+            )
         }
+        Screen.ScanJoin -> ScanJoinRoute(state)
         Screen.Main -> MainTabs(state)
     }
+}
+
+/** J1–J3-a over the current venue's data (for the machine's counts and the new position). */
+@Composable
+private fun ScanJoinRoute(state: AppState) {
+    val join = state.scanJoin
+    if (join == null) {
+        LaunchedEffect(Unit) { state.screen = Screen.Main }
+        return
+    }
+    val context = LocalContext.current
+    val repository = state.repository
+    val data by (repository?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(VenueScreenData()) }).collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val step = join.state.step
+    // J3 draws the new position once the terminal's next sync shows it.
+    LaunchedEffect(repository, step == ScanStep.SUCCESS) {
+        if (repository == null || step != ScanStep.SUCCESS) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { repository.poll(this) }
+    }
+    val view = remember(data, state.signedIn) {
+        QueueView(data, System.currentTimeMillis(), state.signedIn, state.venue?.name.orEmpty(), data.newRegistrationWaits)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        state.reminderPermissionAnswered(granted)
+    }
+    val leave = {
+        state.leaveScanJoin(
+            canNotify = ReminderService.canNotify(context),
+            askPermission = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+            } else {
+                null
+            }
+        )
+    }
+    BackHandler {
+        when (step) {
+            ScanStep.SUBMITTING, ScanStep.PENDING -> state.scanJoinInBackground()
+            ScanStep.CONFIRM, ScanStep.COMPLETE -> state.backFromScanJoin()
+            else -> leave()
+        }
+    }
+    ScanJoinScreen(
+        join,
+        view,
+        ScanJoinCallbacks(
+            onBack = state::backFromScanJoin,
+            onSubmit = state::submitScanJoin,
+            onContinueCompletion = state::continueScanCompletion,
+            onBackground = state::scanJoinInBackground,
+            onRetryOpen = state::retryScanJoin,
+            onResend = state::resendScanJoin,
+            onRetryResult = state::retryScanResult,
+            onConfirmClosing = state::confirmScanClosing,
+            onLeave = leave
+        )
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,6 +254,7 @@ private fun MainTabs(state: AppState) {
     var refreshing by remember { mutableStateOf(false) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var selectedGroupId by remember { mutableStateOf<String?>(null) }
+    var joinChooserVisible by remember { mutableStateOf(false) }
 
     // Read every 10 seconds while the app is in front (design 3.1); the clock of the page moves
     // with each minute only, so the page is not drawn again every second (design 10.3).
@@ -179,6 +305,19 @@ private fun MainTabs(state: AppState) {
             SheetTextButton("取消") { state.signOutVisible = false }
         }
     }
+    if (state.backgroundExplanationVisible) {
+        BackgroundRunningSheet(
+            onSettings = {
+                state.backgroundExplanationVisible = false
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                    )
+                }
+            },
+            onClose = { state.backgroundExplanationVisible = false }
+        )
+    }
     if (state.tab == AppTab.SCAN) {
         state.tab = AppTab.QUEUE
         state.screen = Screen.Scan(Screen.Main)
@@ -209,7 +348,7 @@ private fun MainTabs(state: AppState) {
                             QueueStatusTab(
                                 view = view,
                                 onSignIn = { state.screen = Screen.Login },
-                                onJoin = { },
+                                onJoin = { joinChooserVisible = true },
                                 onVenue = { state.screen = Screen.VenueAddress },
                                 onOwnAction = { mode -> own.open(mode, view) },
                                 onExplain = { title, reason, icon -> own.explain(title, reason, icon) },
@@ -226,6 +365,20 @@ private fun MainTabs(state: AppState) {
                                 onSelectGroup = { selectedGroupId = it }
                             )
                             OwnActionSheets(own, view, onLog = { })
+                            if (joinChooserVisible) {
+                                JoinChooserSheet(
+                                    view,
+                                    onScan = {
+                                        joinChooserVisible = false
+                                        state.screen = Screen.Scan(Screen.Main)
+                                    },
+                                    onOnline = {
+                                        joinChooserVisible = false
+                                        state.openOnlineJoin()
+                                    },
+                                    onClose = { joinChooserVisible = false }
+                                )
+                            }
                         }
                         AppTab.LOGS -> {
                             val queueId = data.snapshot?.fields?.queueId

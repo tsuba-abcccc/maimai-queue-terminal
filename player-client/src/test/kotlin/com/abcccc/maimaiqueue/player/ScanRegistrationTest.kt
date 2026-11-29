@@ -97,6 +97,17 @@ class ScanRegistrationTest {
     }
 
     @Test
+    fun aSignInTheServerNoLongerAcceptsAsksToSignIn() {
+        val flow = open(
+            ScriptedScan("result" to open, "session" to { throw PlayerApiException("登录已失效，请重新登录。", status = 401) })
+        )
+        assertEquals(ScanStep.ERROR, flow.state.step)
+        assertTrue(flow.state.signInNeeded)
+        val ended = open(ScriptedScan("result" to { throw PlayerApiException("二维码已过期。", status = 410) }))
+        assertFalse(ended.state.signInNeeded)
+    }
+
+    @Test
     fun withoutTheOwnProfileTheAppSaysSo() {
         val flow = open(ScriptedScan("result" to open, "session" to { sessionPayload(profiles = emptyList()) }))
         assertEquals(ScanStep.ERROR, flow.state.step)

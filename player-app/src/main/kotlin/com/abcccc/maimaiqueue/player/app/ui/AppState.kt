@@ -1,14 +1,23 @@
 package com.abcccc.maimaiqueue.player.app.ui
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abcccc.maimaiqueue.player.ConnectionLostException
 import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.PlayerApiException
+import com.abcccc.maimaiqueue.player.QrLink
+import com.abcccc.maimaiqueue.player.QrLinkKind
 import com.abcccc.maimaiqueue.player.QrLinks
 import com.abcccc.maimaiqueue.player.QueueSnapshot
+import com.abcccc.maimaiqueue.player.ScanRegistrationFlow
+import com.abcccc.maimaiqueue.player.ScanRegistrationRules
+import com.abcccc.maimaiqueue.player.ScanStep
+import com.abcccc.maimaiqueue.player.ThreadSleepWaiter
 import com.abcccc.maimaiqueue.player.app.AppGraph
 import com.abcccc.maimaiqueue.player.app.appGraph
 import com.abcccc.maimaiqueue.player.app.data.VenueAddresses
@@ -38,6 +47,24 @@ sealed interface Screen {
 
     /** C1, full screen; [returnTo] is where 返回 goes. */
     data class Scan(val returnTo: Screen) : Screen
+
+    /** J1–J3-a: the code of 使用移动设备登记 (AppState.scanJoin). */
+    data object ScanJoin : Screen
+}
+
+/** The sheets over the camera (design 3.7). */
+sealed interface ScanSheet {
+    /** C2: the code belongs to another venue. */
+    data class OtherVenue(val link: QrLink, val venue: SavedVenue) : ScanSheet
+
+    /** C2-a: the session of the code has ended; [detail] is the server's reason, if any. */
+    data class Ended(val detail: String) : ScanSheet
+
+    /** C2-c: a code of 使用移动设备登记 read before signing in at this venue. */
+    data class SignInFirst(val link: QrLink) : ScanSheet
+
+    /** The venue the code names does not answer. */
+    data object Unreachable : ScanSheet
 }
 
 enum class LoginStep { QQ, PASSWORD, UNBOUND }
@@ -90,7 +117,7 @@ class AppState(private val context: Context) {
     /** 排队期间在这台手机上提醒; [allowed] is whether the system lets the app post notifications. */
     fun setReminders(enabled: Boolean, allowed: Boolean) {
         if (enabled && !allowed) {
-            remindersError = "系统已关闭 maimai Q 的通知。请在系统设置中允许通知后再开启。"
+            remindersError = REMINDERS_BLOCKED
             graph.preferences.remindersEnabled = false
             remindersEnabled = false
             return
@@ -262,7 +289,16 @@ class AppState(private val context: Context) {
                 repository?.forgetAccount()
                 screen = Screen.Main
                 tab = AppTab.QUEUE
-                launch { repository?.refresh() }
+                // 登录后继续 of C2-c: the code read before signing in goes on, once the new
+                // sign-in has been read (the old one may still be marked as expired until then).
+                val pending = linkAfterSignIn
+                linkAfterSignIn = null
+                if (pending != null && pending.serverOrigin == saved.origin) {
+                    repository?.refresh()
+                    continueWith(pending)
+                } else {
+                    launch { repository?.refresh() }
+                }
             } catch (error: Exception) {
                 login.error = messageOf(error)
             } finally {
@@ -271,18 +307,311 @@ class AppState(private val context: Context) {
         }
     }
 
+    // 扫码 (design 3.7)
+    /** The sheet over the camera (C2, C2-a, C2-c). */
+    var scanSheet by mutableStateOf<ScanSheet?>(null)
+    /** Moves on when 重新扫码 is pressed, so that the same code is read again. */
+    var scanRescan by mutableIntStateOf(0)
+        private set
+    private var scanBusy = false
+    /** A code of 使用移动设备登记 read before signing in; 登录后继续 goes on with it. */
+    private var linkAfterSignIn: QrLink? = null
+
+    /** J1–J3-a of the code being handled; kept while waiting in the background. */
+    var scanJoin by mutableStateOf<ScanJoinState?>(null)
+        private set
+    /** N3 允许 maimai Q 在后台运行, once after reminders were first switched on from J3. */
+    var backgroundExplanationVisible by mutableStateOf(false)
+    private val mainThread = Handler(Looper.getMainLooper())
+
     /** What a link read by 扫码 leads to; see design 3.7. Returns false when it is not one of the terminal's. */
     fun handleScannedText(text: String): Boolean {
         val link = QrLinks.parse(text) ?: return false
+        if (scanBusy || scanSheet != null) return true
+        scanBusy = true
         scope.launch {
-            val current = venue
-            if (current == null || current.origin != link.serverOrigin) {
-                val found = withContext(Dispatchers.IO) { findVenue(link.serverOrigin) } ?: return@launch
-                useVenue(found)
+            try {
+                val current = venue
+                if (current == null || current.origin != link.serverOrigin) {
+                    val found = withContext(Dispatchers.IO) { findVenue(link.serverOrigin) }
+                    when {
+                        found == null -> showScanSheet(ScanSheet.Unreachable)
+                        // The first venue needs no question: the code names it (S1 扫码).
+                        current == null -> {
+                            useVenue(found)
+                            continueWith(link)
+                        }
+                        else -> showScanSheet(ScanSheet.OtherVenue(link, found))
+                    }
+                    return@launch
+                }
+                continueWith(link)
+            } finally {
+                scanBusy = false
             }
-            screen = if (signedIn) Screen.Main else Screen.Login
         }
         return true
+    }
+
+    /** 切换到这个机厅 of C2: the code then goes on as one of this venue. */
+    fun switchVenue(sheet: ScanSheet.OtherVenue) {
+        scanSheet = null
+        useVenue(sheet.venue)
+        scanBusy = true
+        scope.launch {
+            try {
+                continueWith(sheet.link)
+            } finally {
+                scanBusy = false
+            }
+        }
+    }
+
+    /** The sheets are drawn over the camera only, so the camera is shown when one is not. */
+    private fun showScanSheet(sheet: ScanSheet) {
+        if (screen !is Screen.Scan) screen = Screen.Scan(Screen.Main)
+        scanSheet = sheet
+    }
+
+    /** 重新扫码 and 关闭 of the sheets over the camera. */
+    fun closeScanSheet(rescan: Boolean) {
+        scanSheet = null
+        if (rescan) scanRescan += 1
+    }
+
+    /** 线上登记 of J0 (J4); written next. */
+    fun openOnlineJoin() = Unit
+
+    /** 返回 of the sign-in page drops a code waiting for it. */
+    fun forgetLinkAfterSignIn() {
+        linkAfterSignIn = null
+    }
+
+    /** 登录后继续 of C2-c. */
+    fun signInFor(sheet: ScanSheet.SignInFirst) {
+        scanSheet = null
+        linkAfterSignIn = sheet.link
+        login.reset()
+        screen = Screen.Login
+    }
+
+    private suspend fun continueWith(link: QrLink) {
+        when (link.kind) {
+            // A sign-in the server no longer accepts counts as none (C2-c, not an error later).
+            QrLinkKind.MOBILE_REGISTRATION -> if (signedIn && repository?.state?.value?.sessionExpired != true) {
+                openScanJoin(link)
+            } else {
+                showScanSheet(ScanSheet.SignInFirst(link))
+            }
+            // S4 and S5 come with the profile pages; until then the code only selects the venue.
+            QrLinkKind.ACCOUNT_BINDING, QrLinkKind.PROFILE_CREATION -> screen = if (signedIn) Screen.Main else Screen.Login
+        }
+    }
+
+    /** Opens the code's session; an ended one is said over the camera (C2-a), the rest on J1–J3-a. */
+    private suspend fun openScanJoin(link: QrLink) {
+        val api = api() ?: return
+        val join = ScanJoinState(link)
+        val flow = ScanRegistrationFlow(
+            api,
+            link.token,
+            ThreadSleepWaiter,
+            onConfirming = { mainThread.post { join.flow?.let { join.state = it.state } } }
+        )
+        join.flow = flow
+        val opened = withContext(Dispatchers.IO) { flow.open() }
+        if (opened.signInNeeded) {
+            scope.launch { repository?.refresh() }
+            showScanSheet(ScanSheet.SignInFirst(link))
+            return
+        }
+        if (opened.step == ScanStep.REJECTED) {
+            showScanSheet(ScanSheet.Ended(opened.resultDetail))
+            return
+        }
+        startJoin(join, opened)
+        scanJoin = join
+        screen = Screen.ScanJoin
+        followScanJoin(join)
+    }
+
+    private fun startJoin(join: ScanJoinState, opened: com.abcccc.maimaiqueue.player.ScanState) {
+        join.state = opened
+        val session = opened.data?.session
+        val profile = opened.profile
+        if (session != null && profile != null) {
+            join.choices = ScanRegistrationRules.initialChoices(session, profile)
+            join.completion = ScanRegistrationRules.initialCompletion(profile)
+            join.completing = opened.step == ScanStep.COMPLETE
+        }
+    }
+
+    /** 重试 of 无法继续移动设备登记. */
+    fun retryScanJoin() {
+        val join = scanJoin ?: return
+        val flow = join.flow ?: return
+        join.state = com.abcccc.maimaiqueue.player.ScanState(ScanStep.LOADING)
+        scope.launch {
+            startJoin(join, withContext(Dispatchers.IO) { flow.open() })
+            followScanJoin(join)
+        }
+    }
+
+    /** 继续核对 of 补全资料. */
+    fun continueScanCompletion() {
+        val join = scanJoin ?: return
+        val flow = join.flow ?: return
+        join.state = flow.continueCompletion(join.completion)
+        join.showingCompletion = false
+    }
+
+    /** 返回 of J1 and J1-a: back to 补全资料 when that came first, otherwise to 排队状态. */
+    fun backFromScanJoin() {
+        val join = scanJoin ?: return
+        if (join.state.step == ScanStep.CONFIRM && join.completing && !join.showingCompletion) {
+            join.showingCompletion = true
+            return
+        }
+        leaveScanJoin()
+    }
+
+    /** 完成并加入排队; 可能无法在闭店前游玩 is asked first when the wait runs past closing (J5). */
+    fun submitScanJoin() {
+        val join = scanJoin ?: return
+        val flow = join.flow ?: return
+        val data = join.state.data ?: return
+        val session = data.session ?: return
+        if (join.state.step != ScanStep.CONFIRM) return
+        if (ScanRegistrationRules.needsClosingWarning(data, session, join.closingAcknowledged, System.currentTimeMillis())) {
+            join.closingWarningVisible = true
+            return
+        }
+        join.state = join.state.copy(step = ScanStep.SUBMITTING, errorDetail = "")
+        scope.launch {
+            join.state = withContext(Dispatchers.IO) { flow.submit(join.choices, if (join.completing) join.completion else null) }
+            followScanJoin(join)
+        }
+    }
+
+    /** 仍然继续 of J5. */
+    fun confirmScanClosing() {
+        val join = scanJoin ?: return
+        join.closingWarningVisible = false
+        join.closingAcknowledged = true
+        submitScanJoin()
+    }
+
+    /** 重新提交: the same request again. */
+    fun resendScanJoin() {
+        val join = scanJoin ?: return
+        val flow = join.flow ?: return
+        join.state = join.state.copy(step = ScanStep.SUBMITTING)
+        scope.launch {
+            join.state = withContext(Dispatchers.IO) { flow.resend() }
+            followScanJoin(join)
+        }
+    }
+
+    /** 重新读取处理结果. */
+    fun retryScanResult() {
+        val join = scanJoin ?: return
+        val flow = join.flow ?: return
+        join.state = join.state.copy(step = ScanStep.PENDING)
+        scope.launch {
+            join.state = withContext(Dispatchers.IO) { flow.retryResult() }
+            followScanJoin(join)
+        }
+    }
+
+    /** Reads the result while it is pending (every 1.5 seconds, as the scan page), then ends the flow's waiting. */
+    private suspend fun followScanJoin(join: ScanJoinState) {
+        val flow = join.flow ?: return
+        while (join.state.step == ScanStep.PENDING && scanJoin === join) {
+            kotlinx.coroutines.delay(ScanRegistrationFlow.RESULT_POLL_INTERVAL_MS)
+            if (scanJoin !== join) return
+            join.state = withContext(Dispatchers.IO) { flow.pollResult() }
+        }
+        if (scanJoin !== join) return
+        val step = join.state.step
+        if (step == ScanStep.SUCCESS) {
+            scope.launch { repository?.refresh() }
+            if (!join.inBackground && !graph.preferences.joinReminderAsked) join.reminderTick = true
+        }
+        if (join.inBackground && step !in listOf(ScanStep.LOADING, ScanStep.SUBMITTING, ScanStep.PENDING)) {
+            // 在后台等待 (design 1.5): the result comes as the banner of 排队状态.
+            ownActions.banner = when (step) {
+                ScanStep.SUCCESS -> ResultBanner(BannerKind.SUCCESS, "已加入排队", join.state.resultDetail)
+                ScanStep.REJECTED -> ResultBanner(BannerKind.FAILURE, "这次登记没有执行", join.state.resultDetail)
+                ScanStep.SUBMIT_ERROR -> ResultBanner(BannerKind.FAILURE, "暂时无法确认提交结果", join.state.resultDetail)
+                ScanStep.RESULT_ERROR -> ResultBanner(BannerKind.FAILURE, "暂时无法读取处理结果", join.state.resultDetail)
+                else -> ResultBanner(BannerKind.FAILURE, "无法继续移动设备登记", join.state.errorDetail)
+            }
+            scanJoin = null
+        }
+    }
+
+    /** 在后台等待 of J2: 排队状态 is shown and the waiting goes on. */
+    fun scanJoinInBackground() {
+        val join = scanJoin ?: return
+        // As 在后台等待 of one's own operations (design 3.2): nothing until the result's banner.
+        join.inBackground = true
+        screen = Screen.Main
+        tab = AppTab.QUEUE
+    }
+
+    /**
+     * 查看排队状态 and 返回排队状态. On J3 the first-time tick is applied here: [canNotify] says
+     * whether the system lets the app post notifications; [askPermission] asks for it (Android 13
+     * and later) and comes back through [reminderPermissionAnswered].
+     */
+    fun leaveScanJoin(canNotify: Boolean = true, askPermission: (() -> Unit)? = null) {
+        val join = scanJoin
+        val tick = join?.reminderTick
+        if (join != null && tick != null) {
+            if (!tick) {
+                graph.preferences.joinReminderAsked = true
+                setReminders(false, canNotify)
+            } else if (canNotify) {
+                graph.preferences.joinReminderAsked = true
+                turnRemindersOnFromJoin()
+            } else if (askPermission != null) {
+                askPermission()
+                return
+            } else {
+                reminderPermissionAnswered(false)
+                return
+            }
+        }
+        scanJoin = null
+        screen = Screen.Main
+        tab = AppTab.QUEUE
+        if (join?.state?.step == ScanStep.SUCCESS) scope.launch { repository?.refresh() }
+    }
+
+    /** The answer to the notification permission asked when leaving J3. */
+    fun reminderPermissionAnswered(granted: Boolean) {
+        val join = scanJoin ?: return
+        graph.preferences.joinReminderAsked = true
+        if (granted) {
+            turnRemindersOnFromJoin()
+            join.reminderTick = null
+            leaveScanJoin()
+        } else {
+            // Design 3.5: the tick is cleared and the reason written under it; P5 can switch it on later.
+            join.reminderTick = false
+            join.reminderError = REMINDERS_BLOCKED
+            graph.preferences.remindersEnabled = false
+            remindersEnabled = false
+        }
+    }
+
+    private fun turnRemindersOnFromJoin() {
+        setReminders(true, allowed = true)
+        com.abcccc.maimaiqueue.player.app.reminders.ReminderService.start(context)
+        if (!graph.preferences.backgroundExplanationShown) {
+            graph.preferences.backgroundExplanationShown = true
+            backgroundExplanationVisible = true
+        }
     }
 
     private fun messageOf(error: Exception): String = when (error) {
@@ -292,6 +621,7 @@ class AppState(private val context: Context) {
 
     companion object {
         const val ADDRESS_UNREACHABLE = "暂时无法连接这个地址。请核对地址后重试。"
+        const val REMINDERS_BLOCKED = "系统已关闭 maimai Q 的通知。请在系统设置中允许通知后再开启。"
 
         /** The origin of what the player typed; https:// is assumed when no scheme is given. */
         fun originOf(text: String): String? {

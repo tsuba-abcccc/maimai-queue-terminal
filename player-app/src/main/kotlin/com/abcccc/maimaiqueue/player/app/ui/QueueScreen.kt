@@ -416,25 +416,7 @@ private fun MachineCard(
     val state = view.state
     val online = state?.terminalOnline == true
     Column(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardBackground).padding(12.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { onMachine(machine) }.padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(machine.name, color = PrimaryText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp)
-                    Text("›", color = TertiaryText, fontSize = 20.sp, modifier = Modifier.padding(start = 3.dp))
-                }
-                Text(QueueSnapshot.machineSummary(machine), color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 1.dp))
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(WaitEstimateCopy.NEW_REGISTRATION_WAIT_LABEL, color = SecondaryText, fontSize = 12.sp, lineHeight = 16.sp)
-                Text(
-                    if (online && machine.operational) WaitEstimateCopy.newRegistrationWaitText(view.newRegistrationWaits[machine.id]) else "—",
-                    color = PrimaryText,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 20.sp
-                )
-            }
-        }
+        MachineHeading(view, machine, online) { onMachine(machine) }
         if (!machine.operational) {
             Column(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(com.abcccc.maimaiqueue.WarningBackground).padding(horizontal = 11.dp, vertical = 9.dp)) {
                 Text("${machine.name} 已停止使用", color = WarningText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -470,6 +452,61 @@ private fun MachineCard(
                         onRegistration(machine, preview)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** A machine card's heading: name (with “›” when it opens 机台详情), counts and 新登记预计等待. */
+@Composable
+private fun MachineHeading(view: QueueView, machine: QueueMachine, online: Boolean, onClick: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(machine.name, color = PrimaryText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp)
+                if (onClick != null) Text("›", color = TertiaryText, fontSize = 20.sp, modifier = Modifier.padding(start = 3.dp))
+            }
+            Text(QueueSnapshot.machineSummary(machine), color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 1.dp))
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(WaitEstimateCopy.NEW_REGISTRATION_WAIT_LABEL, color = SecondaryText, fontSize = 12.sp, lineHeight = 16.sp)
+            Text(
+                if (online && machine.operational) WaitEstimateCopy.newRegistrationWaitText(view.newRegistrationWaits[machine.id]) else "—",
+                color = PrimaryText,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 20.sp
+            )
+        }
+    }
+}
+
+/**
+ * J3 已加入排队: the machine of the player's registration with only the position it is in
+ * (mockup J3); nothing until the terminal's next sync shows the registration.
+ */
+@Composable
+fun JoinedPositionCard(view: QueueView) {
+    val location = view.resolution.location ?: return
+    val machine = location.machine
+    val online = view.state?.terminalOnline == true
+    Column(Modifier.padding(top = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardBackground).padding(12.dp)) {
+        MachineHeading(view, machine, online, onClick = null)
+        val playing = location.kind == com.abcccc.maimaiqueue.player.RegistrationPlace.PLAYING
+        val index = machine.waitingPositions.indexOfFirst { position ->
+            position.registrations.any { it.registrationId == location.registration.registrationId }
+        }
+        PositionRow(
+            label = if (playing || index < 0) location.label else QueueSnapshot.positionLabel(machine, machine.waitingPositions[index], index),
+            sub = null,
+            playing = playing,
+            overtime = false
+        ) {
+            location.registrations.forEach { registration ->
+                RegistrationBlock(view, machine, registration, preview = false, modifier = Modifier.weight(1f, fill = false)) { }
             }
         }
     }

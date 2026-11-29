@@ -71,7 +71,12 @@ private const val SCAN_UNREADABLE = "无法识别这张二维码。请扫描现�
  * is not shows 无法识别 for 3 seconds without a dialog (C1-b), and scanning goes on.
  */
 @Composable
-fun ScanScreen(onBack: () -> Unit, onText: (String) -> Boolean) {
+fun ScanScreen(
+    onBack: () -> Unit,
+    onText: (String) -> Boolean,
+    rescanKey: Int = 0,
+    sheet: @Composable () -> Unit = {}
+) {
     val context = LocalContext.current
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -84,7 +89,7 @@ fun ScanScreen(onBack: () -> Unit, onText: (String) -> Boolean) {
     LaunchedEffect(Unit) { if (!granted) request.launch(Manifest.permission.CAMERA) }
     Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
         if (granted) {
-            CameraPage(onText)
+            CameraPage(onText, rescanKey)
         } else if (asked) {
             // C1-a
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -117,13 +122,60 @@ fun ScanScreen(onBack: () -> Unit, onText: (String) -> Boolean) {
             Text("返回", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
     }
+    sheet()
+}
+
+/** What the sheets over the camera do. */
+class ScanSheetCallbacks(
+    val onSwitchVenue: (ScanSheet.OtherVenue) -> Unit,
+    val onSignIn: (ScanSheet.SignInFirst) -> Unit,
+    val onOpenInBrowser: (ScanSheet.SignInFirst) -> Unit,
+    val onClose: (rescan: Boolean) -> Unit
+)
+
+/** C2, C2-a and C2-c (mockup 五), and the sheet for a venue that does not answer. */
+@Composable
+fun ScanSheetView(sheet: ScanSheet, callbacks: ScanSheetCallbacks) {
+    AppSheet(onDismiss = { callbacks.onClose(false) }) {
+        when (sheet) {
+            is ScanSheet.OtherVenue -> {
+                SheetTitle("这张二维码来自另一机厅")
+                val venue = sheet.venue.name.takeIf(String::isNotEmpty)?.let { "“$it”" } ?: "这个机厅"
+                SheetText("${venue}的现场终端显示了这张二维码。切换后，移动端将显示这个机厅的排队状态。")
+                SheetPrimary("切换到这个机厅", onClick = { callbacks.onSwitchVenue(sheet) })
+                SheetTextButton("取消") { callbacks.onClose(false) }
+            }
+            is ScanSheet.Ended -> {
+                SheetTitle("无法继续移动设备登记")
+                SheetText(MOBILE_REGISTRATION_ENDED)
+                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) })
+                SheetTextButton("关闭") { callbacks.onClose(false) }
+            }
+            is ScanSheet.SignInFirst -> {
+                SheetTitle("使用移动设备登记")
+                SheetText("登录后，移动端会直接使用本人的玩家资料。也可以在浏览器中打开，从玩家资料库中选择。")
+                SheetPrimary("登录后继续", onClick = { callbacks.onSignIn(sheet) })
+                Spacer(Modifier.height(8.dp))
+                BarButton("在浏览器中打开", onClick = { callbacks.onOpenInBrowser(sheet) }, secondary = true)
+                SheetTextButton("取消") { callbacks.onClose(false) }
+            }
+            ScanSheet.Unreachable -> {
+                SheetTitle("暂时无法连接这个机厅")
+                SheetText("请稍后重新扫码。")
+                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) })
+                SheetTextButton("关闭") { callbacks.onClose(false) }
+            }
+        }
+    }
 }
 
 @Composable
-private fun CameraPage(onText: (String) -> Boolean) {
+private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
     val context = LocalContext.current
     var unreadable by remember { mutableStateOf(false) }
     var lastText by remember { mutableStateOf<String?>(null) }
+    // 重新扫码: the code last read may be read again.
+    LaunchedEffect(rescanKey) { lastText = null }
     var torch by remember { mutableStateOf(false) }
     val scanner = remember {
         CameraQrScanner(

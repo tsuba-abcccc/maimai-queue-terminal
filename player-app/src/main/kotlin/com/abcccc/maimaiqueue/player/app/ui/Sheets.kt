@@ -29,6 +29,8 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -172,7 +174,14 @@ fun SheetTextButton(text: String, onClick: () -> Unit) {
 
 /** A row with a round mark for one choice among several (.lr .radio). */
 @Composable
-fun RadioRow(selected: Boolean, title: String, description: String?, enabled: Boolean = true, onClick: () -> Unit) {
+fun RadioRow(
+    selected: Boolean,
+    title: String,
+    description: String?,
+    enabled: Boolean = true,
+    badge: String? = null,
+    onClick: () -> Unit
+) {
     Row(
         Modifier.fillMaxWidth().background(if (selected) com.abcccc.maimaiqueue.SelectedRowBackground else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick).heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 11.dp),
@@ -187,7 +196,20 @@ fun RadioRow(selected: Boolean, title: String, description: String?, enabled: Bo
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (enabled) PrimaryText else TertiaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = if (enabled) PrimaryText else TertiaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
+                // 推荐 (.rec): only on 本次游玩偏好 of a new registration.
+                if (badge != null) {
+                    Text(
+                        badge,
+                        color = SystemBlue,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 15.sp,
+                        modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(50)).background(SoftBlue).padding(horizontal = 7.dp, vertical = 1.dp)
+                    )
+                }
+            }
             if (!description.isNullOrEmpty()) {
                 Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp))
             }
@@ -197,7 +219,15 @@ fun RadioRow(selected: Boolean, title: String, description: String?, enabled: Bo
 
 /** A tick row (.lr with .tick): title, its explanation, and an optional “?” that explains more. */
 @Composable
-fun TickRow(checked: Boolean, title: String, description: String?, enabled: Boolean = true, onHelp: (() -> Unit)? = null, onToggle: () -> Unit) {
+fun TickRow(
+    checked: Boolean,
+    title: String,
+    description: String?,
+    enabled: Boolean = true,
+    onHelp: (() -> Unit)? = null,
+    plainTitle: Boolean = false,
+    onToggle: () -> Unit
+) {
     Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onToggle).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.Top
@@ -205,7 +235,13 @@ fun TickRow(checked: Boolean, title: String, description: String?, enabled: Bool
         com.abcccc.maimaiqueue.TickBox(checked, enabled)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (enabled) PrimaryText else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+            Text(
+                title,
+                color = if (enabled) PrimaryText else TertiaryText,
+                fontSize = 15.sp,
+                fontWeight = if (plainTitle) FontWeight.Normal else FontWeight.SemiBold,
+                lineHeight = 20.sp
+            )
             if (!description.isNullOrEmpty()) {
                 Text(description, color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp))
             }
@@ -217,6 +253,44 @@ fun TickRow(checked: Boolean, title: String, description: String?, enabled: Bool
                 contentAlignment = Alignment.Center
             ) { Text("?", color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
         }
+    }
+}
+
+/** What an explanation sheet shows; [countdownSeconds] 5 when it opened by itself on first use, 0 from “?”. */
+data class Explanation(
+    val title: String,
+    val blocks: List<com.abcccc.maimaiqueue.player.DetailBlock>,
+    val countdownSeconds: Int
+)
+
+/**
+ * The explanation of a tick box (the website's PairedQueueIntroduction): opened by “?” at any
+ * time, and by itself the first time the box is ticked, when it can be closed after 5 seconds.
+ */
+@Composable
+fun ExplanationSheet(explanation: Explanation, onClose: () -> Unit) {
+    var remaining by androidx.compose.runtime.remember(explanation) { androidx.compose.runtime.mutableIntStateOf(explanation.countdownSeconds) }
+    LaunchedEffect(explanation) {
+        while (remaining > 0) {
+            kotlinx.coroutines.delay(1_000)
+            remaining -= 1
+        }
+    }
+    AppSheet(onDismiss = { if (remaining == 0) onClose() }, dismissible = remaining == 0) {
+        SheetTitle(explanation.title)
+        explanation.blocks.forEach { block ->
+            SheetText(block.text)
+            block.items.forEach { item ->
+                Row(Modifier.padding(start = 6.dp, top = 4.dp)) {
+                    Text("·", color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(item, color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+            }
+        }
+        SheetPrimary(com.abcccc.maimaiqueue.player.PairedQueueCopy.DETAILS_CLOSE, onClick = onClose, enabled = remaining == 0)
+        // As on the website: the button keeps its name and the seconds are written under it.
+        if (remaining > 0) PageNote(com.abcccc.maimaiqueue.player.PairedQueueCopy.detailsCountdown(remaining), centred = true, top = 8.dp)
     }
 }
 

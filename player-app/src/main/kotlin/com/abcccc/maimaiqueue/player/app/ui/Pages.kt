@@ -33,6 +33,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -260,9 +262,22 @@ fun InputField(
         contentAlignment = Alignment.CenterStart
     ) {
         if (value.isEmpty()) Text(placeholder, color = PlaceholderText, fontSize = 17.sp)
+        // Text the app changes itself (the address tidied by 继续) puts the cursor at the end;
+        // what the player types keeps the cursor where it is.
+        var field by androidx.compose.runtime.remember {
+            androidx.compose.runtime.mutableStateOf(
+                androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))
+            )
+        }
+        if (field.text != value) {
+            field = androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))
+        }
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = field,
+            onValueChange = { changed ->
+                field = changed
+                if (changed.text != value) onValueChange(changed.text)
+            },
             singleLine = true,
             enabled = enabled,
             textStyle = TextStyle(color = PrimaryText, fontSize = 17.sp),

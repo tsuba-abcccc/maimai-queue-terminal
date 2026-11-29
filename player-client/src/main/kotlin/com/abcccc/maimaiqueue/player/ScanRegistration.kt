@@ -120,7 +120,9 @@ data class ScanSessionData(
     val machines: List<ScanMachineEntry>,
     /** business_hours.closes_at in milliseconds while the business hours are on, or null. */
     val closesAtMillis: Long?,
-    val profiles: List<ScanProfile>
+    val profiles: List<ScanProfile>,
+    /** The QQ Bot's number, for 排队通知's note (bot_qq). */
+    val botQq: String? = null
 ) {
     companion object {
         fun fromJson(payload: JSONObject): ScanSessionData {
@@ -141,7 +143,8 @@ data class ScanSessionData(
                 },
                 closesAtMillis = closesAt?.toDouble()?.takeIf { it.isFinite() }?.toLong()
                     ?.let { if (it < 1_000_000_000_000L) it * 1000 else it },
-                profiles = payload.array("profiles")?.objects().orEmpty().mapNotNull(ScanProfile::fromJson)
+                profiles = payload.array("profiles")?.objects().orEmpty().mapNotNull(ScanProfile::fromJson),
+                botQq = payload.value("bot_qq")?.takeIf(::jsTruthy)?.let(::jsString)
             )
         }
     }
@@ -303,7 +306,9 @@ data class ScanState(
     /** While a request or a reading gets no answer and is made again (正在确认提交结果). */
     val confirming: Boolean = false,
     val data: ScanSessionData? = null,
-    val profile: ScanProfile? = null
+    val profile: ScanProfile? = null,
+    /** The server no longer accepts the app's sign-in (401): the player is to sign in first (C2-c). */
+    val signInNeeded: Boolean = false
 )
 
 /** The requests of a scan session (PlayerApi). */
@@ -344,7 +349,9 @@ class ScanRegistrationFlow(
                 else -> ScanState(ScanStep.COMPLETE, data = data, profile = profile)
             }
         } catch (error: Exception) {
-            if (isTemporary(error)) {
+            if ((error as? PlayerApiException)?.status == 401) {
+                ScanState(ScanStep.ERROR, errorDetail = messageOf(error) ?: SESSION_UNREADABLE, signInNeeded = true)
+            } else if (isTemporary(error)) {
                 ScanState(ScanStep.ERROR, errorDetail = messageOf(error) ?: "无法打开这次移动设备登记。")
             } else {
                 ScanState(ScanStep.REJECTED, resultDetail = messageOf(error) ?: "这次移动设备登记已经结束。")

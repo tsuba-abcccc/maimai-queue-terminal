@@ -208,7 +208,7 @@ fun SwitchRow(title: String, description: String, checked: Boolean, errorText: B
     }
 }
 
-private fun genderMark(gender: String?): Pair<String, Color>? = when (gender) {
+internal fun genderMark(gender: String?): Pair<String, Color>? = when (gender) {
     "MALE" -> "♂" to Color(0xFF1479D1)
     "FEMALE" -> "♀" to Color(0xFFE04B87)
     else -> null

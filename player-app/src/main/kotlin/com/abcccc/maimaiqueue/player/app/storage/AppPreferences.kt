@@ -73,6 +73,11 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(BACKGROUND_EXPLAINED, false)
         set(value) = prefs.edit().putBoolean(BACKGROUND_EXPLAINED, value).apply()
 
+    /** Whether J3 has asked 排队期间在这台手机上提醒 once (design 3.5: only the first join asks). */
+    var joinReminderAsked: Boolean
+        get() = prefs.getBoolean(JOIN_REMINDER_ASKED, false)
+        set(value) = prefs.edit().putBoolean(JOIN_REMINDER_ASKED, value).apply()
+
     @Synchronized
     fun reminderMemory(origin: String): ReminderMemory =
         ReminderMemory.fromJson(prefs.getString(memoryKey(origin), null)?.let { runCatching { JSONObject(it) }.getOrNull() })
@@ -99,5 +104,6 @@ class AppPreferences(context: Context) {
         const val CURRENT = "current_venue"
         const val REMINDERS = "reminders_enabled"
         const val BACKGROUND_EXPLAINED = "background_explained"
+        const val JOIN_REMINDER_ASKED = "join_reminder_asked"
     }
 }
