@@ -95,29 +95,29 @@ internal fun decideManagementQueueAction(
     fun reject(detail: String) = ManagementQueueActionDecision.Reject(detail)
     if (command.commandId in appliedCommandIds) {
         return ManagementQueueActionDecision.AlreadyApplied(
-            "这项管理后台队列操作已经由现场终端执行。"
+            "这项管理端队列操作已经由现场终端执行。"
         )
     }
     if (command.queueId != state.queueId) {
-        return reject("现场已开始新的队列，请刷新管理后台后再操作。")
+        return reject("现场已开始新的队列，请刷新管理端后再操作。")
     }
     if (command.machineConfigurationRevision != state.machineConfigurationRevision) {
-        return reject("机台配置已经更新，请刷新管理后台后再操作。")
+        return reject("机台配置已经更新，请刷新管理端后再操作。")
     }
     if (
         command.expectedPolicyRevision != null &&
         command.expectedPolicyRevision != state.managementPolicyRevision
     ) {
-        return reject("由管理后台接管的设置已经更新，请刷新管理后台后再操作。")
+        return reject("由管理端接管的设置已经更新，请刷新管理端后再操作。")
     }
     if (state.machineStableIds[command.machineId] != command.machineStableId) {
-        return reject("目标机台已经变化，请刷新管理后台后再操作。")
+        return reject("目标机台已经变化，请刷新管理端后再操作。")
     }
     if (
         command.targetMachineId != null &&
         state.machineStableIds[command.targetMachineId] != command.targetMachineStableId
     ) {
-        return reject("要转入的机台已经变化，请刷新管理后台后再操作。")
+        return reject("要转入的机台已经变化，请刷新管理端后再操作。")
     }
     val queue = state.queues[command.machineId] ?: return reject("目标机台不存在。")
     fun publicId(registration: Registration): String =
@@ -137,7 +137,7 @@ internal fun decideManagementQueueAction(
         currentPlayingIds != command.expectedPlayingRegistrationIds ||
         currentWaitingPositionIds != command.expectedWaitingPositionRegistrationIds
     ) {
-        return reject("现场队列位置已经变化，请刷新管理后台后再操作。")
+        return reject("现场队列位置已经变化，请刷新管理端后再操作。")
     }
 
     val registrationsById = queue.allRegistrations.associateBy(::publicId)
@@ -232,7 +232,7 @@ internal fun decideManagementQueueAction(
             QueueAction.RestartMachineTimers(command.machineId)
 
         ManagementQueueAction.RETURN_PLAYING_TO_WAITING_FRONT -> {
-            val selected = selectedRegistrations() ?: return reject("游玩位置已经变化，请刷新管理后台后再操作。")
+            val selected = selectedRegistrations() ?: return reject("游玩位置已经变化，请刷新管理端后再操作。")
             QueueAction.ReturnPlayingToWaitingFront(
                 command.machineId,
                 selected.mapTo(mutableSetOf(), Registration::key)
@@ -449,11 +449,11 @@ internal fun decideManagementQueueAction(
             val source = command.sourcePositionIndex ?: return reject("没有指定原等待位置。")
             val destination = command.destinationPositionIndex ?: return reject("没有指定目标等待位置。")
             if (source !in shownWaitingPositionKeys.indices || destination !in shownWaitingPositionKeys.indices) {
-                return reject("现场队列位置已经变化，请刷新管理后台后再操作。")
+                return reject("现场队列位置已经变化，请刷新管理端后再操作。")
             }
             val desired = shownWaitingPositionKeys.toMutableList().apply { add(destination, removeAt(source)) }
             val reordered = queue.withShownPositionsReordered(desired)
-                ?: return reject("现场队列位置已经变化，请刷新管理后台后再操作。")
+                ?: return reject("现场队列位置已经变化，请刷新管理端后再操作。")
             QueueAction.ReplaceOrder(
                 command.machineId,
                 reordered.allRegistrations,

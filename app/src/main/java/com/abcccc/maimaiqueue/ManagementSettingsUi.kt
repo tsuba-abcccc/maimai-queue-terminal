@@ -216,8 +216,8 @@ internal fun ManagementSettingsPage(
                         Spacer(Modifier.height(3.dp))
                         Text(
                             when {
-                                !terminalSettings.supported -> "当前终端版本不支持管理后台接管。"
-                                !overview.terminalPolicy.managementAppBound -> "请先在管理后台接管这些设置。"
+                                !terminalSettings.supported -> "当前终端版本不支持管理端接管。"
+                                !overview.terminalPolicy.managementAppBound -> "请先在管理端接管这些设置。"
                                 else -> "修改后由现场终端执行。"
                             },
                             color = SecondaryText,
@@ -513,9 +513,9 @@ private fun ManagementTerminalPolicyCard(
 ) {
     if (!policy.supported) {
         SurfaceLikeSettingsCard {
-            Text("由管理后台接管的设置", color = PrimaryText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("由管理端接管的设置", color = PrimaryText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
-            Text("当前终端版本不支持管理后台接管。", color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+            Text("当前终端版本不支持管理端接管。", color = SecondaryText, style = MaterialTheme.typography.bodySmall)
         }
         return
     }
@@ -523,7 +523,7 @@ private fun ManagementTerminalPolicyCard(
     val changed = draft != policy
     SurfaceLikeSettingsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("由管理后台接管的设置", color = PrimaryText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("由管理端接管的设置", color = PrimaryText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             Text(if (policy.managementAppBound) "已接管" else "未接管", color = if (policy.managementAppBound) OnlineRegistrationStatusColor else TertiaryText, style = MaterialTheme.typography.labelSmall)
         }

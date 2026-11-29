@@ -249,7 +249,7 @@ internal class ManagementApi(
             put("expected_position", expectedPosition)
             put("expected_pending_check_in", expectedPendingCheckIn)
             put("expected_machine_configuration_revision", expectedMachineConfigurationRevision)
-            put("reason", reason.trim().ifEmpty { "管理后台立即签到" })
+            put("reason", reason.trim().ifEmpty { "管理端立即签到" })
         }.toString()
         val connection = openConnection(commandEndpoint(), "POST").apply {
             doOutput = true
@@ -282,7 +282,7 @@ internal class ManagementApi(
             machineStableId?.let { put("expected_machine_stable_id", it) }
             put("expected_machine_configuration_revision", expectedMachineConfigurationRevision)
             preference?.let { put("preference", it) }
-            put("reason", reason.trim().ifEmpty { "管理后台创建登记" })
+            put("reason", reason.trim().ifEmpty { "管理端创建登记" })
         }.toString()
         val connection = openConnection(
             managementPath("/api/queue-management/registrations"),
@@ -363,7 +363,7 @@ internal class ManagementApi(
                 request.startNextWhenPlayingBecomesEmpty
             )
             put("advance_when_playing_empty", request.advanceWhenPlayingEmpty)
-            put("reason", request.reason.trim().ifEmpty { "管理后台执行现场终端队列操作" })
+            put("reason", request.reason.trim().ifEmpty { "管理端执行现场终端队列操作" })
         }.toString()
         val connection = openConnection(
             managementPath("/api/queue-management/terminal-actions"),
@@ -451,7 +451,7 @@ internal class ManagementApi(
             put("expected_machine_configuration_revision", machineConfigurationRevision)
             put("expected_registration_order", JSONArray(expectedOrder))
             put("registration_order", JSONArray(desiredOrder))
-            put("reason", "管理后台调整等待顺序")
+            put("reason", "管理端调整等待顺序")
         }.toString()
         val connection = openConnection(
             managementPath("/api/queue-management/queue-reorders"),
@@ -516,13 +516,13 @@ internal class ManagementApi(
         profileId: String,
         expectedProfileRevision: Long,
         expectedUpdatedAtMillis: Long,
-        reason: String = "管理后台删除玩家资料"
+        reason: String = "管理端删除玩家资料"
     ): ManagementCommandResult = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("request_id", java.util.UUID.randomUUID().toString())
             put("expected_profile_revision", expectedProfileRevision)
             put("expected_updated_at", expectedUpdatedAtMillis)
-            put("reason", reason.trim().ifEmpty { "管理后台删除玩家资料" })
+            put("reason", reason.trim().ifEmpty { "管理端删除玩家资料" })
             put("confirm", true)
         }.toString()
         val connection = openConnection(
@@ -586,7 +586,7 @@ internal class ManagementApi(
             put("allow_defer_one_round", allowDeferOneRound)
             put("allow_temporary_leave", allowTemporaryLeave)
             put("onebot_sync_enabled", oneBotSyncEnabled)
-            put("reason", reason.trim().ifEmpty { "管理后台更新接管的设置" })
+            put("reason", reason.trim().ifEmpty { "管理端更新接管的设置" })
         }.toString()
         val connection = openConnection(
             managementPath("/api/queue-management/terminal-policy"),
@@ -627,7 +627,7 @@ internal class ManagementApi(
             put("expected_registration_ids", JSONArray(expectedRegistrationIds.sorted()))
             put("confirm_clear_queue", confirmClearQueue)
             put("reason", reason.trim().ifEmpty {
-                if (registrationOpen) "管理后台开启登记排队" else "管理后台关闭登记排队"
+                if (registrationOpen) "管理端开启登记排队" else "管理端关闭登记排队"
             })
         }
     )
@@ -687,7 +687,7 @@ internal class ManagementApi(
                     }
                 )
             }
-            put("reason", reason.trim().ifEmpty { "管理后台更新终端设置" })
+            put("reason", reason.trim().ifEmpty { "管理端更新终端设置" })
         }
     )
 
@@ -714,7 +714,7 @@ internal class ManagementApi(
             put("stop_reason", stopReason ?: JSONObject.NULL)
             put("stop_reason_detail", stopReasonDetail ?: JSONObject.NULL)
             put("reason", reason.trim().ifEmpty {
-                if (operational) "管理后台恢复机台" else "管理后台停止机台"
+                if (operational) "管理端恢复机台" else "管理端停止机台"
             })
         }
     )

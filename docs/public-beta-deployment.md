@@ -1,6 +1,6 @@
 # maimai Q 公开测试版自建部署方案
 
-本文面向不使用项目维护者服务器、希望自行部署 maimai Q 的机厅或测试者。当前方案对应 Android 现场终端 `1.0.0`、管理 App `1.0.0`、队列网站 `1.0.0`、Koishi 插件 `0.4.0`；队列 API 使用 `v1.0.0` 配套源码。它是公开测试方案，不代表已经完成正式多租户和多终端联动。
+本文面向不使用项目维护者服务器、希望自行部署 maimai Q 的机厅或测试者。当前方案对应 Android 现场终端 `1.0.0`、管理端 `1.0.0`、队列网站 `1.0.0`、Koishi 插件 `0.4.0`；队列 API 使用 `v1.0.0` 配套源码。它是公开测试方案，不代表已经完成正式多租户和多终端联动。
 
 ## 先确认当前边界
 
@@ -36,7 +36,7 @@ https://example.com/api/queue-status
 3. Docker Engine 和 Docker Compose v2。
 4. 一台 Android 10 或更高版本的横屏终端。
 5. 若启用 QQ 功能：Koishi 4、数据库服务、OneBot 适配器和可正常登录的 Bot QQ。
-6. 三个完全不同的随机令牌：终端同步、Bot 和管理后台令牌。令牌至少 32 个 UTF-8 字节。
+6. 三个完全不同的随机令牌：终端同步、Bot 和管理端令牌。令牌至少 32 个 UTF-8 字节。
 
 低规模测试不需要购买独立数据库、消息队列或文件存储；SQLite 数据卷和静态网站即可。
 
@@ -69,7 +69,7 @@ openssl rand -hex 32   # 第三份写入 QUEUE_MANAGEMENT_TOKEN
 ```dotenv
 QUEUE_SYNC_TOKEN=<只给现场终端的令牌>
 QUEUE_BOT_TOKEN=<只给 Koishi 的另一份令牌>
-QUEUE_MANAGEMENT_TOKEN=<只给受控管理 App 的第三份令牌>
+QUEUE_MANAGEMENT_TOKEN=<只给受控管理端的第三份令牌>
 QUEUE_PROFILE_SCOPE_ID=venue-demo-001
 QUEUE_PLAYER_AVATAR_DIRECTORY=/app/data/player-avatars
 QUEUE_CORS_ORIGIN=https://example.com

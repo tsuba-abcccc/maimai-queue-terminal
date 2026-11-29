@@ -224,7 +224,7 @@ internal fun ManagementApp() {
                     allowDeferOneRound = policy.allowDeferOneRound,
                     allowTemporaryLeave = policy.allowTemporaryLeave,
                     oneBotSyncEnabled = policy.oneBotSyncEnabled,
-                    reason = if (policy.managementAppBound) "管理后台接管设置" else "管理后台解除对设置的接管"
+                    reason = if (policy.managementAppBound) "管理端接管设置" else "管理端解除对设置的接管"
                 )
             }.onSuccess { result ->
                 error = if (result.status.equals("REJECTED", true)) result.detail ?: "终端策略修改未执行" else "操作已提交，正在等待现场终端确认。"
@@ -245,7 +245,9 @@ internal fun ManagementApp() {
             onTokenChange = { token = it },
             onCancel = { settingsVisible = false },
             onSave = {
-                endpoint = endpoint.trim().trimEnd('/')
+                // Corrected when saved, not while typing (maintainer, 2026-11-29): https:// added,
+                // http changed to https, a full-width colon changed to a half-width one.
+                endpoint = correctServerAddressInput(endpoint).trimEnd('/')
                 token = token.trim()
                 preferences.edit()
                     .putString(MANAGEMENT_ENDPOINT_KEY, endpoint)
@@ -364,7 +366,7 @@ internal fun ManagementApp() {
                                             machine.playing.map { it.registrationId } + machine.waiting.map { it.registrationId }
                                         },
                                         confirmClearQueue = !registrationOpen,
-                                        reason = if (registrationOpen) "管理后台开启登记排队" else "管理后台关闭登记排队"
+                                        reason = if (registrationOpen) "管理端开启登记排队" else "管理端关闭登记排队"
                                     )
                                 }.onSuccess { result ->
                                     error = if (result.status.equals("REJECTED", true)) result.detail ?: "现场终端没有执行这次操作。" else "操作已提交，正在等待现场终端确认。"
@@ -392,7 +394,7 @@ internal fun ManagementApp() {
                                         machineGroups = draft.machineGroups,
                                         defaultMachineGroupId = draft.defaultMachineGroupId,
                                         machines = draft.machines,
-                                        reason = "管理后台更新营业时间、预览和机台设置",
+                                        reason = "管理端更新营业时间、预览和机台设置",
                                         pairedMachineQueue = draft.pairedMachineQueue
                                     )
                                 }.onSuccess { result ->
@@ -418,7 +420,7 @@ internal fun ManagementApp() {
                                         operational = operational,
                                         stopReason = reason,
                                         stopReasonDetail = detail,
-                                        reason = if (operational) "管理后台恢复机台" else "管理后台停止机台"
+                                        reason = if (operational) "管理端恢复机台" else "管理端停止机台"
                                     )
                                 }.onSuccess { result ->
                                     error = if (result.status.equals("REJECTED", true)) result.detail ?: "机台状态未执行" else "操作已提交，正在等待现场终端确认。"
@@ -560,7 +562,7 @@ internal fun ManagementApp() {
                         profileId = profileId,
                         displayId = temporaryDisplayId,
                         preference = preference,
-                        reason = "管理后台创建登记"
+                        reason = "管理端创建登记"
                     )
                 ) {
                     createRegistrationVisible = false
@@ -582,7 +584,7 @@ internal fun ManagementApp() {
                         action = ManagementQueueAction.REPLACE_WAITING_POSITIONS,
                         machine = machine,
                         desiredWaitingPositions = desiredPositions,
-                        reason = "管理后台调整等待位置顺序"
+                        reason = "管理端调整等待位置顺序"
                     )
                 ) { reorderMachine = null }
             }
@@ -611,7 +613,7 @@ private fun ManagementSetupScreen(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                text = "maimai Q 管理后台",
+                text = "maimai Q 管理端",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = PrimaryText
@@ -676,7 +678,7 @@ private fun ManagementTopBar(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = overview?.venueName ?: "管理后台",
+                        text = overview?.venueName ?: "管理端",
                         color = PrimaryText,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
@@ -1110,7 +1112,7 @@ private fun ManagementMachineCard(
                                     "确认重新计时",
                                     request(
                                         ManagementQueueAction.RESTART_PLAYING_TIMER,
-                                        reason = "管理后台重新开始游玩计时"
+                                        reason = "管理端重新开始游玩计时"
                                     )
                                 )
                             }
@@ -1127,7 +1129,7 @@ private fun ManagementMachineCard(
                                     "确认重新计时",
                                     request(
                                         ManagementQueueAction.RESTART_PENDING_CHECK_IN_TIMERS,
-                                        reason = "管理后台重新开始待签到计时"
+                                        reason = "管理端重新开始待签到计时"
                                     )
                                 )
                             }
@@ -1143,7 +1145,7 @@ private fun ManagementMachineCard(
                                     "确认重新计时",
                                     request(
                                         ManagementQueueAction.RESTART_MACHINE_TIMERS,
-                                        reason = "管理后台重新开始机台全部计时"
+                                        reason = "管理端重新开始机台全部计时"
                                     )
                                 )
                             }
@@ -1160,7 +1162,7 @@ private fun ManagementMachineCard(
                                     request(
                                         ManagementQueueAction.REMOVE_REGISTRATIONS,
                                         registrations = machine.playing + machine.waiting,
-                                        reason = "管理后台清空本机全部登记"
+                                        reason = "管理端清空本机全部登记"
                                     ),
                                     destructive = true
                                 )
@@ -1185,7 +1187,7 @@ private fun ManagementMachineCard(
                             "确认开始下一轮",
                             request(
                                 ManagementQueueAction.ENTER_PLAYING_POSITION,
-                                reason = "管理后台开始下一轮"
+                                reason = "管理端开始下一轮"
                             ),
                             icon = OperationIcon.ENTER_PLAYING
                         )
@@ -1311,7 +1313,7 @@ private fun ManagementMachineCard(
                                 "确认结束并开始下一轮",
                                 request(
                                     ManagementQueueAction.FINISH_ROUND,
-                                    reason = "管理后台结束本轮并开始下一轮"
+                                    reason = "管理端结束本轮并开始下一轮"
                                 )
                             )
                         },
@@ -1326,7 +1328,7 @@ private fun ManagementMachineCard(
                                 "确认仅结束本轮",
                                 request(
                                     ManagementQueueAction.END_ROUND_ONLY,
-                                    reason = "管理后台仅结束本轮"
+                                    reason = "管理端仅结束本轮"
                                 )
                             )
                         },
@@ -1341,7 +1343,7 @@ private fun ManagementMachineCard(
                                 "确认移除并开始下一轮",
                                 request(
                                     ManagementQueueAction.REMOVE_CURRENT_ROUND_AND_START_NEXT,
-                                    reason = "管理后台移除本轮登记并开始下一轮"
+                                    reason = "管理端移除本轮登记并开始下一轮"
                                 ),
                                 destructive = true,
                                 icon = OperationIcon.REMOVE_REGISTRATION
@@ -1383,7 +1385,7 @@ private fun ManagementMachineCard(
                     request(
                         ManagementQueueAction.MARK_NO_SHOW,
                         registrations = target.registrations,
-                        reason = "管理后台处理未到场",
+                        reason = "管理端处理未到场",
                         noShowResolution = resolution,
                         startNext = !target.playing
                     ),
@@ -1408,7 +1410,7 @@ private fun ManagementMachineCard(
                     request(
                         ManagementQueueAction.TRANSFER_REGISTRATIONS,
                         registrations = target.registrations,
-                        reason = "管理后台将等待位置转至其他机台",
+                        reason = "管理端将等待位置转至其他机台",
                         targetMachine = destination
                     ),
                     icon = OperationIcon.TRANSFER
@@ -1474,7 +1476,7 @@ private fun ManagementPositionMenu(
                                 "确认撤回",
                                 request(
                                     ManagementQueueAction.RETURN_PLAYING_TO_WAITING_FRONT,
-                                    "管理后台将游玩登记退回队首"
+                                    "管理端将游玩登记退回队首"
                                 ),
                                 icon = OperationIcon.RETURN_TO_WAITING
                             )
@@ -1496,7 +1498,7 @@ private fun ManagementPositionMenu(
                                 "确认并补记轮次",
                                 request(
                                     ManagementQueueAction.ADVANCE_TO_WAITING_POSITION,
-                                    "管理后台推进至指定等待位置"
+                                    "管理端推进至指定等待位置"
                                 ),
                                 icon = OperationIcon.ADVANCE_TO_POSITION
                             )
@@ -1517,7 +1519,7 @@ private fun ManagementPositionMenu(
                                 "确认补入",
                                 request(
                                     ManagementQueueAction.MOVE_WAITING_REGISTRATION_INTO_CURRENT_ROUND,
-                                    "管理后台补入至游玩位置"
+                                    "管理端补入至游玩位置"
                                 ),
                                 icon = OperationIcon.MOVE_INTO_PLAYING
                             )
@@ -1540,7 +1542,7 @@ private fun ManagementPositionMenu(
                                     "确认解除",
                                     request(
                                         ManagementQueueAction.RELEASE_FIXED_PAIR,
-                                        "管理后台解除固定组合"
+                                        "管理端解除固定组合"
                                     ),
                                     icon = OperationIcon.DISSOLVE_PAIR
                                 )
@@ -1580,7 +1582,7 @@ private fun ManagementPositionMenu(
                             "确认移除",
                             request(
                                 ManagementQueueAction.REMOVE_REGISTRATIONS,
-                                "管理后台移除队列位置"
+                                "管理端移除队列位置"
                             ),
                             destructive = true,
                             icon = OperationIcon.REMOVE_REGISTRATION
@@ -2021,7 +2023,7 @@ private fun ManagementRegistrationRow(
                         onTerminalAction(
                             request(
                                 ManagementQueueAction.CHECK_IN,
-                                reason = "管理后台立即签到"
+                                reason = "管理端立即签到"
                             )
                         )
                     },
@@ -2068,7 +2070,7 @@ private fun ManagementRegistrationRow(
                                     onTerminalAction(
                                         request(
                                             ManagementQueueAction.DEFER_ONE_ROUND,
-                                            reason = "管理后台暂缓一轮"
+                                            reason = "管理端暂缓一轮"
                                         )
                                     )
                                 }
@@ -2082,7 +2084,7 @@ private fun ManagementRegistrationRow(
                                     onTerminalAction(
                                         request(
                                             ManagementQueueAction.SKIP_ONE_TURN,
-                                            reason = "管理后台设置轮空一次"
+                                            reason = "管理端设置轮空一次"
                                         )
                                     )
                                 }
@@ -2096,7 +2098,7 @@ private fun ManagementRegistrationRow(
                                     onTerminalAction(
                                         request(
                                             ManagementQueueAction.TEMPORARILY_LEAVE,
-                                            reason = "管理后台设置暂时离开"
+                                            reason = "管理端设置暂时离开"
                                         )
                                     )
                                 }
@@ -2111,7 +2113,7 @@ private fun ManagementRegistrationRow(
                                     onTerminalAction(
                                         request(
                                             ManagementQueueAction.CANCEL_DEFER_ONE_ROUND,
-                                            reason = "管理后台取消暂缓一轮"
+                                            reason = "管理端取消暂缓一轮"
                                         )
                                     )
                                 }
@@ -2126,7 +2128,7 @@ private fun ManagementRegistrationRow(
                                     onTerminalAction(
                                         request(
                                             ManagementQueueAction.CANCEL_SKIP_ONE_TURN,
-                                            reason = "管理后台取消轮空一次"
+                                            reason = "管理端取消轮空一次"
                                         )
                                     )
                                 }
@@ -2141,7 +2143,7 @@ private fun ManagementRegistrationRow(
                                     onTerminalAction(
                                         request(
                                             ManagementQueueAction.CANCEL_TEMPORARY_LEAVE,
-                                            reason = "管理后台取消暂时离开"
+                                            reason = "管理端取消暂时离开"
                                         )
                                     )
                                 }
@@ -2232,9 +2234,9 @@ private fun ManagementRegistrationRow(
                                             ManagementQueueAction.SET_PAIRED_MACHINE_QUEUEING,
                                             alsoQueuesAtPairedMachine = !queuesAtBoth,
                                             reason = if (queuesAtBoth) {
-                                                "管理后台取消系统在两台机台之间的安排"
+                                                "管理端取消系统在两台机台之间的安排"
                                             } else {
-                                                "管理后台允许系统在两台机台之间安排"
+                                                "管理端允许系统在两台机台之间安排"
                                             }
                                         )
                                     )
@@ -2252,7 +2254,7 @@ private fun ManagementRegistrationRow(
                                     "确认移除",
                                     request(
                                         ManagementQueueAction.REMOVE_REGISTRATIONS,
-                                        reason = "管理后台移除登记"
+                                        reason = "管理端移除登记"
                                     ),
                                     destructive = true,
                                     icon = OperationIcon.REMOVE_REGISTRATION
@@ -2302,7 +2304,7 @@ private fun ManagementRegistrationRow(
                                 request(
                                     ManagementQueueAction.TRANSFER_REGISTRATIONS,
                                     targetMachine = target,
-                                    reason = "管理后台将登记转至其他机台"
+                                    reason = "管理端将登记转至其他机台"
                                 ),
                                 icon = OperationIcon.TRANSFER
                             )
@@ -2348,7 +2350,7 @@ private fun ManagementRegistrationRow(
                             request(
                                 ManagementQueueAction.CHANGE_PREFERENCE,
                                 preference = selectedPreference,
-                                reason = "管理后台更改本次游玩偏好"
+                                reason = "管理端更改本次游玩偏好"
                             )
                         )
                     },
@@ -2381,7 +2383,7 @@ private fun ManagementRegistrationRow(
                             request(
                                 ManagementQueueAction.RENAME_REGISTRATION,
                                 displayId = renameDraft.trim(),
-                                reason = "管理后台修改登记名称"
+                                reason = "管理端修改登记名称"
                             )
                         )
                     },
@@ -2416,7 +2418,7 @@ private fun ManagementRegistrationRow(
                         preference = profile.defaultPreference.takeIf {
                             it != "ASK_EVERY_TIME"
                         },
-                        reason = "管理后台关联临时登记与玩家资料"
+                        reason = "管理端关联临时登记与玩家资料"
                     )
                 )
             }
@@ -2443,7 +2445,7 @@ private fun ManagementRegistrationRow(
                             registration.registrationId,
                             friend.registrationId
                         ),
-                        reason = "管理后台组成固定组合"
+                        reason = "管理端组成固定组合"
                     ),
                     icon = OperationIcon.FORM_PAIR
                 )
@@ -2458,7 +2460,7 @@ private fun ManagementRegistrationRow(
                         ManagementQueueAction.CREATE_FIXED_PAIR_WITH_REGISTRATION,
                         friendProfileId = profile.id,
                         preference = preference,
-                        reason = "管理后台创建玩家登记并组成固定组合"
+                        reason = "管理端创建玩家登记并组成固定组合"
                     ),
                     icon = OperationIcon.FORM_PAIR
                 )
@@ -2473,7 +2475,7 @@ private fun ManagementRegistrationRow(
                         ManagementQueueAction.CREATE_FIXED_PAIR_WITH_REGISTRATION,
                         displayId = displayId,
                         preference = preference,
-                        reason = "管理后台创建临时登记并组成固定组合"
+                        reason = "管理端创建临时登记并组成固定组合"
                     ),
                     icon = OperationIcon.FORM_PAIR
                 )
@@ -3084,7 +3086,7 @@ private fun ManagementCapabilitiesPage(
         "编辑所有玩家资料" to capabilities.profileEditAll,
         "删除玩家资料" to capabilities.profileDelete,
         "修改玩家密码" to capabilities.profileResetPassword,
-        "修改由管理后台接管的设置" to capabilities.terminalPolicyEdit,
+        "修改由管理端接管的设置" to capabilities.terminalPolicyEdit,
         "查看操作日志" to capabilities.auditRead
     )
     LazyColumn(
@@ -3100,7 +3102,7 @@ private fun ManagementCapabilitiesPage(
                     Column {
                         Text("管理权限", color = PrimaryText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
-                        Text("绑定后，由管理后台接管的设置只能在管理后台修改；在现场终端调整等待顺序不受影响。", color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+                        Text("绑定后，由管理端接管的设置只能在管理端修改；在现场终端调整等待顺序不受影响。", color = SecondaryText, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -3122,7 +3124,7 @@ private fun ManagementCapabilitiesPage(
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "由管理后台接管的设置",
+                                "由管理端接管的设置",
                                 color = PrimaryText,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
@@ -3130,12 +3132,12 @@ private fun ManagementCapabilitiesPage(
                             Text(
                                 if (terminalPolicy.supported) {
                                     if (terminalPolicy.managementAppBound) {
-                                        "管理后台已接管这些设置"
+                                        "管理端已接管这些设置"
                                     } else {
-                                        "管理后台尚未接管这些设置"
+                                        "管理端尚未接管这些设置"
                                     }
                                 } else {
-                                    "当前终端版本不支持管理后台接管。"
+                                    "当前终端版本不支持管理端接管。"
                                 },
                                 color = SecondaryText,
                                 style = MaterialTheme.typography.bodySmall
@@ -3145,7 +3147,7 @@ private fun ManagementCapabilitiesPage(
                     Spacer(Modifier.height(10.dp))
                     if (!terminalPolicy.supported) {
                         Text(
-                            "请先将现场终端更新到支持管理后台接管的版本。",
+                            "请先将现场终端更新到支持管理端接管的版本。",
                             color = SecondaryText,
                             style = MaterialTheme.typography.bodySmall
                         )

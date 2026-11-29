@@ -34,7 +34,7 @@ class RemoteQueueOperationsTest {
 
         assertTrue(result is ManagementQueueActionDecision.Reject)
         assertEquals(
-            "由管理后台接管的设置已经更新，请刷新管理后台后再操作。",
+            "由管理端接管的设置已经更新，请刷新管理端后再操作。",
             (result as ManagementQueueActionDecision.Reject).detail
         )
         assertTrue(current.queues.values.all { it.allRegistrations.isEmpty() })

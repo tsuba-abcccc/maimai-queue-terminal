@@ -685,18 +685,29 @@ const businessHoursClosingSoon = computed(() => (
   queueClosingSoon(businessHours.value, terminalOnline.value)
 ))
 
+// The day of the last update when the data is stale, as people say it (maintainer, 2026-11-29):
+// 今天、昨天、前天, then the date; the year only when it is not this year.
+function staleDayText(date, now) {
+  const startOfDay = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
+  const days = Math.round((startOfDay(new Date(now)) - startOfDay(date)) / 86400000)
+  if (days === 0) return '今天'
+  if (days === 1) return '昨天'
+  if (days === 2) return '前天'
+  const monthDay = `${date.getMonth() + 1} 月 ${date.getDate()} 日`
+  return date.getFullYear() === new Date(now).getFullYear() ? monthDay : `${date.getFullYear()} 年 ${monthDay}`
+}
+
 const capturedTimeText = computed(() => {
   const date = parseDate(capturedAt.value)
   if (!date) return '--:--'
   if (snapshotStale.value) {
-    return `更新于 ${date.toLocaleString('zh-CN', {
-      month: 'numeric',
-      day: 'numeric',
+    const clock = date.toLocaleTimeString('zh-CN', {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
       hour12: false
-    })}`
+    })
+    return `更新于 ${staleDayText(date, currentTime.value)} ${clock}`
   }
   return date.toLocaleTimeString('zh-CN', {
     hour: '2-digit',
@@ -3168,7 +3179,7 @@ onBeforeUnmount(() => {
             操作日志
           </button>
         </div>
-        <div class="queue-system">
+        <div class="queue-system" :class="{ 'is-stale': snapshotStale }">
           <time :datetime="capturedAt || undefined">{{ capturedTimeText }}</time>
           <div class="queue-system-status">
             <template v-if="availability">
@@ -4990,6 +5001,10 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
   .queue-self-icon { width: 38px; height: 38px; }
   .queue-self-clear { grid-column: 2; justify-self: start; padding: 4px 0; }
   .queue-logs { padding: 15px; }
+  /* Stale data: the warning below says 队列数据已过期, so the top row does not repeat it and
+     leaves the room to the time (maintainer, 2026-11-29: “去掉重复的状态”). */
+  .queue-system.is-stale { grid-template-columns: minmax(0, 1fr) auto; }
+  .queue-system.is-stale .queue-system-status { display: none; }
   .queue-logs-header { align-items: stretch; flex-direction: column; }
   .queue-log-filters button { padding: 0 3px; font-size: 9px; }
   .queue-log-list li { grid-template-columns: 1fr; gap: 7px; }

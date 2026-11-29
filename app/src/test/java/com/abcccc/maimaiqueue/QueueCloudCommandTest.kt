@@ -550,7 +550,7 @@ class QueueCloudCommandTest {
             )
         )
         assertEquals(
-            "现场终端已经解除管理后台接管，请重新绑定后再提交。",
+            "现场终端已经解除管理端接管，请重新绑定后再提交。",
             command.rejectionDetail(
                 currentQueueId = "00000000-0000-0000-0000-000000000001",
                 settings = current.copy(managementAppBound = false),
@@ -566,7 +566,7 @@ class QueueCloudCommandTest {
             )
         )
         assertEquals(
-            "登记排队状态已经更新，请管理后台刷新后重试。",
+            "登记排队状态已经更新，请管理端刷新后重试。",
             command.rejectionDetail(
                 currentQueueId = "00000000-0000-0000-0000-000000000001",
                 settings = current,
@@ -716,7 +716,7 @@ class QueueCloudCommandTest {
             "registration_open": false,
             "expected_registration_ids": ["${"a".repeat(24)}"],
             "confirm_clear_queue": true,
-            "reason": "管理后台关闭登记"
+            "reason": "管理端关闭登记"
           }
         }
         """.trimIndent()
@@ -763,7 +763,7 @@ class QueueCloudCommandTest {
                 }
               }
             },
-            "reason": "管理后台更新终端设置"
+            "reason": "管理端更新终端设置"
           }
         }
         """.trimIndent()
@@ -786,7 +786,7 @@ class QueueCloudCommandTest {
             "operational": false,
             "stop_reason": "OTHER",
             "stop_reason_detail": "临时检修",
-            "reason": "管理后台停止机台"
+            "reason": "管理端停止机台"
           }
         }
         """.trimIndent()

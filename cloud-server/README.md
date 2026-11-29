@@ -10,14 +10,14 @@
 - 终端可以独立关闭“QQ Bot 联动”；关闭时 Bot 接口停止服务，待执行命令失效，关闭期间不积压通知。
 - 终端可以独立关闭“允许线上登记”；关闭后只拒绝新建线上登记，队列查询、通知、资料同步和已有登记管理保持可用。
 - `GET /api/queue-status` 与 `GET /api/queue-logs` 是公开接口。只有玩家选择“允许网站显示”后，队列状态才为其当前有效登记返回 QQ；性别、资料 UUID、完整资料库和私有命令不会公开。
-- Bot、终端和管理后台私有接口分别使用独立令牌，不能在网页前端暴露。
+- Bot、终端和管理端私有接口分别使用独立令牌，不能在网页前端暴露。
 
 ## 环境变量
 
 ```dotenv
 QUEUE_SYNC_TOKEN=<终端写入令牌，至少 32 个 UTF-8 字节的随机值>
 QUEUE_BOT_TOKEN=<Koishi Bot 令牌，至少 32 个 UTF-8 字节且与终端令牌不同>
-QUEUE_MANAGEMENT_TOKEN=<管理后台令牌，至少 32 个 UTF-8 字节且与前两者不同>
+QUEUE_MANAGEMENT_TOKEN=<管理端令牌，至少 32 个 UTF-8 字节且与前两者不同>
 QUEUE_PROFILE_SCOPE_ID=maimai-q-main
 QUEUE_DEVICE_ID=
 QUEUE_PRIMARY_DEVICE_ID=
@@ -60,7 +60,7 @@ QUEUE_LATEST_WEBSITE_VERSION=1.0.0
 QUEUE_LATEST_BOT_VERSION=0.4.0
 ```
 
-版本信息（`GET /api/versions`，网页端“机厅与系统”、管理后台和现场终端都读它）：`QUEUE_SITE_ROOT` 是网页目录，服务端从其中的 `queue-client-version.json` 读取已部署的网页端版本；`QUEUE_TERMINAL_UPDATE_MANIFEST` 是现场终端更新清单，从中读取机厅可提供的终端版本；两者缺失时对应版本显示为未知。`QUEUE_MOBILE_UPDATE_MANIFEST` 是移动端（玩家应用）的更新清单，格式与终端的相同；缺失时版本信息中移动端显示“暂时不可用”和“这个机厅尚未提供移动端安装包。”。`QUEUE_RELEASE_REPOSITORY` 是查询项目最新发布的 GitHub 仓库（用自己分支部署时改成自己的），服务端默认每 6 小时（`QUEUE_RELEASE_CHECK_INTERVAL_SECONDS`，最少 600）询问一次 GitHub Releases 接口，查询失败时 10 分钟后再试，并保留上次成功的结果；机厅部署的版本比上次读到的发布更新时，下一次请求就再问（两次至少相隔 1 分钟），所以先部署、后发布时，发布后再打开“版本信息”就会显示“已是最新版本”；`QUEUE_RELEASE_CHECK=off` 可关闭查询。现场终端不需要访问 GitHub。`QUEUE_BOT_AVAILABLE` 在 QQ Bot 重构完成前保持 `false`，版本信息中 QQ Bot 显示“暂时不可用”。Docker 部署时，网页目录和更新清单需要挂载进容器并相应设置这两个路径。
+版本信息（`GET /api/versions`，网页端“机厅与系统”、管理端和现场终端都读它）：`QUEUE_SITE_ROOT` 是网页目录，服务端从其中的 `queue-client-version.json` 读取已部署的网页端版本；`QUEUE_TERMINAL_UPDATE_MANIFEST` 是现场终端更新清单，从中读取机厅可提供的终端版本；两者缺失时对应版本显示为未知。`QUEUE_MOBILE_UPDATE_MANIFEST` 是移动端（玩家应用）的更新清单，格式与终端的相同；缺失时版本信息中移动端显示“暂时不可用”和“这个机厅尚未提供移动端安装包。”。`QUEUE_RELEASE_REPOSITORY` 是查询项目最新发布的 GitHub 仓库（用自己分支部署时改成自己的），服务端默认每 6 小时（`QUEUE_RELEASE_CHECK_INTERVAL_SECONDS`，最少 600）询问一次 GitHub Releases 接口，查询失败时 10 分钟后再试，并保留上次成功的结果；机厅部署的版本比上次读到的发布更新时，下一次请求就再问（两次至少相隔 1 分钟），所以先部署、后发布时，发布后再打开“版本信息”就会显示“已是最新版本”；`QUEUE_RELEASE_CHECK=off` 可关闭查询。现场终端不需要访问 GitHub。`QUEUE_BOT_AVAILABLE` 在 QQ Bot 重构完成前保持 `false`，版本信息中 QQ Bot 显示“暂时不可用”。Docker 部署时，网页目录和更新清单需要挂载进容器并相应设置这两个路径。
 
 `QUEUE_PROFILE_SCOPE_ID` 表示同一机厅共享的玩家资料库。主备终端使用相同值即可读取同一份云端资料；同 UUID 通过递增的资料版本合并，终端仍负责拒绝昵称、QQ 和当前队列冲突。
 
@@ -165,7 +165,7 @@ POST  /api/queue-bot/identity
 GET   /api/queue-bot/commands/<command_id>
 ```
 
-管理后台接口，使用独立的 `QUEUE_MANAGEMENT_TOKEN`，请求统一带有 `Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>`：
+管理端接口，使用独立的 `QUEUE_MANAGEMENT_TOKEN`，请求统一带有 `Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>`：
 
 ```text
 GET   /api/queue-management/overview
@@ -183,7 +183,7 @@ PATCH /api/queue-management/machine-status
 GET   /api/queue-management/logs
 ```
 
-管理命令只进入待执行命令表，不直接改写 `queue_snapshot`。现场终端会复核队列批次、登记上下文、机台稳定身份和配置修订号；过期或冲突请求返回拒绝结果。设置接口覆盖登记排队状态、营业时间、机台分组与完整配置、机台停止状态和已经开放的终端策略。同步总开关、同步模式、服务地址和终端令牌仍由现场终端维护，不通过管理 API 迁移。`/api/queue-management/overview` 和 `/logs` 返回完整私有数据，只能从受控管理 App 调用。
+管理命令只进入待执行命令表，不直接改写 `queue_snapshot`。现场终端会复核队列批次、登记上下文、机台稳定身份和配置修订号；过期或冲突请求返回拒绝结果。设置接口覆盖登记排队状态、营业时间、机台分组与完整配置、机台停止状态和已经开放的终端策略。同步总开关、同步模式、服务地址和终端令牌仍由现场终端维护，不通过管理 API 迁移。`/api/queue-management/overview` 和 `/logs` 返回完整私有数据，只能从受控管理端调用。
 
 当公开快照中的 `onebot_sync_enabled` 为 `false` 时，上述所有 Bot 接口返回 `503 QQ Bot 联动已关闭`。服务器保留玩家资料，但会拒绝待执行命令、清除当前通知收件关系，并且不会在重新开启后补发关闭期间的事件。
 
@@ -264,7 +264,7 @@ Windows PowerShell 激活命令为 `.venv\Scripts\Activate.ps1`。
 
 ## Docker 部署
 
-1. 复制 `.env.example` 为 `.env`，分别生成终端、Bot 和管理后台令牌。
+1. 复制 `.env.example` 为 `.env`，分别生成终端、Bot 和管理端令牌。
 2. 设置稳定的 `QUEUE_PROFILE_SCOPE_ID`；默认 `/app/data/player-avatars` 会与 SQLite 共用 `queue-status-data` 持久卷。
 3. 运行 `docker compose up -d --build`，确认镜像已经安装 Pillow。
 4. 将 `nginx-location.conf.example` 中的 location 加入自己的 HTTPS 站点。
@@ -281,13 +281,13 @@ Windows PowerShell 激活命令为 `.venv\Scripts\Activate.ps1`。
 
 服务单元使用 `UMask=0077`，确保以后创建的 SQLite 数据库、WAL 和 SHM 文件不会被其他本机用户读取。调整既有文件权限后应重启服务，并确认 `ls -la /var/lib/maimai-queue-status` 中目录为 `drwx------`、文件为 `-rw-------`。
 
-不要提交 `.env`、生产数据库或任何令牌。`QUEUE_BOT_TOKEN` 只应存在于 Koishi 服务端配置中；`QUEUE_MANAGEMENT_TOKEN` 只应存在于管理 App 的受控配置或管理员输入中，不能发送到群聊、浏览器或公开仓库。
+不要提交 `.env`、生产数据库或任何令牌。`QUEUE_BOT_TOKEN` 只应存在于 Koishi 服务端配置中；`QUEUE_MANAGEMENT_TOKEN` 只应存在于管理端的受控配置或管理员输入中，不能发送到群聊、浏览器或公开仓库。
 
 ## 已有服务器升级与首次联调
 
 从 1.0.2 起，已有服务器的升级用发布包和部署脚本完成，见 [发布与部署](../docs/deploy.md)：自动备份、换服务端、换网页端、放终端更新，失败自动退回。下面的手工步骤留作首次联调和排查时参考。
 
-不要在旧后端上直接启用 Koishi 插件或管理 App。Bot 需要新版 `app.py`、独立的 Bot 令牌和 Nginx 的 `/api/queue-bot/` 路由同时生效；管理 App 还需要 `/api/queue-management/` 路由和独立管理令牌；只更新其中一项仍然无法使用。
+不要在旧后端上直接启用 Koishi 插件或管理端。Bot 需要新版 `app.py`、独立的 Bot 令牌和 Nginx 的 `/api/queue-bot/` 路由同时生效；管理端还需要 `/api/queue-management/` 路由和独立管理令牌；只更新其中一项仍然无法使用。
 
 ### 1. 升级后端
 
@@ -347,7 +347,7 @@ curl -i https://example.com/api/queue-mobile/sessions/invalid-token
 curl -i 'https://example.com/api/queue-bot/events?after=0&limit=1'
 ```
 
-第一条应返回 `200`。第二条故意不带管理令牌，应返回 `401` 和“管理后台认证失败，请核对管理令牌”；带正确管理令牌时应返回 `200` 或现场终端尚未上传新版快照时的明确状态。第三条未登录上传头像应返回 JSON `401`；第四条不存在的头像应返回 JSON `404`。随后线上登记测试 QQ 不存在时通常返回 `404 PROFILE_NOT_FOUND`，移动登记无效令牌返回 JSON `404`，无令牌访问 Bot 路由返回 `401` 和“Bot 认证失败”。其他结果的含义如下：
+第一条应返回 `200`。第二条故意不带管理令牌，应返回 `401` 和“管理端认证失败，请核对管理令牌”；带正确管理令牌时应返回 `200` 或现场终端尚未上传新版快照时的明确状态。第三条未登录上传头像应返回 JSON `401`；第四条不存在的头像应返回 JSON `404`。随后线上登记测试 QQ 不存在时通常返回 `404 PROFILE_NOT_FOUND`，移动登记无效令牌返回 JSON `404`，无令牌访问 Bot 路由返回 `401` 和“Bot 认证失败”。其他结果的含义如下：
 
 - `404 接口不存在`：新版 `app.py` 或 Nginx 的 `/api/queue-bot/` 路由尚未部署。
 - `503 服务器鉴权配置无效`：Bot 令牌缺失、少于 32 字节，或与终端令牌相同。

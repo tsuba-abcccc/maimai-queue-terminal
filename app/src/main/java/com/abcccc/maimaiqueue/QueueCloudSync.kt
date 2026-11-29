@@ -187,15 +187,15 @@ internal fun TerminalSettingsUpdateCommand.rejectionDetail(
     registrationOpen: Boolean
 ): String? = when {
     queueId != currentQueueId -> "现场已开始新的队列，请刷新后重试。"
-    !settings.managementAppBound -> "现场终端已经解除管理后台接管，请重新绑定后再提交。"
+    !settings.managementAppBound -> "现场终端已经解除管理端接管，请重新绑定后再提交。"
     expectedPolicyRevision != settings.managementPolicyRevision ->
-        "由管理后台接管的设置已经更新，请管理后台刷新后重试。"
+        "由管理端接管的设置已经更新，请管理端刷新后重试。"
     expectedSettingsRevision != settings.managementSettingsRevision ->
         "终端设置已经更新，请刷新后重试。"
     nextSettingsRevision != expectedSettingsRevision + 1L -> "终端设置版本无效，未应用这次修改。"
     expectedMachineConfigurationRevision != settings.machineConfigurationRevision ->
-        "现场机台配置已经更新，请管理后台刷新后重试。"
-    expectedRegistrationOpen != registrationOpen -> "登记排队状态已经更新，请管理后台刷新后重试。"
+        "现场机台配置已经更新，请管理端刷新后重试。"
+    expectedRegistrationOpen != registrationOpen -> "登记排队状态已经更新，请管理端刷新后重试。"
     else -> null
 }
 

@@ -1000,6 +1000,24 @@ internal fun renameMachineGroup(
     return normalized.copy(machineGroups = updatedGroups)
 }
 
+/**
+ * Corrects a typed server address when it is saved, never while typing (maintainer, 2026-11-29):
+ * a full-width colon becomes a half-width one, http:// becomes https://, a missing scheme gets
+ * https://, and http// or https// with the colon left out gets it back. What comes out is then
+ * checked as before ([normalizeQueueSyncEndpoint] for the terminal).
+ */
+internal fun correctServerAddressInput(value: String): String {
+    val text = value.trim().replace('：', ':')
+    return when {
+        text.isEmpty() -> text
+        text.startsWith("http://", ignoreCase = true) -> "https://" + text.substring("http://".length)
+        Regex("^https?//", RegexOption.IGNORE_CASE).containsMatchIn(text) ->
+            "https://" + text.substringAfter("//")
+        Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(text) -> text
+        else -> "https://$text"
+    }
+}
+
 internal fun normalizeQueueSyncEndpoint(value: String): String? {
     val raw = value.trim()
     if (raw.isEmpty() || raw.length > MAX_QUEUE_SYNC_ENDPOINT_CHARACTERS) return null

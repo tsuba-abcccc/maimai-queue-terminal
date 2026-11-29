@@ -232,7 +232,7 @@ internal fun decideRemoteQueueOperation(
         command.operation == RemoteQueueOperation.CREATE_REGISTRATION &&
         command.commandId in appliedRegistrationCommandIds
     ) {
-        return already("管理后台的这项创建登记操作已经由现场终端执行，不会重复处理。")
+        return already("管理端的这项创建登记操作已经由现场终端执行，不会重复处理。")
     }
     if (
         command.operation == RemoteQueueOperation.JOIN_QUEUE ||
@@ -261,7 +261,7 @@ internal fun decideRemoteQueueOperation(
                 }
             return already(
                 if (command.operation == RemoteQueueOperation.CREATE_REGISTRATION) {
-                    "管理后台创建的登记已经在队列中。"
+                    "管理端创建的登记已经在队列中。"
                 } else {
                     "线上登记已经加入等待顺序。请在创建登记后的 30 分钟内到现场终端完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。"
                 },
@@ -272,7 +272,7 @@ internal fun decideRemoteQueueOperation(
 
     if (command.operation == RemoteQueueOperation.CREATE_REGISTRATION) {
         if (command.source != RemoteQueueOperationSource.MANAGEMENT_APP) {
-            return reject("只有管理后台可以创建登记。")
+            return reject("只有管理端可以创建登记。")
         }
         val profile = state.playerProfiles.firstOrNull { it.id == command.profileId }
             ?: return reject("玩家资料已不存在。")
@@ -374,7 +374,7 @@ internal fun decideRemoteQueueOperation(
                 nextRegistrationKey = state.nextRegistrationKey + 1
             ),
             detail = buildString {
-                append("管理后台已在 ${state.machineLabel(machineId)} 创建登记。")
+                append("管理端已在 ${state.machineLabel(machineId)} 创建登记。")
                 if (singlePlayerMachine) append("这台机台仅能容纳一人游玩，本次已使用“单人游玩”。")
                 if (holdingMachineId != machineId) {
                     append(
@@ -427,7 +427,7 @@ internal fun decideRemoteQueueOperation(
 
     if (command.operation == RemoteQueueOperation.REORDER_QUEUE) {
         if (command.source != RemoteQueueOperationSource.MANAGEMENT_APP) {
-            return reject("只有管理后台可以调整等待顺序。")
+            return reject("只有管理端可以调整等待顺序。")
         }
         val machineId = command.machineId ?: return reject("没有指定要调整的机台。")
         val queue = state.queues[machineId] ?: return reject("目标机台不存在。")
@@ -477,7 +477,7 @@ internal fun decideRemoteQueueOperation(
                 pairedMachineOrders = execution.state.pairedMachineOrders,
                 pairedArrangements = execution.state.pairedArrangements
             ),
-            detail = "管理后台已调整 ${state.machineLabel(machineId)} 的等待顺序。",
+            detail = "管理端已调整 ${state.machineLabel(machineId)} 的等待顺序。",
             changedMachineIds = setOf(machineId),
             action = queueAction
         )
@@ -959,7 +959,7 @@ internal fun decideRemoteQueueOperation(
 
     if (command.operation == RemoteQueueOperation.CHECK_IN) {
         if (command.source != RemoteQueueOperationSource.MANAGEMENT_APP) {
-            return reject("只有管理后台可以立即完成线上登记签到。")
+            return reject("只有管理端可以立即完成线上登记签到。")
         }
         if (command.expectedPosition != RemoteRegistrationPosition.WAITING) {
             return reject("只有等待顺序中的线上登记可以立即签到。")
@@ -991,7 +991,7 @@ internal fun decideRemoteQueueOperation(
                 pairedMachineOrders = execution.state.pairedMachineOrders,
                 pairedArrangements = execution.state.pairedArrangements
             ),
-            detail = "管理后台已为这份线上登记完成签到。",
+            detail = "管理端已为这份线上登记完成签到。",
             changedMachineIds = setOf(actualMachineId),
             action = queueAction
         )
@@ -1369,8 +1369,8 @@ internal fun decideRemoteQueueOperation(
             }
         }
         RemoteQueueOperation.CHECK_IN -> "管理员已立即完成现场签到。"
-        RemoteQueueOperation.CREATE_REGISTRATION -> "管理后台已创建登记。"
-        RemoteQueueOperation.REORDER_QUEUE -> "管理后台已调整等待顺序。"
+        RemoteQueueOperation.CREATE_REGISTRATION -> "管理端已创建登记。"
+        RemoteQueueOperation.REORDER_QUEUE -> "管理端已调整等待顺序。"
         else -> "队列操作已完成。"
     }
     // The player's answer to the passing tick box is remembered by their profile.
