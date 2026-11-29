@@ -4,7 +4,7 @@
 //   node public-site/scripts/export-player-client-fixtures.mjs          writes the fixtures
 //   node public-site/scripts/export-player-client-fixtures.mjs --check  fails when they are stale
 //
-// The fixtures are player-client/src/test/resources/web-parity-fixtures.json, which the Kotlin
+// The fixtures are android/player-client/src/test/resources/web-parity-fixtures.json, which the Kotlin
 // test WebParityTest reads, and queue-page-fixtures.json beside it (the queue page: snapshots
 // of scripts/queue-page-scenarios.mjs as queueSnapshot.js reads them), which
 // QueuePageParityTest reads. Whoever changes one of the modules listed in SOURCES changes the
@@ -24,8 +24,8 @@ process.env.TZ = 'Asia/Shanghai'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const queueDirectory = resolve(here, '../src/queue')
-const fixturesPath = resolve(here, '../../player-client/src/test/resources/web-parity-fixtures.json')
-const queuePageFixturesPath = resolve(here, '../../player-client/src/test/resources/queue-page-fixtures.json')
+const fixturesPath = resolve(here, '../../android/player-client/src/test/resources/web-parity-fixtures.json')
+const queuePageFixturesPath = resolve(here, '../../android/player-client/src/test/resources/queue-page-fixtures.json')
 const SOURCES = [
   'waitEstimateCopy.js',
   'pairedQueueCopy.js',

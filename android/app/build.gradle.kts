@@ -144,21 +144,21 @@ androidComponents {
 tasks.register<Copy>("packageLocalDebugApk") {
     dependsOn("assembleLocalDebug")
     from(layout.buildDirectory.file("outputs/apk/local/debug/app-local-debug.apk"))
-    into(rootProject.layout.projectDirectory.dir("output/apk"))
+    into(rootProject.layout.projectDirectory.dir("../output/apk"))
     rename("app-local-debug\\.apk", "maimai-Q-$localAppVersionName-local.apk")
 }
 
 tasks.register<Copy>("packageTerminalDebugApk") {
     dependsOn("assembleTerminalDebug")
     from(layout.buildDirectory.file("outputs/apk/terminal/debug/app-terminal-debug.apk"))
-    into(rootProject.layout.projectDirectory.dir("output/apk"))
+    into(rootProject.layout.projectDirectory.dir("../output/apk"))
     rename("app-terminal-debug\\.apk", "maimai-Q-$terminalAppVersionName-terminal.apk")
 }
 
 tasks.register<Copy>("packageManagementDebugApk") {
     dependsOn("assembleManagementDebug")
     from(layout.buildDirectory.file("outputs/apk/management/debug/app-management-debug.apk"))
-    into(rootProject.layout.projectDirectory.dir("output/apk"))
+    into(rootProject.layout.projectDirectory.dir("../output/apk"))
     rename("app-management-debug\\.apk", "maimai-Q-$managementAppVersionName-management.apk")
 }
 

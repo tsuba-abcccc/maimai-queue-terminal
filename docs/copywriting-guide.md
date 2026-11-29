@@ -235,7 +235,7 @@
 
 ## 修改文案时要同步的地方
 
-- 断言了文字的测试：`cloud-server/test_app.py`、`app/src/test/`、`koishi-bot/` 的测试。
+- 断言了文字的测试：`cloud-server/test_app.py`、`android/app/src/test/`、`android/player-client/src/test/`、`koishi-bot/` 的测试。
 - `docs/cloud-queue-sync.md`：其中逐字引用了服务端的提示文字。
 - 同一句话在其他部分的副本。
 

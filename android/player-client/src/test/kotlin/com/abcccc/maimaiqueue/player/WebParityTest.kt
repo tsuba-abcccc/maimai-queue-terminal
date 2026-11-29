@@ -33,7 +33,7 @@ class WebParityTest {
 
     @Test
     fun fixturesWereWrittenFromTheWebsitesCurrentModules() {
-        val directory = File("../public-site/src/queue")
+        val directory = File("../../public-site/src/queue")
         // A checkout without the website cannot tell; the other tests still run.
         if (!directory.isDirectory) return
         val sources = fixtures.getJSONObject("sources")

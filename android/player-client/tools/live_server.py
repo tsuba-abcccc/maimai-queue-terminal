@@ -1,9 +1,9 @@
 """Runs the project's server code on a local port with one bound player and one registration,
 for checking the player app's client against the real server (LiveServerTest).
 
-    <python with the server's requirements> player-client/tools/live_server.py 18765
+    <python with the server's requirements> android/player-client/tools/live_server.py 18765
 
-then, in another shell:
+then, in another shell, in android/:
 
     MAIMAI_Q_LIVE_ORIGIN=http://127.0.0.1:18765 sh ./gradlew :player-client:cleanTest :player-client:test
 
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 18765
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "cloud-server"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "cloud-server"))
 
 import test_app  # noqa: E402
 

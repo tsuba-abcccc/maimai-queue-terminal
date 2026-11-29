@@ -67,8 +67,8 @@ build)
 
   echo "== 2/6 测试"
   if [ -z "$skip_tests" ]; then
-    sh ./gradlew "${gradle_flags[@]}" :queue-core:test :app:testLocalDebugUnitTest \
-      :app:testTerminalDebugUnitTest :app:testManagementDebugUnitTest
+    (cd android && sh ./gradlew "${gradle_flags[@]}" :queue-core:test :ui-common:testDebugUnitTest \
+      :app:testLocalDebugUnitTest :app:testTerminalDebugUnitTest :app:testManagementDebugUnitTest)
     server_python="python3"; [ -x cloud-server/.venv/bin/python ] && server_python="$root/cloud-server/.venv/bin/python"
     (cd cloud-server && "$server_python" -m unittest -q 2>&1 | tail -3)
     echo "测试通过。"
@@ -80,9 +80,9 @@ build)
   mkdir -p "$out/unsigned"
   for flavor in local terminal management; do
     task="assemble$(tr '[:lower:]' '[:upper:]' <<< "${flavor:0:1}")${flavor:1}Release"
-    sh ./gradlew "${gradle_flags[@]}" ":app:$task"   # one variant per run: all at once runs out of memory
+    (cd android && sh ./gradlew "${gradle_flags[@]}" ":app:$task")   # one variant per run: all at once runs out of memory
     build_var="build_$flavor"
-    cp "app/build/outputs/apk/$flavor/release/app-$flavor-release-unsigned.apk" \
+    cp "android/app/build/outputs/apk/$flavor/release/app-$flavor-release-unsigned.apk" \
       "$out/unsigned/maimai-Q-$version-${!build_var}-$flavor-unsigned.apk"
   done
   for flavor in local terminal management; do
@@ -117,7 +117,7 @@ build)
   echo "签名、对齐和证书指纹都已核对。"
 
   echo "== 5/6 更新清单和发布包"
-  python3 scripts/terminal_update_manifest.py "$out/maimai-Q-$version-$build_terminal-terminal.apk" "v$version" \
+  python3 deploy/terminal_update_manifest.py "$out/maimai-Q-$version-$build_terminal-terminal.apk" "v$version" \
     --aapt "$bt/aapt" --apksigner "$bt/apksigner" --certificate "$EXPECTED_CERTIFICATE" > "$out/terminal-update.json"
   $tool package "$version" --out "$out" --commit "$commit" --certificate "$EXPECTED_CERTIFICATE"
   rm -rf "$out/unsigned"

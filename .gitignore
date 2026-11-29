@@ -1,11 +1,12 @@
 *.iml
 .gradle
-/local.properties
+/android/local.properties
 /.agents/
 /.codex/
 /.codex-tmp/
 /.idea/
-/.kotlin/
+/android/.idea/
+/android/.kotlin/
 /tmp/
 /koishi-bot/node_modules/
 /koishi-bot/lib/
@@ -13,12 +14,13 @@
 /koishi-bot/*.tgz
 /koishi-bot/package-lock.json
 .DS_Store
-/build
-/queue-core/build/
-/player-client/build/
-/player-app/build/
-/ui-common/build/
-/captures
+# Android build output (each module's build/ folder; app/ has its own .gitignore too)
+/android/build/
+/android/queue-core/build/
+/android/ui-common/build/
+/android/player-client/build/
+/android/player-app/build/
+/android/captures
 .externalNativeBuild
 .cxx
 # Signing material and secrets live in ~/Developer/maimai-q-signing, never in the repository.

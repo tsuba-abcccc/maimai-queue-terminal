@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GRADLE = ROOT / "app" / "build.gradle.kts"
+GRADLE = ROOT / "android" / "app" / "build.gradle.kts"
 SERVER = ROOT / "cloud-server" / "app.py"
 SITE_PACKAGE = ROOT / "public-site" / "package.json"
 SITE_VERSION = ROOT / "public-site" / "public" / "queue-client-version.json"
@@ -42,7 +42,7 @@ def gradle_values():
     names = {f: re.search(r'^val {}AppVersionName = "([^"]*)"'.format(f), text, re.M) for f in FLAVORS}
     codes = {f: re.search(r"^val {}VersionCode = (\d+)".format(f), text, re.M) for f in FLAVORS}
     if not all(names.values()) or not all(codes.values()):
-        raise Stop("在 app/build.gradle.kts 里找不到版本号的写法。")
+        raise Stop("在 android/app/build.gradle.kts 里找不到版本号的写法。")
     return ({f: m.group(1) for f, m in names.items()}, {f: int(m.group(1)) for f, m in codes.items()})
 
 
@@ -62,9 +62,9 @@ def all_versions():
     names, _ = gradle_values()
     package_version, file_version = site_versions()
     return {
-        "本地版（app/build.gradle.kts）": names["local"],
-        "现场终端（app/build.gradle.kts）": names["terminal"],
-        "管理端（app/build.gradle.kts）": names["management"],
+        "本地版（android/app/build.gradle.kts）": names["local"],
+        "现场终端（android/app/build.gradle.kts）": names["terminal"],
+        "管理端（android/app/build.gradle.kts）": names["management"],
         "服务端（cloud-server/app.py 的 SERVER_VERSION）": server_version(),
         "网页端（public-site/package.json）": package_version,
         "网页端（public-site/public/queue-client-version.json）": file_version,

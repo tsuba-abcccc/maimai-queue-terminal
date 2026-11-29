@@ -184,9 +184,11 @@ plugins:
 
 ### 6. 构建和配置现场终端
 
-公开下载的 APK 不应内置任何机厅令牌。管理员可以构建未预置令牌的联网终端包，或构建纯本地版：
+公开下载的 APK 不应内置任何机厅令牌。管理员可以构建未预置令牌的联网终端包，或构建纯本地版。安卓工程在仓库的 `android/` 文件夹里，以下命令都在 `android/` 中运行：
 
 ```powershell
+cd android
+
 # 纯本地公开版，不申请联网权限
 .\gradlew.bat :app:assembleLocalRelease
 
