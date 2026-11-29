@@ -45,6 +45,9 @@ object AppUpdater {
     var progress by mutableStateOf<Int?>(null)
         private set
 
+    /** When the last check without words started (see [checkQuietly]). */
+    private var quietCheckedAt = 0L
+
     /** Starts afresh for another venue; keeps everything while it stays the same. */
     fun bind(venueOrigin: String) {
         if (origin == venueOrigin || busy) return
@@ -53,6 +56,32 @@ object AppUpdater {
         apk = null
         status = ""
         progress = null
+        quietCheckedAt = 0L
+    }
+
+    /**
+     * On opening the app (design 4.8): a check without words, at most every few hours (internal
+     * rule), so that 应用详情 on P1 shows the blue dot; no window, and nothing when it fails. A
+     * newer package shows on P8 as if 检查更新 had found it.
+     */
+    fun checkQuietly(api: PlayerApi) {
+        if (origin == null || busy || update != null) return
+        val now = System.currentTimeMillis()
+        if (quietCheckedAt != 0L && now - quietCheckedAt < QUIET_CHECK_INTERVAL_MS) return
+        quietCheckedAt = now
+        scope.launch {
+            val found = try {
+                withContext(Dispatchers.IO) { api.checkMobileUpdate(BuildConfig.VERSION_CODE.toLong()) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+            if (found != null && update == null && !busy) {
+                update = found
+                status = "发现新版本 ${found.versionName}。"
+            }
+        }
     }
 
     val action: String
@@ -171,4 +200,5 @@ object AppUpdater {
     }
 
     private const val MAX_PACKAGE_BYTES = 256L * 1024 * 1024
+    private const val QUIET_CHECK_INTERVAL_MS = 6 * 60 * 60_000L
 }

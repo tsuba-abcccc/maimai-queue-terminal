@@ -65,6 +65,11 @@ import com.abcccc.maimaiqueue.player.app.ui.ScanJoinScreen
 import com.abcccc.maimaiqueue.player.app.ui.ScanSheetCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.ScanSheetView
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
+import com.abcccc.maimaiqueue.OperationIcon
+import com.abcccc.maimaiqueue.player.QueueActionMode
+import com.abcccc.maimaiqueue.player.app.ui.ownActionUnavailableReason
+import com.abcccc.maimaiqueue.player.app.reminders.NotificationTap
+import com.abcccc.maimaiqueue.player.app.reminders.NotificationTaps
 import com.abcccc.maimaiqueue.player.app.reminders.ReminderService
 import com.abcccc.maimaiqueue.player.app.ui.AppState
 import com.abcccc.maimaiqueue.player.app.ui.AppTab
@@ -96,6 +101,9 @@ import kotlinx.coroutines.launch
 /** How much smaller the phone's text is than the terminal's sizes (maintainer, 2026-11-29). */
 const val PHONE_TEXT_SCALE = 0.92f
 
+/** How long a notification button's sheet waits for the queue to show the player's registration. */
+private const val NOTIFICATION_ACTION_WAIT_MS = 15_000L
+
 /** The app's only activity: the pages of design 二, the four tabs, and the sheets over them. */
 class MainActivity : ComponentActivity() {
     /**
@@ -104,14 +112,20 @@ class MainActivity : ComponentActivity() {
      */
     private val debugScannedText = mutableStateOf<String?>(null)
 
+    /** A tap in the notification bar (design 4.4), handed to [AppState.openFromNotification]. */
+    private val notificationTap = mutableStateOf<NotificationTap?>(null)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (BuildConfig.DEBUG) intent.getStringExtra(DEBUG_SCANNED_TEXT)?.let { debugScannedText.value = it }
+        NotificationTaps.read(intent)?.let { notificationTap.value = it }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (BuildConfig.DEBUG) intent?.getStringExtra(DEBUG_SCANNED_TEXT)?.let { debugScannedText.value = it }
+        // Not again when the activity is only recreated (a rotation, a return after the system closed it).
+        if (savedInstanceState == null) NotificationTaps.read(intent)?.let { notificationTap.value = it }
         enableEdgeToEdge()
         setContent {
             // Always light (design 1.1): colours carry states and have no dark version yet.
@@ -131,6 +145,13 @@ class MainActivity : ComponentActivity() {
                             debugScannedText.value = null
                             if (state.screen !is Screen.Scan) state.screen = Screen.Scan(state.screen)
                             state.handleScannedText(scanned)
+                        }
+                    }
+                    val tap = notificationTap.value
+                    LaunchedEffect(tap) {
+                        if (tap != null) {
+                            notificationTap.value = null
+                            state.openFromNotification(tap.action)
                         }
                     }
                     PlayerApp(state)
@@ -439,6 +460,9 @@ private fun MainTabs(state: AppState) {
     LaunchedEffect(repository, lifecycle) {
         repository ?: return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // A newer app shows as a blue dot on 应用详情 (design 4.8), without a window.
+            state.venue?.origin?.let(AppUpdater::bind)
+            state.api()?.let(AppUpdater::checkQuietly)
             launch {
                 while (true) {
                     nowMillis = System.currentTimeMillis()
@@ -525,6 +549,29 @@ private fun MainTabs(state: AppState) {
                                 QueueView(data, nowMillis, state.signedIn, state.venue?.name.orEmpty(), data.newRegistrationWaits)
                             }
                             val own = state.ownActions
+                            // The notification's second button (design 4.4): 延后这份登记 opens its
+                            // choices as the round button does; for the cancels, which the round
+                            // button sends at once, the registration's menu opens instead, so that
+                            // nothing is sent before the player taps it in the app.
+                            val ownId = view.resolution.location?.registration?.registrationId
+                            LaunchedEffect(state.notificationAction, ownId) {
+                                val action = state.notificationAction ?: return@LaunchedEffect
+                                if (ownId == null) {
+                                    // Not shown yet (the first reading after opening), or ended meanwhile.
+                                    delay(NOTIFICATION_ACTION_WAIT_MS)
+                                    state.notificationAction = null
+                                    return@LaunchedEffect
+                                }
+                                state.notificationAction = null
+                                if (own.running) return@LaunchedEffect
+                                detailSheet = null
+                                if (action == QueueActionMode.POSTPONE) {
+                                    val why = ownActionUnavailableReason(view, action)
+                                    if (why.isEmpty()) own.open(action, view) else own.explain("延后这份登记", why, OperationIcon.POSTPONE)
+                                } else {
+                                    own.sheet = OwnSheet.Menu
+                                }
+                            }
                             QueueStatusTab(
                                 view = view,
                                 onSignIn = { state.screen = Screen.Login },

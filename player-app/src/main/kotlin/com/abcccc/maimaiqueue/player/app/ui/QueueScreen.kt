@@ -288,30 +288,41 @@ private fun MyQueueCard(
     }
 }
 
+/** Why [mode] cannot be used on the player's registration now, or "" when it can (the round buttons, the notification's button). */
+fun ownActionUnavailableReason(view: QueueView, mode: QueueActionMode): String {
+    val state = view.state ?: return ""
+    val context = view.data.accountQueue?.queue
+    val terminalOnline = state.terminalOnline && (context?.terminalOnline ?: true)
+    return if (view.resolution.ambiguous) {
+        "当前账户关联到多份登记，网页不会自动选择其中一份。请在现场终端处理。"
+    } else {
+        QueueActions.unavailableReason(
+            terminalOnline,
+            context?.remoteActions ?: false,
+            view.ownRegistration,
+            mode,
+            view.snapshot?.fields?.capabilities?.queueOperations
+        )
+    }
+}
+
 /** The four round buttons of 我的排队 (design 2.3), as the registration menu's. */
 @Composable
 private fun OwnActionCircles(view: QueueView, onOwnAction: (QueueActionMode) -> Unit, onExplain: (String, String, OperationIcon) -> Unit) {
     val registration = view.ownRegistration
     val location = view.resolution.location ?: return
-    val state = view.state ?: return
+    view.state ?: return
     val context = view.data.accountQueue?.queue
-    val terminalOnline = state.terminalOnline && (context?.terminalOnline ?: true)
-    val remoteActions = context?.remoteActions ?: false
-    val operations = view.snapshot?.fields?.capabilities?.queueOperations
-    fun reason(mode: QueueActionMode) = if (view.resolution.ambiguous) {
-        "当前账户关联到多份登记，网页不会自动选择其中一份。请在现场终端处理。"
-    } else {
-        QueueActions.unavailableReason(terminalOnline, remoteActions, registration, mode, operations)
-    }
+    fun reason(mode: QueueActionMode) = ownActionUnavailableReason(view, mode)
     val playing = location.kind == RegistrationPlace.PLAYING
     val pending = location.registration.onlineRegistrationPendingCheckIn
     val otherMachines = context?.machines.orEmpty().filter { it.id != registration?.machineId }
-    val third = when {
-        location.registration.deferredOnce -> Triple(QueueActionMode.CANCEL_DEFER, "取消暂缓一次", OperationIcon.POSTPONE)
-        location.registration.skipsOneTurn -> Triple(QueueActionMode.CANCEL_SKIP_ONE_TURN, "取消轮空一次", OperationIcon.POSTPONE)
-        location.registration.temporarilyAway -> Triple(QueueActionMode.CANCEL_TEMPORARY_LEAVE, "取消暂时离开", OperationIcon.POSTPONE)
-        else -> Triple(QueueActionMode.POSTPONE, "延后这份登记", OperationIcon.POSTPONE)
-    }
+    // The same rule gives the ongoing notification its second button (design 4.4).
+    val third = QueueActions.postponeEntry(
+        location.registration.deferredOnce,
+        location.registration.skipsOneTurn,
+        location.registration.temporarilyAway
+    ).let { (mode, label) -> Triple(mode, label, OperationIcon.POSTPONE) }
     val actions = buildList {
         if (!pending) add(Triple(QueueActionMode.PREFERENCE, "更改游玩偏好", OperationIcon.CHANGE_PREFERENCE))
         if (!pending && !playing) add(Triple(QueueActionMode.TRANSFER, QueueActions.transferEntryLabel(otherMachines), OperationIcon.TRANSFER))

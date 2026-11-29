@@ -60,7 +60,13 @@ data class OngoingNotification(
     /** 0–1 with the two ends' labels, or null where the notification shows no progress. */
     val progress: Double? = null,
     val progressStart: String? = null,
-    val progressEnd: String? = null
+    val progressEnd: String? = null,
+    /**
+     * The second button (design 4.4): the third round button of 我的排队, which opens its sheet in
+     * the app; null where the notification has only 查看排队状态.
+     */
+    val action: QueueActionMode? = null,
+    val actionLabel: String? = null
 )
 
 object Reminders {
@@ -218,7 +224,11 @@ object Reminders {
     /** The source of the app's own commands in the venue's log (design 3.8, 移动端). */
     const val OWN_OPERATION_SOURCE = "MOBILE_APP"
 
-    /** The ongoing notification for [registration] (design 4.4). */
+    /**
+     * The ongoing notification for [registration] (design 4.4). Its second button is the card's
+     * third round button, shown where the card shows it (not while playing or waiting to check
+     * in), and not while the terminal is offline.
+     */
     fun ongoing(
         registration: AccountRegistration,
         nickname: String,
@@ -227,9 +237,27 @@ object Reminders {
         nowMillis: Long,
         zone: ZoneId = ZoneId.systemDefault()
     ): OngoingNotification {
+        val content = ongoingContent(registration, nickname, venueName, terminalOnline, nowMillis, zone)
+        if (!terminalOnline || registration.position == RegistrationPlace.PLAYING || registration.onlineRegistrationPendingCheckIn) {
+            return content
+        }
+        val (action, label) = QueueActions.postponeEntry(registration.deferredOnce, registration.skipsOneTurn, registration.temporarilyAway)
+        return content.copy(action = action, actionLabel = label)
+    }
+
+    private fun ongoingContent(
+        registration: AccountRegistration,
+        nickname: String,
+        venueName: String,
+        terminalOnline: Boolean,
+        nowMillis: Long,
+        zone: ZoneId
+    ): OngoingNotification {
         if (!terminalOnline) return OngoingNotification(OFFLINE_TITLE, OFFLINE_TEXT)
         val place = placeLabel(registration)
-        val where = "$nickname·$venueName ${registration.machineName}"
+        // 北川·示例机厅 左侧·机台 A; a venue without a name leaves no gap (北川·左侧·机台 A).
+        val venueAndMachine = listOf(venueName, registration.machineName).filter(String::isNotBlank).joinToString(" ")
+        val where = listOf(nickname, venueAndMachine).filter(String::isNotBlank).joinToString("·")
         if (registration.position == RegistrationPlace.PLAYING) {
             val startedAt = QueueSnapshot.parseDate(registration.playingStartedAt)
             val title = when {

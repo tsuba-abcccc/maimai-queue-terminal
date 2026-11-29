@@ -114,11 +114,16 @@ class RemindersTest {
         assertEquals("位置 A1·即将轮到这份登记", ongoing { put("position_index", 1).put("next_group", true) }.title)
         assertEquals("位置 A3·最快约 12 分钟后可以游玩", ongoing { put("estimated_wait_uncertain", true) }.title)
         assertEquals(
-            OngoingNotification("位置 A3·将暂缓一次", Reminders.DEFERRED_TEXT),
+            OngoingNotification("位置 A3·将暂缓一次", Reminders.DEFERRED_TEXT, action = QueueActionMode.CANCEL_DEFER, actionLabel = "取消暂缓一次"),
             ongoing { put("deferred_once", true) }
         )
         assertEquals(
-            OngoingNotification("暂时离开·已轮空 2 次", "取消暂时离开后，才能再次进入游玩位置。"),
+            OngoingNotification(
+                "暂时离开·已轮空 2 次",
+                "取消暂时离开后，才能再次进入游玩位置。",
+                action = QueueActionMode.CANCEL_TEMPORARY_LEAVE,
+                actionLabel = "取消暂时离开"
+            ),
             ongoing { put("temporarily_away", true).put("temporary_away_skipped_turns", 2) }
         )
         val checkIn = ongoing { put("online_registration_pending_check_in", true).put("online_check_in_started_at", now - 6 * 60_000) }
@@ -131,5 +136,23 @@ class RemindersTest {
         assertEquals(OngoingNotification("游玩位置 A·已游玩 7 分钟", "与“小雨”共同游玩"), playing)
         assertEquals(OngoingNotification("现场终端暂时离线", "暂时无法确认这份登记的当前状态。"), ongoing(online = false))
         assertNull(ongoing { put("estimated_wait_minutes", JSONObject.NULL) }.progress)
+    }
+
+    @Test
+    fun theOngoingNotificationsSecondButtonIsTheCardsThirdOne() {
+        fun ongoing(online: Boolean = true, fields: JSONObject.() -> Unit = {}) =
+            Reminders.ongoing(registration(fields), "北川", "示例机厅", online, now, zone)
+        assertEquals(QueueActionMode.POSTPONE to "延后这份登记", ongoing().let { it.action to it.actionLabel })
+        assertEquals(QueueActionMode.CANCEL_SKIP_ONE_TURN, ongoing { put("skips_one_turn", true) }.action)
+        // Only 查看排队状态 while playing, while waiting to check in, and while the terminal is offline.
+        assertNull(ongoing { put("position", "PLAYING") }.action)
+        assertNull(ongoing { put("online_registration_pending_check_in", true) }.action)
+        assertNull(ongoing(online = false).action)
+    }
+
+    @Test
+    fun aVenueWithoutANameLeavesNoGapInTheNotification() {
+        val text = Reminders.ongoing(registration(), "北川", "", true, now, zone).text
+        assertEquals("北川·左侧·机台 A", text)
     }
 }

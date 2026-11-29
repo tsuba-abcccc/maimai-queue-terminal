@@ -2,7 +2,6 @@ package com.abcccc.maimaiqueue.player.app.reminders
 
 import android.Manifest
 import android.app.Notification
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -21,7 +20,6 @@ import com.abcccc.maimaiqueue.player.PlayerProfile
 import com.abcccc.maimaiqueue.player.RegistrationPlace
 import com.abcccc.maimaiqueue.player.Reminder
 import com.abcccc.maimaiqueue.player.Reminders
-import com.abcccc.maimaiqueue.player.app.MainActivity
 import com.abcccc.maimaiqueue.player.app.R
 import com.abcccc.maimaiqueue.player.app.appGraph
 import kotlinx.coroutines.CoroutineScope
@@ -139,13 +137,6 @@ class ReminderService : Service() {
         machineStatus = profile.notifyMachineStatus
     )
 
-    private fun openApp(): PendingIntent = PendingIntent.getActivity(
-        this,
-        0,
-        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-    )
-
     private fun build(ongoing: OngoingNotification): Notification =
         NotificationCompat.Builder(this, NotificationChannels.QUEUEING)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
@@ -156,9 +147,13 @@ class ReminderService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setContentIntent(openApp())
-            .addAction(0, "查看排队状态", openApp())
+            .setContentIntent(NotificationTaps.queue(this))
+            .addAction(0, "查看排队状态", NotificationTaps.queue(this))
             .apply {
+                // The card's third round button; it opens the app, it does not act from here (design 4.4).
+                val action = ongoing.action
+                val label = ongoing.actionLabel
+                if (action != null && label != null) addAction(0, label, NotificationTaps.ownAction(this@ReminderService, action))
                 ongoing.progress?.let { setProgress(PROGRESS_MAX, (it * PROGRESS_MAX).toInt(), false) }
             }
             .build()
@@ -182,7 +177,7 @@ class ReminderService : Service() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
-            .setContentIntent(openApp())
+            .setContentIntent(NotificationTaps.queue(this))
             .build()
         try {
             NotificationManagerCompat.from(this).notify(reminder.key.hashCode(), notification)

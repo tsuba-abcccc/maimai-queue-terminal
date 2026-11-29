@@ -352,6 +352,18 @@ object QueueActions {
     }
 
     /** The label of the entry for moving machines: the machine's name when there is only one other. */
+    /**
+     * The third round button of 我的排队 (design 4.1), which is also the second button of the
+     * ongoing notification (design 4.4): 延后这份登记, or the cancelling of the postponement chosen.
+     */
+    fun postponeEntry(deferredOnce: Boolean, skipsOneTurn: Boolean, temporarilyAway: Boolean): Pair<QueueActionMode, String> =
+        when {
+            deferredOnce -> QueueActionMode.CANCEL_DEFER to "取消暂缓一次"
+            skipsOneTurn -> QueueActionMode.CANCEL_SKIP_ONE_TURN to "取消轮空一次"
+            temporarilyAway -> QueueActionMode.CANCEL_TEMPORARY_LEAVE to "取消暂时离开"
+            else -> QueueActionMode.POSTPONE to "延后这份登记"
+        }
+
     fun transferEntryLabel(otherMachines: List<RemoteMachine>?): String =
         if (otherMachines?.size == 1) "转至 ${otherMachines[0].name}" else "转至其他机台"
 

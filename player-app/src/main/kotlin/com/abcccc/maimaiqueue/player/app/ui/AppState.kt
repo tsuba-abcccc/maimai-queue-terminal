@@ -123,6 +123,26 @@ class AppState(private val context: Context) {
     var signedIn by mutableStateOf(false)
         private set
 
+    /**
+     * The sheet a button of the ongoing notification asked for (design 4.4), opened once the queue
+     * tab shows the player's registration; see [openFromNotification].
+     */
+    var notificationAction by mutableStateOf<com.abcccc.maimaiqueue.player.QueueActionMode?>(null)
+
+    /**
+     * A tap in the notification bar: the queue tab, and [action]'s sheet there. A page where the
+     * player is typing or choosing (a join, a profile page, signing in) is left as it is, so that
+     * nothing they entered is lost (design 3.3); the app only comes to the front.
+     */
+    fun openFromNotification(action: com.abcccc.maimaiqueue.player.QueueActionMode?) {
+        val current = screen
+        val leavable = current == Screen.Main || current == Screen.VenueSystem || current is Screen.Scan
+        if (!leavable) return
+        screen = Screen.Main
+        tab = AppTab.QUEUE
+        notificationAction = action
+    }
+
     // S2
     var address by mutableStateOf("")
     var addressError by mutableStateOf("")
