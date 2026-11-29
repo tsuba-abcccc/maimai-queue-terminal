@@ -771,6 +771,57 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertIsNone(own["playing_started_at"], "only in a playing position")
         self.assertEqual([], own["partner_display_ids"])
 
+    def test_commands_of_the_player_app_are_marked_for_the_log(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        snapshot["supported_queue_operations"] = CURRENT_TERMINAL_QUEUE_OPERATIONS
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+        queue_payload = app_client.get("/api/player-account/queue", headers=bearer).get_json()
+        registration = queue_payload["registrations"][0]
+        queue = queue_payload["queue"]
+        created = app_client.post(
+            "/api/player-account/queue-commands",
+            json={
+                "request_id": "00000000-0000-0000-0000-000000000761",
+                "operation": "DEFER_ONE_ROUND",
+                "expected_queue_id": queue["queue_id"],
+                "expected_registration_id": registration["registration_id"],
+                "expected_machine_id": registration["machine_id"],
+                "expected_position": registration["position"],
+                "expected_fixed_pair_id": registration["fixed_pair_id"],
+                "expected_absence_status": "NONE",
+                "expected_temporary_away_skipped_turns": 0,
+                "expected_pending_check_in": False,
+                "expected_machine_configuration_revision": queue["machine_configuration_revision"],
+                "expected_machine_stable_id": registration["machine_stable_id"],
+            },
+            headers=bearer,
+        )
+        self.assertEqual(202, created.status_code, created.get_json())
+        payload = self.pending_command_payloads()[-1]
+        # Still the website's source, which every terminal reads, with the app's mark.
+        self.assertEqual("WEBSITE_REMOTE", payload["operation_source"])
+        self.assertEqual("MOBILE", payload["operation_client"])
+
+        # A terminal from 1.1.0 reports the operation under 移动端, and the log can be filtered by it.
+        logged = self.remote_ready_snapshot(revision=5, with_registration=True)
+        event = self.event("00000000-0000-0000-0000-000000000762", "REGISTRATION_UPDATED", int(time.time() * 1000))
+        event["operation_source"] = "MOBILE_APP"
+        logged["recent_events"] = [event]
+        self.publish(logged)
+        logs = self.client.get("/api/queue-logs", query_string={"source": "MOBILE_APP"}).get_json()
+        self.assertEqual(["00000000-0000-0000-0000-000000000762"], [item["event_id"] for item in logs["logs"]])
+
+    def test_commands_of_the_website_carry_no_client(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        snapshot["supported_queue_operations"] = CURRENT_TERMINAL_QUEUE_OPERATIONS
+        self.publish(snapshot)
+        self.signed_in_account()
+        created = self.account_queue_operation(63, "DEFER_ONE_ROUND")
+        self.assertEqual(202, created.status_code, created.get_json())
+        self.assertNotIn("operation_client", self.pending_command_payloads()[-1])
+
     def test_player_status_refuses_too_many_requests_from_one_session(self):
         self.app.config["PLAYER_STATUS_LIMIT_PER_MINUTE"] = 3
         self.publish(self.remote_ready_snapshot(revision=4, with_registration=True))

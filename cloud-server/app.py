@@ -361,6 +361,9 @@ OPERATION_SOURCES = {
     "WEBSITE_REMOTE",
     "MOBILE_DEVICE",
     "MANAGEMENT_APP",
+    # 移动端 (the player app, design 3.8): its commands stay WEBSITE_REMOTE, which every terminal
+    # reads, and carry operation_client = MOBILE; a terminal that knows this logs them here.
+    "MOBILE_APP",
 }
 
 REQUIRED_DATABASE_COLUMNS = {
@@ -4505,11 +4508,13 @@ def create_player_account_queue_operation_command():
             return csrf_error
         actor_qq = account["qq_number"]
         actor_profile_id = account["profile_id"]
+        operation_client = session["client"]
         connection.commit()
     return create_queue_operation_command(
         {**source, "actor_qq": actor_qq},
         "WEBSITE_REMOTE",
         actor_profile_id=actor_profile_id,
+        operation_client=operation_client,
     )
 
 
@@ -6743,6 +6748,7 @@ def read_queue_logs():
         return jsonify({"ok": False, "error": "registration_id 登记编号无效。"}), 400
     allowed_sources = {
         "MOBILE_DEVICE",
+        "MOBILE_APP",
         "WEBSITE_REMOTE",
         "QQ_BOT",
         "ON_SITE_TERMINAL",
@@ -7456,7 +7462,17 @@ def create_website_join_command():
     normalized = dict(source)
     normalized["actor_qq"] = normalized.pop("qq", None)
     normalized["operation"] = "JOIN_QUEUE"
-    return create_queue_operation_command(normalized, "WEBSITE_REMOTE")
+    # The online join needs no account; the player app sends its token anyway, and a valid one
+    # marks the command as the app's for the log (移动端).
+    operation_client = None
+    if player_session_bearer_token() is not None:
+        with open_database() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = current_player_account_session(connection)
+            connection.commit()
+        if current is not None:
+            operation_client = current[0]["client"]
+    return create_queue_operation_command(normalized, "WEBSITE_REMOTE", operation_client=operation_client)
 
 
 def create_bot_queue_operation_command():
@@ -9579,6 +9595,7 @@ def create_queue_operation_command(
     operation_source: str,
     *,
     actor_profile_id: str | None = None,
+    operation_client: str | None = None,
 ):
     try:
         command_id = read_uuid(source, "request_id")
@@ -9787,6 +9804,9 @@ def create_queue_operation_command(
         request_identity["display_id"] = display_id
     if remember_preference:
         request_identity["remember_preference"] = True
+    # Sent by the player app's session only; terminals before 1.1.0 ignore it.
+    if operation_client == PLAYER_SESSION_CLIENT_MOBILE:
+        request_identity["operation_client"] = PLAYER_SESSION_CLIENT_MOBILE
 
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -10119,6 +10139,9 @@ def build_queue_operation_payload(
         "operation_source": operation_source,
         "_request": request_identity,
     }
+    # The player app's commands (design 3.8): terminals from 1.1.0 log them as 移动端.
+    if request_identity.get("operation_client"):
+        payload["operation_client"] = request_identity["operation_client"]
     if profile is not None:
         payload["profile_id"] = profile["profile_id"]
 

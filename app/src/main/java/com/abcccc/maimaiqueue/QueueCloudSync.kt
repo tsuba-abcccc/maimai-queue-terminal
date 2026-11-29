@@ -1621,6 +1621,7 @@ private fun parseQueueOperation(command: JSONObject?): RemoteQueueOperationComma
             source = RemoteQueueOperationSource.valueOf(
                 payload.getString("operation_source")
             ),
+            operationClient = payload.optionalNonBlankString("operation_client"),
             machineId = payload.optionalNonBlankString("machine_id"),
             machineStableId = payload.optionalNonBlankString("machine_stable_id"),
             targetMachineId = payload.optionalNonBlankString("target_machine_id"),

@@ -1056,7 +1056,9 @@ Vary: Origin
 
 `type` 取值为 `REGISTRATION_ADDED`、`REGISTRATION_REMOVED`、`REGISTRATION_UPDATED`、`QUEUE_REORDERED`、`PLAYING_CHANGED`、`NO_SHOW_DEFERRED`、`NO_SHOW_MOVED_TO_TAIL`、`NO_SHOW_REMOVED`、`TEMPORARY_AWAY_EXPIRED`、`ONLINE_REGISTRATION_ADDED`、`ONLINE_CHECK_IN_COMPLETED`、`ONLINE_CHECK_IN_TIMED_OUT`、`ONLINE_CHECK_IN_MISSED`、`ABSENCE_CHANGED`、`MACHINE_STOPPED`、`MACHINE_RESTORED`、`REGISTRATION_OPENED`、`REGISTRATION_CLOSED`、`QUEUE_RESTORED`、`QUEUE_RESET` 或 `OTHER`。
 
-`operation_source` 取值为 `ON_SITE_TERMINAL`、`QQ_BOT`、`SYSTEM_AUTOMATIC`、`WEBSITE_REMOTE`、`MOBILE_DEVICE` 或 `MANAGEMENT_APP`，终端没有提供时按 `ON_SITE_TERMINAL` 保存。`WEBSITE_REMOTE` 表示网站线上登记和登录玩家在网页上的本人排队操作，`MANAGEMENT_APP` 表示管理端发起的操作。`source` 参数接受同一组取值。
+`operation_source` 取值为 `ON_SITE_TERMINAL`、`QQ_BOT`、`SYSTEM_AUTOMATIC`、`WEBSITE_REMOTE`、`MOBILE_DEVICE`、`MANAGEMENT_APP` 或 `MOBILE_APP`，终端没有提供时按 `ON_SITE_TERMINAL` 保存。`WEBSITE_REMOTE` 表示网站线上登记和登录玩家在网页上的本人排队操作，`MANAGEMENT_APP` 表示管理端发起的操作，`MOBILE_APP` 表示移动端（玩家应用）发起的操作（1.1.0 起）。`source` 参数接受同一组取值。
+
+移动端的命令仍以 `WEBSITE_REMOTE` 下发，所有版本的终端都能执行；服务端另在 `QUEUE_OPERATION` 的 `payload` 中加 `"operation_client": "MOBILE"`：本人排队操作由移动端登录（`client` 为 `MOBILE` 的会话）提交时加，线上登记的请求带着有效的移动端登录凭据时也加。1.1.0 起的终端据此把这条操作记为 `MOBILE_APP`，更早的终端不读这个字段，照旧记为 `WEBSITE_REMOTE`。
 
 `notification_categories` 是非空数组，取值为 `QUEUE_CHANGES`、`PLAYING_POSITION`、`ONLINE_CHECK_IN`、`ABSENCE` 和 `MACHINE_STATUS`；保存的分类为空或无效时，服务端按事件类型推导。`registration_ids` 是事件涉及的登记编号，客户端可以用自己保存的登记编号找出与本人有关的事件。
 

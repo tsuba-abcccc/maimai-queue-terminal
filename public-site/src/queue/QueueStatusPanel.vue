@@ -238,6 +238,7 @@ const logSourceDefinitions = [
   { value: 'ON_SITE_TERMINAL', label: '现场终端' },
   { value: 'QQ_BOT', label: 'QQ Bot' },
   { value: 'SYSTEM_AUTOMATIC', label: '系统自动' },
+  { value: 'MOBILE_APP', label: '移动端' },
   { value: 'WEBSITE_REMOTE', label: '网页端' },
   { value: 'MOBILE_DEVICE', label: '移动设备' }
 ]

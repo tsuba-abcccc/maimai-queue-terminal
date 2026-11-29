@@ -315,6 +315,7 @@ export const views = [
 
 // Events as GET /api/queue-logs lists them, for the labels of the log.
 export const logEvents = [
+  { cursor: 10, event_id: 'e-10', occurred_at: NOW - 30000, machine_id: 'A', type: 'REGISTRATION_UPDATED', title: '“北川”将暂缓一次', detail: '', operation_source: 'MOBILE_APP', registration_ids: [id('a')] },
   { cursor: 9, event_id: 'e-9', occurred_at: NOW - 60000, machine_id: 'A', machine_stable_id: '1'.repeat(32), machine_name: '左侧 · 机台 A', type: 'playing_changed', title: '机台 A · 游玩位置', detail: '“星野”已进入游玩位置。', operation_source: 'ON_SITE_TERMINAL', registration_ids: [id('a')] },
   { cursor: 8, event_id: 'e-8', occurred_at: NOW - 120000, machine_id: 'E', machine_stable_id: '9'.repeat(32), machine_name: '旧机台', type: 'REGISTRATION_REMOVED', title: '移除登记', detail: '', operation_source: 'MOBILE_DEVICE', registration_ids: [] },
   { cursor: 7, event_id: 'e-7', occurred_at: NOW - 180000, machine_id: 'F', machine_stable_id: '8'.repeat(32), type: 'QUEUE_RESET', operation_source: 'SYSTEM_AUTOMATIC' },

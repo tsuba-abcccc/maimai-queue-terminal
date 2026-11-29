@@ -149,6 +149,37 @@ class QueueCloudCommandTest {
     }
 
     @Test
+    fun thePlayerAppsCommandsAreLoggedAsTheMobileApp() {
+        fun command(id: String, client: String?) = """
+            {
+              "command_id": "$id",
+              "type": "QUEUE_OPERATION",
+              "created_at": 2000,
+              "payload": {
+                "queue_id": "00000000-0000-0000-0000-000000000001",
+                "profile_id": "00000000-0000-0000-0000-000000000901",
+                "actor_qq": "12345678",
+                "profile_identity_verified": true,
+                "operation": "LEAVE_QUEUE",
+                "operation_source": "WEBSITE_REMOTE",
+                ${if (client != null) "\"operation_client\": \"$client\"," else ""}
+                "machine_id": "A",
+                "registration_id": "000000000000000000000001"
+              }
+            }
+        """.trimIndent()
+        val parsed = parseRemoteTerminalCommands(
+            """{"commands": [${command("00000000-0000-0000-0000-000000000420", "MOBILE")}, ${command("00000000-0000-0000-0000-000000000421", null)}]}"""
+        )
+
+        val fromApp = parsed[0] as RemoteQueueOperationCommand
+        // The rules stay the website's; only the log names the app (design 3.8).
+        assertEquals(RemoteQueueOperationSource.WEBSITE_REMOTE, fromApp.source)
+        assertEquals(AuditLogSource.MOBILE_APP, fromApp.auditLogSource)
+        assertEquals(AuditLogSource.WEBSITE_REMOTE, (parsed[1] as RemoteQueueOperationCommand).auditLogSource)
+    }
+
+    @Test
     fun terminalCommandResponseSkipsMalformedOrUnknownCommands() {
         val parsed = parseRemoteTerminalCommands(
             """

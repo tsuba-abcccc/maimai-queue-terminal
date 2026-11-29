@@ -5540,7 +5540,7 @@ internal fun RegistrationApp() {
                                                 setQueue(machineId, queue)
                                             }
                                         }
-                                        commitPairedCommandEffects(beforeQueues, result.state, result.changedMachineIds, command.source.auditLogSource)
+                                        commitPairedCommandEffects(beforeQueues, result.state, result.changedMachineIds, command.auditLogSource)
                                         nextKey = maxOf(
                                             nextKey,
                                             result.state.nextRegistrationKey
@@ -5580,7 +5580,7 @@ internal fun RegistrationApp() {
                                                     destinationMachineCapacity = queueRuleSettings
                                                         .machineConfiguration(destinationMachineId)
                                                         .capacity,
-                                                    source = command.source.auditLogSource
+                                                    source = command.auditLogSource
                                                 )?.let(::appendAuditLog)
                                             }
                                         } else {
@@ -5599,7 +5599,7 @@ internal fun RegistrationApp() {
                                                             PublicQueueEventType.REGISTRATION_REMOVED
                                                          else -> null
                                                      },
-                                                     source = command.source.auditLogSource,
+                                                     source = command.auditLogSource,
                                                      classifyAvailabilityOutcomes = command.operation in setOf(
                                                          RemoteQueueOperation.DEFER_ONE_ROUND,
                                                          RemoteQueueOperation.TEMPORARILY_LEAVE
@@ -5681,7 +5681,7 @@ internal fun RegistrationApp() {
                                                 applyPlayerProfileToState(
                                                     profile,
                                                     recordAudit = false,
-                                                    source = command.source.auditLogSource
+                                                    source = command.auditLogSource
                                                 )
                                             }
                                             if (!persisted) {
@@ -5736,7 +5736,7 @@ internal fun RegistrationApp() {
                                                 applyPlayerProfileToState(
                                                     profile,
                                                     recordAudit = false,
-                                                    source = command.source.auditLogSource
+                                                    source = command.auditLogSource
                                                 )
                                             }
                                             if (!persisted) {
@@ -9895,6 +9895,7 @@ private fun AuditLogScreen(
         AuditLogSource.ON_SITE_TERMINAL to "现场终端",
         AuditLogSource.QQ_BOT to "QQ Bot",
         AuditLogSource.SYSTEM_AUTOMATIC to "系统自动",
+        AuditLogSource.MOBILE_APP to "移动端",
         AuditLogSource.WEBSITE_REMOTE to "网页端",
         AuditLogSource.MOBILE_DEVICE to "移动设备",
         AuditLogSource.MANAGEMENT_APP to "管理端"
@@ -12504,6 +12505,7 @@ private fun auditLogSourceLabel(source: AuditLogSource): String = when (source) 
     AuditLogSource.WEBSITE_REMOTE -> "网页端"
     AuditLogSource.MOBILE_DEVICE -> "移动设备"
     AuditLogSource.MANAGEMENT_APP -> "管理端"
+    AuditLogSource.MOBILE_APP -> "移动端"
 }
 
 private fun remoteQueueOperationFeedbackTitle(operation: RemoteQueueOperation): String =
