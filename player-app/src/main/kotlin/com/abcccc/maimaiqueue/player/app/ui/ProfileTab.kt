@@ -166,9 +166,13 @@ fun DetailRow(label: String, value: String, dot: Boolean = false, onClick: () ->
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = PrimaryText, fontSize = 15.sp)
-        Spacer(Modifier.weight(1f))
-        if (dot) Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(SystemBlue))
-        if (value.isNotEmpty()) Text(value, color = SecondaryText, fontSize = 15.sp, textAlign = TextAlign.End, modifier = Modifier.padding(start = 10.dp))
+        // The value takes the room left and wraps there, so a long one never pushes “›” off the row.
+        Box(Modifier.weight(1f).padding(start = 10.dp), contentAlignment = Alignment.CenterEnd) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (dot) Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(SystemBlue))
+                if (value.isNotEmpty()) Text(value, color = SecondaryText, fontSize = 15.sp, textAlign = TextAlign.End)
+            }
+        }
         RowChevron(18.dp)
     }
 }
@@ -191,12 +195,19 @@ fun AppSwitch(checked: Boolean, enabled: Boolean = true) {
 
 /** A switch row (.dr.sub): name, switch, and the explanation under them (red when it says what went wrong). */
 @Composable
-fun SwitchRow(title: String, description: String, checked: Boolean, errorText: Boolean = false, onChange: (Boolean) -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+fun SwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    errorText: Boolean = false,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = PrimaryText, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text(title, color = if (enabled) PrimaryText else com.abcccc.maimaiqueue.TertiaryText, fontSize = 15.sp, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(10.dp))
-            AppSwitch(checked)
+            AppSwitch(checked, enabled)
         }
         Text(
             description,

@@ -44,6 +44,9 @@ import com.abcccc.maimaiqueue.PageBackground
 import com.abcccc.maimaiqueue.player.OnlineJoinAudience
 import com.abcccc.maimaiqueue.player.OnlineJoinStep
 import com.abcccc.maimaiqueue.player.ScanStep
+import com.abcccc.maimaiqueue.player.app.ui.BindingScreen
+import com.abcccc.maimaiqueue.player.app.ui.CreationCallbacks
+import com.abcccc.maimaiqueue.player.app.ui.CreationScreen
 import com.abcccc.maimaiqueue.player.app.ui.OnlineJoinCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.OnlineJoinScreen
 import com.abcccc.maimaiqueue.player.app.ui.BackgroundRunningSheet
@@ -186,6 +189,27 @@ private fun PlayerApp(state: AppState) {
         }
         Screen.ScanJoin -> ScanJoinRoute(state)
         Screen.OnlineJoin -> OnlineJoinRoute(state)
+        Screen.AccountBinding -> {
+            val binding = state.binding
+            if (binding == null) {
+                LaunchedEffect(Unit) { state.screen = Screen.Main }
+            } else {
+                BackHandler(onBack = state::leaveAccountFlow)
+                BindingScreen(binding, state.signedInNickname(), onBack = state::leaveAccountFlow, onSubmit = state::submitBinding)
+            }
+        }
+        Screen.ProfileCreation -> {
+            val creation = state.creation
+            if (creation == null) {
+                LaunchedEffect(Unit) { state.screen = Screen.Main }
+            } else {
+                CreationScreen(
+                    creation,
+                    state.signedInNickname(),
+                    CreationCallbacks(onLeave = state::leaveAccountFlow, onSubmit = state::submitCreation, onReopen = state::reopenCreation)
+                )
+            }
+        }
         Screen.Main -> MainTabs(state)
     }
 }

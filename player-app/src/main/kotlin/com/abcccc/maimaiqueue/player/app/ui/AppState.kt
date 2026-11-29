@@ -56,6 +56,12 @@ sealed interface Screen {
 
     /** J4, J4-a: 线上登记 (AppState.onlineJoin). */
     data object OnlineJoin : Screen
+
+    /** S4 (AppState.binding). */
+    data object AccountBinding : Screen
+
+    /** S5 (AppState.creation). */
+    data object ProfileCreation : Screen
 }
 
 /** The sheets over the camera (design 3.7). */
@@ -71,6 +77,9 @@ sealed interface ScanSheet {
 
     /** The venue the code names does not answer. */
     data object Unreachable : ScanSheet
+
+    /** A code of 绑定网页账户 or 创建网页玩家资料 that cannot be used, with the website's title and the server's sentence. */
+    data class Failed(val title: String, val text: String) : ScanSheet
 }
 
 enum class LoginStep { QQ, PASSWORD, UNBOUND }
@@ -493,9 +502,150 @@ class AppState(private val context: Context) {
             } else {
                 showScanSheet(ScanSheet.SignInFirst(link))
             }
-            // S4 and S5 come with the profile pages; until then the code only selects the venue.
-            QrLinkKind.ACCOUNT_BINDING, QrLinkKind.PROFILE_CREATION -> screen = if (signedIn) Screen.Main else Screen.Login
+            QrLinkKind.ACCOUNT_BINDING -> openBinding(link)
+            QrLinkKind.PROFILE_CREATION -> openCreation(link)
         }
+    }
+
+    // S4 扫码绑定网页账户, S5 扫码创建网页玩家资料
+    var binding by mutableStateOf<BindingState?>(null)
+        private set
+    var creation by mutableStateOf<CreationState?>(null)
+        private set
+
+    /** The nickname of the account signed in now, for the note that completing switches accounts (design 3.7). */
+    fun signedInNickname(): String? =
+        repository?.state?.value?.account?.profile?.nickname?.takeIf { signedIn && repository?.state?.value?.sessionExpired != true }
+
+    private suspend fun openBinding(link: QrLink) {
+        val api = api() ?: return
+        try {
+            val read = withContext(Dispatchers.IO) { api.readBinding(link.token) }
+            binding = BindingState(link.token, read)
+            screen = Screen.AccountBinding
+        } catch (error: Exception) {
+            // The website's binding dialog shows the server's sentence under its title.
+            showScanSheet(ScanSheet.Failed("绑定网页账户", messageOf(error)))
+        }
+    }
+
+    /** 确认绑定 of S4. */
+    fun submitBinding() {
+        val state = binding ?: return
+        val api = api() ?: return
+        if (state.submitting) return
+        if (state.password != state.confirmation) {
+            state.error = "两次输入的密码不一致。"
+            return
+        }
+        state.submitting = true
+        state.error = ""
+        scope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { api.completeBinding(state.token, state.password) }
+                binding = null
+                signedInWith(session)
+                // The website's title once the account is bound.
+                ownActions.banner = ResultBanner(BannerKind.SUCCESS, "网页账户已绑定", "")
+            } catch (error: Exception) {
+                state.error = messageOf(error)
+            } finally {
+                state.submitting = false
+            }
+        }
+    }
+
+    private suspend fun openCreation(link: QrLink) {
+        val api = api() ?: return
+        try {
+            val session = withContext(Dispatchers.IO) { api.readProfileCreation(link.token) }
+            if (session.status != "OPEN") {
+                showScanSheet(ScanSheet.Failed("无法继续创建网页玩家资料", CREATION_ALREADY_DONE))
+                return
+            }
+            creation = CreationState(link.token, session.venue.name)
+            screen = Screen.ProfileCreation
+        } catch (error: Exception) {
+            showScanSheet(ScanSheet.Failed("无法继续创建网页玩家资料", messageOf(error)))
+        }
+    }
+
+    /** 重新打开 of S5's end states: the session is read again, the answers kept. */
+    fun reopenCreation() {
+        val state = creation ?: return
+        val api = api() ?: return
+        scope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { api.readProfileCreation(state.token) }
+                if (session.status != "OPEN") {
+                    state.outcome = CreationOutcome.REJECTED
+                    state.outcomeDetail = CREATION_ALREADY_DONE
+                } else {
+                    state.outcome = CreationOutcome.FORM
+                }
+            } catch (error: Exception) {
+                state.outcome = if ((error as? PlayerApiException)?.status?.let { it >= 500 } != false) CreationOutcome.SUBMIT_ERROR else CreationOutcome.REJECTED
+                state.outcomeDetail = messageOf(error)
+            }
+        }
+    }
+
+    /** 确认创建并绑定 of S5; a refusal about a field goes back to that field's step. */
+    fun submitCreation() {
+        val state = creation ?: return
+        val api = api() ?: return
+        if (state.submitting || !state.draft.valid) return
+        state.submitting = true
+        state.error = ""
+        scope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { api.completeProfileCreation(state.token, state.draft) }
+                val nickname = session.account.profile.nickname.takeIf(String::isNotEmpty)
+                creation = null
+                signedInWith(session)
+                ownActions.banner = ResultBanner(
+                    BannerKind.SUCCESS,
+                    "网页玩家资料已创建",
+                    nickname?.let { "“$it”已经创建并绑定网页账户。" } ?: "玩家资料已经创建并绑定网页账户。"
+                )
+            } catch (error: Exception) {
+                val code = (error as? PlayerApiException)?.code
+                if (code in com.abcccc.maimaiqueue.player.ProfileCreationDraft.FORM_ERROR_CODES) {
+                    state.error = messageOf(error)
+                    state.step = when (code) {
+                        "QQ_ALREADY_USED" -> CreationStep.CONTACT
+                        "NICKNAME_ALREADY_USED" -> CreationStep.IDENTITY
+                        else -> CreationStep.PASSWORD
+                    }
+                    state.reviewing = true
+                } else {
+                    val status = (error as? PlayerApiException)?.status
+                    state.outcome = if (status == null || status >= 500) CreationOutcome.SUBMIT_ERROR else CreationOutcome.REJECTED
+                    state.outcomeDetail = messageOf(error).ifEmpty { "玩家资料创建未能完成。" }
+                }
+            } finally {
+                state.submitting = false
+            }
+        }
+    }
+
+    /** 返回 of S4 and S5 (and 返回排队状态 of S5's end states). */
+    fun leaveAccountFlow() {
+        binding = null
+        creation = null
+        screen = if (venue == null) Screen.Welcome else Screen.Main
+        tab = AppTab.QUEUE
+    }
+
+    /** After S4 or S5: the app keeps the new session, replacing any other, and shows 排队状态. */
+    private suspend fun signedInWith(session: com.abcccc.maimaiqueue.player.PlayerSession) {
+        val saved = venue ?: return
+        graph.tokens.write(saved.origin, session.token, session.expiresAtSeconds)
+        signedIn = true
+        repository?.forgetAccount()
+        screen = Screen.Main
+        tab = AppTab.QUEUE
+        repository?.refresh()
     }
 
     /** Opens the code's session; an ended one is said over the camera (C2-a), the rest on J1–J3-a. */
@@ -740,6 +890,9 @@ class AppState(private val context: Context) {
     companion object {
         const val ADDRESS_UNREACHABLE = "暂时无法连接这个地址。请核对地址后重试。"
         const val REMINDERS_BLOCKED = "系统已关闭 maimai Q 的通知。请在系统设置中允许通知后再开启。"
+
+        /** The website's sentence when the creation code was already used. */
+        const val CREATION_ALREADY_DONE = "这次玩家资料创建已经完成，请直接使用 QQ 和密码登录。"
 
         /** The website's sentence for an existing registration that still waits for check-in (online join, 已在排队). */
         const val ALREADY_QUEUED_CHECK_IN =

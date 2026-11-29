@@ -165,6 +165,13 @@ fun ScanSheetView(sheet: ScanSheet, callbacks: ScanSheetCallbacks) {
                 SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) })
                 SheetTextButton("关闭") { callbacks.onClose(false) }
             }
+            // C2-a for the codes of 绑定网页账户 and 创建网页玩家资料 (mockup note: their own sentences).
+            is ScanSheet.Failed -> {
+                SheetTitle(sheet.title)
+                SheetText(sheet.text)
+                SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) })
+                SheetTextButton("关闭") { callbacks.onClose(false) }
+            }
         }
     }
 }

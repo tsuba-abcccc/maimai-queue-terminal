@@ -41,6 +41,41 @@ class AccountAndUpdateTest {
     }
 
     @Test
+    fun aProfileCreationSendsExactlyTheServersFieldsAndSignsIn() {
+        val draft = ProfileCreationDraft(
+            nickname = " 北川 ",
+            gender = "MALE",
+            defaultPreference = "OPEN_TO_JOIN",
+            qqNumber = "12345678",
+            password = "app-password",
+            passwordConfirmation = "app-password"
+        )
+        val session = api(201 to JSONObject().put("ok", true).put("session_token", "new-token").put("account", account).toString())
+            .completeProfileCreation("tok_123", draft)
+        val request = requests.single()
+        assertEquals("POST", request.method)
+        assertEquals("https://venue.example/api/player-profile-creation/sessions/tok_123/complete", request.url)
+        val body = JSONObject(String(request.body!!, Charsets.UTF_8))
+        // The server refuses any field beyond these (complete_player_profile_creation_session).
+        assertEquals(
+            setOf(
+                "nickname", "gender", "default_preference", "qq_number", "password", "password_confirmation",
+                "notification_enabled", "notify_queue_changes", "notify_playing_position", "notify_online_check_in",
+                "notify_absence", "notify_machine_status", "client"
+            ),
+            body.keys().asSequence().toSet()
+        )
+        assertEquals("北川", body.getString("nickname"))
+        assertEquals("MOBILE", body.getString("client"))
+        assertEquals(true, body.getBoolean("notify_queue_changes"))
+        assertEquals(false, body.getBoolean("notify_playing_position"))
+        assertEquals("new-token", session.token)
+        assertTrue(draft.valid)
+        assertTrue(!draft.copy(passwordConfirmation = "other").valid)
+        assertTrue(!draft.copy(nickname = "一二三四五六七八九十一二三四五六七八九").valid)
+    }
+
+    @Test
     fun aRefusedChangeCarriesTheServersSentence() {
         try {
             api(409 to JSONObject().put("code", "PROFILE_UPDATED").put("error", "玩家资料已经在其他端更新，请刷新后重试。").toString())

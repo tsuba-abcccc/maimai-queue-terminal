@@ -137,6 +137,33 @@ data class AccountStatus(
 /** What the terminal shows when it opens 绑定网页账户 for a profile. */
 data class AccountBinding(val nickname: String, val publicPlayerId: String?, val qqNumber: String?, val venue: Venue)
 
+/** A 创建网页玩家资料 session; only OPEN can be filled in. */
+data class ProfileCreationSession(val status: String, val venue: Venue)
+
+/** What the player fills in on 创建网页玩家资料 (S5), with the website's starting values. */
+data class ProfileCreationDraft(
+    val nickname: String = "",
+    /** MALE, FEMALE or UNDISCLOSED. */
+    val gender: String = "UNDISCLOSED",
+    /** SOLO, OPEN_TO_JOIN or ASK_EVERY_TIME. */
+    val defaultPreference: String = "ASK_EVERY_TIME",
+    val qqNumber: String = "",
+    val password: String = "",
+    val passwordConfirmation: String = "",
+    val notifications: NotificationSettings = NotificationSettings()
+) {
+    /** The website's checks (formValid) before 确认创建并绑定. */
+    val nicknameValid: Boolean get() = nickname.trim().codePointCount(0, nickname.trim().length) in 1..18
+    val qqValid: Boolean get() = Regex("^\\d{5,12}$").matches(qqNumber.trim())
+    val passwordValid: Boolean get() = password.length in 8..128
+    val valid: Boolean get() = nicknameValid && qqValid && passwordValid && password == passwordConfirmation
+
+    companion object {
+        /** Refusals that send the player back to a field rather than ending the creation. */
+        val FORM_ERROR_CODES = setOf("QQ_ALREADY_USED", "NICKNAME_ALREADY_USED", "PASSWORD_MISMATCH", "PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG")
+    }
+}
+
 /**
  * The server's interfaces for a player (docs/cloud-queue-sync.md, 网页账户接口 and 移动端（玩家应用）
  * 接口). [origin] is the venue's address, as https://queue.example.com; the interfaces are under
@@ -272,6 +299,32 @@ class PlayerApi(
             "POST",
             "/player-account/bindings/${encode(bindingToken)}/complete",
             JSONObject().put("password", password).put("client", MOBILE_CLIENT)
+        )
+    )
+
+    /** The session of a 创建网页玩家资料 code of the terminal (MobileProfileCreationFlow.vue). */
+    fun readProfileCreation(token: String): ProfileCreationSession {
+        val payload = requestJson("GET", "/player-profile-creation/sessions/${encode(token)}")
+        return ProfileCreationSession(
+            status = payload.string("status").orEmpty(),
+            venue = Venue.fromJson(payload.obj("venue"))
+        )
+    }
+
+    /** Creates the profile with its web account and signs the app in (the website's 确认创建并绑定). */
+    fun completeProfileCreation(token: String, draft: ProfileCreationDraft): PlayerSession = session(
+        requestJson(
+            "POST",
+            "/player-profile-creation/sessions/${encode(token)}/complete",
+            draft.notifications.putInto(
+                JSONObject()
+                    .put("nickname", draft.nickname.trim())
+                    .put("gender", draft.gender)
+                    .put("default_preference", draft.defaultPreference)
+                    .put("qq_number", draft.qqNumber.trim())
+                    .put("password", draft.password)
+                    .put("password_confirmation", draft.passwordConfirmation)
+            ).put("client", MOBILE_CLIENT)
         )
     )
 

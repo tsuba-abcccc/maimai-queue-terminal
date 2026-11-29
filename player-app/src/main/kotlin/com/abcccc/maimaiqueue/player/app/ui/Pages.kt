@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -305,12 +306,23 @@ fun InputField(
 /** The line under a field: grey help, or red when it says what is wrong. */
 @Composable
 fun FieldHelp(text: String, error: Boolean = false) {
+    // A red line that appears is scrolled into view above the page's bottom bar, which covers
+    // the lowest 150 of the page (seen with the keyboard open on 绑定网页账户).
+    val requester = androidx.compose.runtime.remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val barHeight = with(androidx.compose.ui.platform.LocalDensity.current) { 150.dp.toPx() }
+    if (error) {
+        androidx.compose.runtime.LaunchedEffect(text) {
+            kotlinx.coroutines.delay(100)
+            requester.bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, 1f, barHeight))
+        }
+    }
     Text(
         text,
         color = if (error) NoShowStatusColor else SecondaryText,
         fontSize = 12.sp,
         lineHeight = 17.sp,
         modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+            .bringIntoViewRequester(requester)
     )
 }
 
