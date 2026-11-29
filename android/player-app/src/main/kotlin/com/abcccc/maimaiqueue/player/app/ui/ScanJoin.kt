@@ -118,7 +118,9 @@ class ScanJoinCallbacks(
     val onRetryResult: () -> Unit,
     val onConfirmClosing: () -> Unit,
     /** 查看排队状态 / 返回排队状态. */
-    val onLeave: () -> Unit
+    val onLeave: () -> Unit,
+    /** A machine of 排队机台, for a code without one (design J1-p2). */
+    val onChooseMachine: (String) -> Unit = {}
 )
 
 /** The terminal's sentence while the result is being confirmed, without 请保持页面打开 (copy table). */
@@ -196,24 +198,50 @@ private fun ConfirmPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJo
     val choices = join.choices
     val needsCurrent = ScanRegistrationRules.needsCurrentPreference(session, profile)
     val passingForSoloDefault = ScanRegistrationRules.passingForSoloDefault(data, session, profile, choices)
+    val machineMissing = session.machineChoice && session.machineId.isNullOrEmpty()
     FullPage(
         title = "确认加入排队",
         subtitle = ScanRegistrationRules.confirmationSubtitle(session),
         onBack = callbacks.onBack,
         bottom = {
-            BarButton("完成并加入排队", onClick = callbacks.onSubmit, enabled = !(needsCurrent && choices.selectedPreference == null))
+            BarButton(
+                "完成并加入排队",
+                onClick = callbacks.onSubmit,
+                enabled = !machineMissing && !(needsCurrent && choices.selectedPreference == null)
+            )
         }
     ) {
         ProfileSummaryCard(profile)
         SectionLabel("排队机台")
         RowGroup {
-            val machine = view?.machines?.firstOrNull { it.id == session.machineId }
-            JoinMachineRow(
-                letter = session.machineId.orEmpty(),
-                name = session.machineName,
-                summary = machine?.let(QueueSnapshot::machineSummary),
-                wait = ScanRegistrationRules.newRegistrationWaitSummary(data, session, choices)
-            )
+            if (session.machineChoice) {
+                // J1-p2: the code on the terminal's home page names no machine; the machines are
+                // listed as the website's 选择机台 lists them, chosen as in the online join (J4).
+                data.machines.filter { !it.id.isNullOrEmpty() }.forEachIndexed { index, machine ->
+                    if (index > 0) RowDivider(48.dp)
+                    val chosen = machine.id == session.machineId
+                    MachineRadioRow(
+                        selected = chosen,
+                        name = com.abcccc.maimaiqueue.player.MachineConfigurations.formatMiddleDots(machine.name.ifEmpty { machine.id.orEmpty() }),
+                        description = ScanRegistrationRules.machineChoiceDescription(machine),
+                        badge = "",
+                        wait = if (chosen) {
+                            ScanRegistrationRules.newRegistrationWaitSummary(data, session, choices) ?: ScanRegistrationRules.machineChoiceWait(machine)
+                        } else {
+                            ScanRegistrationRules.machineChoiceWait(machine)
+                        },
+                        enabled = machine.available
+                    ) { machine.id?.let(callbacks.onChooseMachine) }
+                }
+            } else {
+                val machine = view?.machines?.firstOrNull { it.id == session.machineId }
+                JoinMachineRow(
+                    letter = session.machineId.orEmpty(),
+                    name = session.machineName,
+                    summary = machine?.let(QueueSnapshot::machineSummary),
+                    wait = ScanRegistrationRules.newRegistrationWaitSummary(data, session, choices)
+                )
+            }
         }
         val passingTick: @Composable () -> Unit = {
             TickRow(

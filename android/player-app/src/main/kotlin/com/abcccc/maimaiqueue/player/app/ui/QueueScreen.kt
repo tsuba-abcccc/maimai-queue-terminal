@@ -125,7 +125,9 @@ fun QueueStatusTab(
     /** Q3: a position of [QueueMachine]; null is its playing position. */
     onPosition: (QueueMachine, Int?) -> Unit = { _, _ -> },
     selectedGroupId: String?,
-    onSelectGroup: (String) -> Unit
+    onSelectGroup: (String) -> Unit,
+    /** 扫码签到 of a registration waiting for check-in (Q1-b): the camera. */
+    onScanCheckIn: () -> Unit = {}
 ) {
     val state = view.state
     val snapshot = view.snapshot
@@ -167,7 +169,7 @@ fun QueueStatusTab(
             if (state.outsideBusinessHours) NoticeTone.WARNING else NoticeTone.INFO
         )
     }
-    MyQueueCard(view, onSignIn, onOwnAction, onExplain, onOpenOwn)
+    MyQueueCard(view, onSignIn, onOwnAction, onExplain, onOpenOwn, onScanCheckIn)
     val groups = snapshot.layout.groups
     val activeGroup = groups.firstOrNull { it.id == selectedGroupId } ?: groups.firstOrNull { group ->
         view.resolution.location?.machine?.groupId == group.id
@@ -216,7 +218,8 @@ private fun MyQueueCard(
     onSignIn: () -> Unit,
     onOwnAction: (QueueActionMode) -> Unit,
     onExplain: (String, String, OperationIcon) -> Unit,
-    onOpenOwn: () -> Unit
+    onOpenOwn: () -> Unit,
+    onScanCheckIn: () -> Unit
 ) {
     if (!view.signedIn || view.data.sessionExpired) {
         CardShell(border = Separator, borderWidth = 1.dp, background = CardBackground) {
@@ -298,8 +301,16 @@ private fun MyQueueCard(
                 color = SecondaryText,
                 fontSize = 11.5.sp,
                 lineHeight = 16.5.sp,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
             )
+            // Q1-b (1.1.0, maintainer 2026-11-30): scanning the code on the terminal's home page
+            // checks this registration in, as 已到场 on the terminal does.
+            Box(
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).fillMaxWidth().height(40.dp)
+                    .clip(RoundedCornerShape(12.dp)).background(CardBackground)
+                    .border(1.dp, Color(0xFFB8D7FF), RoundedCornerShape(12.dp)).clickable(onClick = onScanCheckIn),
+                contentAlignment = Alignment.Center
+            ) { Text("扫码签到", color = SystemBlue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         }
         if (location != null) OwnActionCircles(view, onOwnAction, onExplain)
     }

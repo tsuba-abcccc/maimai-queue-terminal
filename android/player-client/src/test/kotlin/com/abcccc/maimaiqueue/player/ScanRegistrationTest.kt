@@ -83,6 +83,81 @@ class ScanRegistrationTest {
         assertEquals("约 40 分钟", ScanRegistrationRules.newRegistrationWaitSummary(data, session, ScanChoices("SOLO")))
     }
 
+    // The session of the code on the terminal's home page: no machine; the phone chooses one (S7).
+    private fun unboundSessionPayload(firstAvailable: Boolean = true) = sessionPayload().apply {
+        put(
+            "session",
+            JSONObject().put("machine_id", JSONObject.NULL).put("machine_name", JSONObject.NULL)
+                .put("paired_machine_id", JSONObject.NULL).put("paired_machine_name", JSONObject.NULL)
+                .put("paired_machine_queueing_available", true)
+        )
+        put(
+            "machines",
+            JSONArray()
+                .put(
+                    JSONObject().put("id", "A").put("name", "左侧 · 机台 A").put("available", firstAvailable)
+                        .put("unavailable_reason", if (firstAvailable) JSONObject.NULL else "登记已满")
+                        .put("registration_count", 2).put("estimated_wait_minutes", 18).put("paired_machine_id", "B")
+                        .put("configuration", JSONObject().put("capacity", 2))
+                )
+                .put(
+                    JSONObject().put("id", "B").put("name", "右侧·机台 B").put("available", true)
+                        .put("registration_count", 0).put("estimated_wait_minutes", 0).put("paired_machine_id", "A")
+                        .put("configuration", JSONObject().put("capacity", 1))
+                )
+        )
+    }
+
+    @Test
+    fun aCodeWithoutAMachineStartsWithTheFirstThatCanBeJoined() {
+        val server = ScriptedScan(
+            "result" to open,
+            "session" to { unboundSessionPayload() },
+            "submit" to { JSONObject().put("status", "PENDING") }
+        )
+        val flow = open(server)
+        assertEquals(ScanStep.CONFIRM, flow.state.step)
+        val session = flow.state.data!!.session!!
+        assertTrue(session.machineChoice)
+        assertEquals("A", session.machineId)
+        assertEquals("左侧·机台 A", session.machineName)
+        assertEquals("右侧·机台 B", session.pairedMachineName)
+        val machines = flow.state.data!!.machines
+        assertEquals("2 份登记", ScanRegistrationRules.machineChoiceDescription(machines[0]))
+        assertEquals("当前没有登记，可以直接开始。", ScanRegistrationRules.machineChoiceDescription(machines[1]))
+        assertEquals("很快可以游玩", ScanRegistrationRules.machineChoiceWait(machines[1]))
+        // Machine B takes one player: the registration plays alone there.
+        flow.chooseMachine("B")
+        val chosen = flow.state.data!!.session!!
+        assertEquals("B", chosen.machineId)
+        assertTrue(ScanRegistrationRules.singlePlayerMachine(chosen))
+        assertEquals("请确认玩家资料。完成后会以单人游玩加入 右侧·机台 B。", ScanRegistrationRules.confirmationSubtitle(chosen))
+        flow.submit(ScanChoices("SOLO"), null)
+        assertEquals("B", server.sent.single().getString("machine_id"))
+        assertEquals("SOLO", server.sent.single().getString("preference"))
+    }
+
+    @Test
+    fun aMachineThatCannotBeJoinedIsNeitherChosenFirstNorChosenLater() {
+        val flow = open(ScriptedScan("result" to open, "session" to { unboundSessionPayload(firstAvailable = false) }))
+        assertEquals("B", flow.state.data!!.session!!.machineId)
+        flow.chooseMachine("A")
+        assertEquals("B", flow.state.data!!.session!!.machineId)
+        assertEquals("登记已满", ScanRegistrationRules.machineChoiceDescription(flow.state.data!!.machines[0]))
+        assertEquals("", ScanRegistrationRules.machineChoiceWait(flow.state.data!!.machines[0]))
+    }
+
+    @Test
+    fun theCodeOfStep2SendsNoMachine() {
+        val server = ScriptedScan("result" to open, "session" to { sessionPayload() }, "submit" to { JSONObject().put("status", "PENDING") })
+        val flow = open(server)
+        assertFalse(flow.state.data!!.session!!.machineChoice)
+        flow.chooseMachine("B")
+        assertEquals("A", flow.state.data!!.session!!.machineId)
+        flow.submit(ScanChoices("SOLO"), null)
+        assertFalse(server.sent.single().has("machine_id"))
+    }
+
     @Test
     fun anEndedSessionShowsItsResult() {
         val flow = open(ScriptedScan("result" to { JSONObject().put("status", "APPLIED").put("result_detail", "已加入 机台 A。") }))

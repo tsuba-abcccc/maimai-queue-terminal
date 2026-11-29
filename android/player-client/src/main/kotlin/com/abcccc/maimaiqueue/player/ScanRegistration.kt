@@ -19,7 +19,12 @@ data class ScanSession(
     val configuration: MachineConfiguration,
     val pairedMachineId: String?,
     val pairedMachineName: String?,
-    val pairedQueueingAvailable: Boolean
+    val pairedQueueingAvailable: Boolean,
+    /**
+     * The code named no machine (the terminal's on-site code on its home page or step 1, S7):
+     * 排队机台 is a choice on the phone (design J1-p2), sent as machine_id with the registration.
+     */
+    val machineChoice: Boolean = false
 ) {
     companion object {
         fun fromJson(source: JSONObject): ScanSession {
@@ -37,7 +42,8 @@ data class ScanSession(
                 ),
                 pairedMachineId = source.either("paired_machine_id", "pairedMachineId") as? String,
                 pairedMachineName = pairedName?.takeIf(::jsTruthy)?.let { MachineConfigurations.formatMiddleDots(jsString(it)) },
-                pairedQueueingAvailable = source.flag("paired_machine_queueing_available")
+                pairedQueueingAvailable = source.flag("paired_machine_queueing_available"),
+                machineChoice = (source.either("machine_id", "machineId") as? String).isNullOrEmpty()
             )
         }
     }
@@ -111,7 +117,17 @@ data class NotificationSettings(
 }
 
 /** A machine of the venue with the wait of a new registration, as the session lists it. */
-data class ScanMachineEntry(val id: String?, val available: Boolean, val estimatedWaitMinutes: Int?)
+data class ScanMachineEntry(
+    val id: String?,
+    val available: Boolean,
+    val estimatedWaitMinutes: Int?,
+    val name: String = "",
+    val registrationCount: Int = 0,
+    val unavailableReason: String? = null,
+    val pairedMachineId: String? = null,
+    /** The machine as listed, for its configuration when it is chosen on the phone. */
+    val source: JSONObject? = null
+)
 
 /** What GET /api/queue-mobile/sessions/{token} answers. */
 data class ScanSessionData(
@@ -138,7 +154,12 @@ data class ScanSessionData(
                         available = machine.flag("available"),
                         estimatedWaitMinutes = minutes?.toDouble()
                             ?.takeIf { it.isFinite() && it >= 0 }
-                            ?.let { kotlin.math.truncate(it).toInt() }
+                            ?.let { kotlin.math.truncate(it).toInt() },
+                        name = machine.string("name").orEmpty(),
+                        registrationCount = (machine.value("registration_count") as? Number)?.toInt() ?: 0,
+                        unavailableReason = machine.string("unavailable_reason")?.takeIf(String::isNotEmpty),
+                        pairedMachineId = machine.string("paired_machine_id")?.takeIf(String::isNotEmpty),
+                        source = machine
                     )
                 },
                 closesAtMillis = closesAt?.toDouble()?.takeIf { it.isFinite() }?.toLong()
@@ -273,6 +294,8 @@ object ScanRegistrationRules {
         val preference = effectivePreference(session, profile, choices)
         if (preference != "SOLO" && preference != "OPEN_TO_JOIN") return null
         val payload = JSONObject().put("request_id", requestId).put("preference", preference)
+        // A code without a machine: the server takes the machine chosen on the phone (S7).
+        if (session.machineChoice) payload.put("machine_id", session.machineId ?: return null)
         // Sent only when ticked: the terminal then stores the chosen preference as the default.
         if (rememberOffered(data, session, profile) && choices.rememberPreference) payload.put("remember_preference", true)
         // The tick box belongs to this registration alone, and is sent only where it was offered.
@@ -290,6 +313,41 @@ object ScanRegistrationRules {
         }
         return payload
     }
+
+    /**
+     * The session with [machineId] as its machine, chosen on the phone (design J1-p2; the
+     * website's applyChosenMachine). Null when that machine cannot be joined now.
+     */
+    fun sessionWithMachine(data: ScanSessionData, session: ScanSession, machineId: String): ScanSession? {
+        val machine = data.machines.firstOrNull { it.id == machineId && it.available } ?: return null
+        val paired = machine.pairedMachineId?.let { id -> data.machines.firstOrNull { it.id == id } }
+        return session.copy(
+            machineId = machineId,
+            machineName = MachineConfigurations.formatMiddleDots(machine.name.ifEmpty { machineId }),
+            configuration = MachineConfigurations.normalize(machine.source, MachineDefinition(id = machineId, name = machine.name)),
+            pairedMachineId = paired?.id,
+            pairedMachineName = paired?.let { MachineConfigurations.formatMiddleDots(it.name.ifEmpty { it.id.orEmpty() }) }
+        )
+    }
+
+    /** The machine chosen first: the first that can be joined, as the online join chooses (J4). */
+    fun firstAvailableMachineId(data: ScanSessionData): String? =
+        data.machines.firstOrNull { it.available && !it.id.isNullOrEmpty() }?.id
+
+    /** The line under a machine's name in the choice (the website's machineChoices). */
+    fun machineChoiceDescription(machine: ScanMachineEntry): String = when {
+        !machine.available -> machine.unavailableReason ?: "当前不可加入"
+        machine.registrationCount == 0 -> "当前没有登记，可以直接开始。"
+        else -> "${machine.registrationCount} 份登记"
+    }
+
+    /** 新登记预计等待 of a machine in the choice; empty where it is not shown. */
+    fun machineChoiceWait(machine: ScanMachineEntry): String =
+        if (machine.available && machine.estimatedWaitMinutes != null) {
+            WaitEstimateCopy.newRegistrationWaitText(machine.estimatedWaitMinutes)
+        } else {
+            ""
+        }
 
     const val CHOOSE_PREFERENCE = "请选择本次游玩偏好。"
 }
@@ -340,7 +398,7 @@ class ScanRegistrationFlow(
         state = try {
             val result = transport.readScanResult(token)
             if (result.string("status") != "OPEN") return applyResult(result)
-            val data = ScanSessionData.fromJson(transport.readScanSession(token))
+            val data = ScanSessionData.fromJson(transport.readScanSession(token)).withFirstMachineChosen()
             val profile = data.profiles.firstOrNull()
             when {
                 data.session == null -> ScanState(ScanStep.ERROR, errorDetail = SESSION_UNREADABLE)
@@ -360,6 +418,22 @@ class ScanRegistrationFlow(
         return state
     }
 
+    /** A machine chosen in 排队机台 of a code without one (design J1-p2). */
+    fun chooseMachine(machineId: String): ScanState {
+        val data = state.data ?: return state
+        val session = data.session?.takeIf { it.machineChoice } ?: return state
+        val chosen = ScanRegistrationRules.sessionWithMachine(data, session, machineId) ?: return state
+        state = state.copy(data = data.copy(session = chosen), errorDetail = "")
+        return state
+    }
+
+    // A code without a machine starts with the first machine that can be joined, as J4 does.
+    private fun ScanSessionData.withFirstMachineChosen(): ScanSessionData {
+        val session = session?.takeIf { it.machineChoice && it.machineId.isNullOrEmpty() } ?: return this
+        val first = ScanRegistrationRules.firstAvailableMachineId(this) ?: return this
+        return copy(session = ScanRegistrationRules.sessionWithMachine(this, session, first) ?: session)
+    }
+
     /** 补全资料 done: on to 确认加入排队. */
     fun continueCompletion(completion: ScanCompletion): ScanState {
         val profile = state.profile ?: return state
@@ -373,6 +447,8 @@ class ScanRegistrationFlow(
         val data = state.data ?: return state
         val session = data.session ?: return state
         val profile = state.profile ?: return state
+        // 完成并加入排队 stays off until a machine is chosen; nothing to send without one.
+        if (session.machineChoice && session.machineId.isNullOrEmpty()) return state
         val payload = ScanRegistrationRules.payload(requestId, data, session, profile, choices, completion)
             ?: return state.copy(errorDetail = ScanRegistrationRules.CHOOSE_PREFERENCE).also { state = it }
         return send(payload, completion != null)

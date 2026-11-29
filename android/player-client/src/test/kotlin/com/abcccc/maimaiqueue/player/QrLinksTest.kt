@@ -23,6 +23,26 @@ class QrLinksTest {
     }
 
     @Test
+    fun readsTheOnSiteCodeWithOrWithoutAMachine() {
+        val home = QrLinks.parse("https://q.example.com/queue-status?on_site=29933044.4VNhi1iTzGFXnBk1")
+        assertEquals(QrLinkKind.ON_SITE, home?.kind)
+        assertEquals("29933044.4VNhi1iTzGFXnBk1", home?.token)
+        assertNull(home?.machineId)
+        val step2 = QrLinks.parse("https://q.example.com/queue-status?on_site=29933044.cVenOjFP1EeQ-_ml&machine=B")
+        assertEquals("B", step2?.machineId)
+        assertEquals("https://q.example.com", step2?.serverOrigin)
+        // Not the code's form, or a machine that is not a machine's letter: not one of the terminal's.
+        assertNull(QrLinks.parse("https://q.example.com/?on_site=$token"))
+        assertNull(QrLinks.parse("https://q.example.com/?on_site=29933044.short"))
+        assertNull(QrLinks.parse("https://q.example.com/?on_site=29933044.4VNhi1iTzGFXnBk1&machine=A%26B"))
+        // The scan page's own link wins, as on the website.
+        assertEquals(
+            QrLinkKind.MOBILE_REGISTRATION,
+            QrLinks.parse("https://q.example.com/?on_site=29933044.4VNhi1iTzGFXnBk1&mobile_registration=$token")?.kind
+        )
+    }
+
+    @Test
     fun theServerIsTheLinksOriginUnlessTheLinkNamesIt() {
         assertEquals("http://10.0.2.2:5183", QrLinks.parse("http://10.0.2.2:5183/?mobile_registration=$token")?.serverOrigin)
         assertEquals(

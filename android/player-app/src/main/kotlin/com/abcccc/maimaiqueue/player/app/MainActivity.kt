@@ -438,7 +438,8 @@ private fun ScanJoinRoute(state: AppState) {
             onResend = state::resendScanJoin,
             onRetryResult = state::retryScanResult,
             onConfirmClosing = state::confirmScanClosing,
-            onLeave = leave
+            onLeave = leave,
+            onChooseMachine = state::chooseScanMachine
         )
     )
 }
@@ -596,7 +597,8 @@ private fun MainTabs(state: AppState) {
                                 onMachine = { machine -> detailSheet = DetailSheet.Machine(machine.id) },
                                 onPosition = { machine, index -> detailSheet = DetailSheet.Position(machine.id, index) },
                                 selectedGroupId = selectedGroupId,
-                                onSelectGroup = { selectedGroupId = it }
+                                onSelectGroup = { selectedGroupId = it },
+                                onScanCheckIn = { state.screen = Screen.Scan(Screen.Main) }
                             )
                             OwnActionSheets(own, view, onLog = { own.openLog(view) })
                             detailSheet?.let { sheet ->

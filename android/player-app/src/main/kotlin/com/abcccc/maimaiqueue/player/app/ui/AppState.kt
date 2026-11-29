@@ -680,6 +680,52 @@ class AppState(private val context: Context) {
             }
             QrLinkKind.ACCOUNT_BINDING -> openBinding(link)
             QrLinkKind.PROFILE_CREATION -> openCreation(link)
+            // The on-site code (S7) needs the player's sign-in as the scan code does: C2-c first.
+            QrLinkKind.ON_SITE -> if (signedIn && repository?.state?.value?.sessionExpired != true) {
+                openOnSite(link)
+            } else {
+                showScanSheet(ScanSheet.SignInFirst(link))
+            }
+        }
+    }
+
+    /**
+     * The terminal's on-site code (design 3.7): the server checks the player's waiting online
+     * registration in, or opens a scan session, which goes on as the code of 使用移动设备登记.
+     */
+    private suspend fun openOnSite(link: QrLink) {
+        val api = api() ?: return
+        val payload = com.abcccc.maimaiqueue.player.OnSiteCodeRequest.payload(java.util.UUID.randomUUID().toString(), link)
+        val answer = try {
+            withContext(Dispatchers.IO) {
+                // The same request, with the same request_id, while it gets no answer.
+                com.abcccc.maimaiqueue.player.CommandDelivery.retryWhileConnectionLost(ThreadSleepWaiter) { api.openOnSite(payload) }
+            }.let(com.abcccc.maimaiqueue.player.OnSiteAnswer::fromJson)
+        } catch (error: Exception) {
+            if ((error as? com.abcccc.maimaiqueue.player.PlayerApiException)?.status == 401) {
+                scope.launch { repository?.refresh() }
+                showScanSheet(ScanSheet.SignInFirst(link))
+            } else {
+                // The website's title over the server's sentence (an outdated code, an old terminal, ...).
+                showScanSheet(ScanSheet.Failed(ON_SITE_FAILED_TITLE, messageOf(error)))
+            }
+            return
+        }
+        when (answer) {
+            is com.abcccc.maimaiqueue.player.OnSiteAnswer.Join -> openScanJoin(
+                QrLink(
+                    kind = QrLinkKind.MOBILE_REGISTRATION,
+                    token = answer.sessionToken,
+                    link = answer.registrationUrl ?: link.link,
+                    serverOrigin = link.serverOrigin
+                )
+            )
+            is com.abcccc.maimaiqueue.player.OnSiteAnswer.CheckIn -> {
+                screen = Screen.Main
+                tab = AppTab.QUEUE
+                ownActions.followCheckIn(api, answer.commandId)
+            }
+            null -> showScanSheet(ScanSheet.Failed(ON_SITE_FAILED_TITLE, ScanRegistrationFlow.SESSION_UNREADABLE))
         }
     }
 
@@ -892,6 +938,29 @@ class AppState(private val context: Context) {
         }
     }
 
+    /** A machine of 排队机台 for a code without one (design J1-p2); the choices follow the machine. */
+    fun chooseScanMachine(machineId: String) {
+        val join = scanJoin ?: return
+        val flow = join.flow ?: return
+        val before = join.state.data?.session
+        val chosen = flow.chooseMachine(machineId)
+        join.state = chosen
+        val session = chosen.data?.session ?: return
+        val profile = chosen.profile ?: return
+        if (before == null || session.machineId == before.machineId) return
+        val initial = ScanRegistrationRules.initialChoices(session, profile)
+        // A preference chosen on this page stays when the new machine asks for one too.
+        val keepsPreference = ScanRegistrationRules.needsCurrentPreference(before, profile) &&
+            ScanRegistrationRules.needsCurrentPreference(session, profile)
+        join.choices = initial.copy(
+            selectedPreference = if (keepsPreference) join.choices.selectedPreference else initial.selectedPreference,
+            allowsPassing = join.choices.allowsPassing,
+            rememberPreference = join.choices.rememberPreference
+        )
+        // 可能无法在闭店前游玩 is asked again for the new machine's wait.
+        join.closingAcknowledged = false
+    }
+
     /** 继续核对 of 补全资料. */
     fun continueScanCompletion() {
         val join = scanJoin ?: return
@@ -1066,6 +1135,9 @@ class AppState(private val context: Context) {
     companion object {
         const val ADDRESS_UNREACHABLE = "暂时无法连接这个地址。请核对地址后重试。"
         const val REMINDERS_BLOCKED = "系统已关闭 maimai Q 的通知。请在系统设置中允许通知后再开启。"
+
+        /** The website's title when its on-site code cannot be used (ON_SITE_ERROR). */
+        const val ON_SITE_FAILED_TITLE = "无法继续移动设备登记"
 
         /** The website's sentence when the creation code was already used. */
         const val CREATION_ALREADY_DONE = "这次玩家资料创建已经完成，请直接使用 QQ 和密码登录。"

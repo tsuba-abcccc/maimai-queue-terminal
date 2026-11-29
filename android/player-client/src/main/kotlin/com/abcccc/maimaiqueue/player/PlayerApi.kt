@@ -257,6 +257,10 @@ class PlayerApi(
     override fun submitScan(token: String, payload: JSONObject): JSONObject =
         requestJson("POST", "/queue-mobile/sessions/${encode(token)}/submit", payload, ScanRegistrationFlow.REQUEST_FALLBACK)
 
+    /** POST /api/queue-mobile/on-site: the terminal's on-site code (S7); see [OnSiteAnswer]. */
+    fun openOnSite(payload: JSONObject): JSONObject =
+        requestJson("POST", "/queue-mobile/on-site", payload, ScanRegistrationFlow.REQUEST_FALLBACK)
+
     // OnlineJoinTransport: 线上登记, with the website's sentence for an answer without one.
 
     private val onlineFallback = { status: Int -> "服务器暂时无法处理请求（HTTP $status），请稍后重试。" }

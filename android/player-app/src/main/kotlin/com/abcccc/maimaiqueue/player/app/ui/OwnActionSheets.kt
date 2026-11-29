@@ -51,6 +51,7 @@ import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.QueueActionMode
 import com.abcccc.maimaiqueue.player.QueueActions
 import com.abcccc.maimaiqueue.player.QueueCommand
+import com.abcccc.maimaiqueue.player.OnSiteCheckInFollower
 import com.abcccc.maimaiqueue.player.QueueCommandOutcome
 import com.abcccc.maimaiqueue.player.QueueCommandRunner
 import com.abcccc.maimaiqueue.player.QueueOperation
@@ -203,6 +204,35 @@ class OwnActions(private val apiOf: () -> PlayerApi?, private val repositoryOf: 
             repositoryOf()?.refresh()
             show(outcome, title)
             // The terminal's new queue may arrive a moment later (maintainer 2026-11-30).
+            repositoryOf()?.refreshAfterChange(now = false)
+        }
+    }
+
+    /**
+     * 现场签到 by the terminal's on-site code (design 3.7, T2): the server has sent the check-in;
+     * this waits for the terminal's answer as the other operations do, with 在后台等待.
+     */
+    fun followCheckIn(api: PlayerApi, commandId: String) {
+        val title = OnSiteCheckInFollower.TITLE
+        sheet = OwnSheet.Waiting(title, "")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { OnSiteCheckInFollower(api).follow(commandId) }
+            repositoryOf()?.refresh()
+            when (result.kind) {
+                QueueCommandOutcome.Kind.SUCCESS -> {
+                    if (sheet is OwnSheet.Waiting) sheet = null
+                    banner = ResultBanner(BannerKind.SUCCESS, result.title, result.detail)
+                }
+                QueueCommandOutcome.Kind.PENDING -> {
+                    if (sheet is OwnSheet.Waiting) sheet = null
+                    banner = ResultBanner(BannerKind.RUNNING, result.title, result.detail)
+                }
+                else -> if (sheet is OwnSheet.Waiting) {
+                    sheet = OwnSheet.Failed(title, result.title, result.detail)
+                } else {
+                    banner = ResultBanner(BannerKind.FAILURE, result.title, result.detail)
+                }
+            }
             repositoryOf()?.refreshAfterChange(now = false)
         }
     }

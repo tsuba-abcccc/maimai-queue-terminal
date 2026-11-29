@@ -499,7 +499,7 @@ private fun MachineChoices(join: OnlineJoinController, context: OnlineJoinContex
 
 /** A machine row with a round mark (.lr.ind): name, its line, and 新登记预计等待 or a badge on the right. */
 @Composable
-private fun MachineRadioRow(
+internal fun MachineRadioRow(
     selected: Boolean,
     name: String,
     description: String,
