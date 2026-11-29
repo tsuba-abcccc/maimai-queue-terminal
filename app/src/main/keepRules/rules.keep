@@ -1,12 +1,16 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
+# R8 rules of the app (AGP combines every file in src/main/keepRules and passes it to R8, next to
+# the default Android rules and the rules the libraries ship).
+# See https://d.android.com/r/tools/r8/keep-rules
 #
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# Checked on 2026-11-28 (docs/releases/terminal-performance-2026-11.md) — nothing in the app needs
+# a keep rule of its own:
+# - org.json is part of Android itself, not packed into the APK.
+# - zxing (QR codes) is plain Java without reflection.
+# - The app uses no reflection, Serializable, Parcelable or class names at run time; every saved
+#   value goes through org.json with written-out keys.
+# - The FileProvider of the terminal build is kept through the manifest and androidx.core's rules.
+# Add a rule here before using reflection or reading a class or member by its name.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep class and method names as in the source, so that a crash log can be read without a mapping
+# file. Shrinking and optimising still apply; renaming saves only a little space.
+-dontobfuscate

@@ -1100,7 +1100,7 @@ Vary: Origin
 - 移动端：服务端无法知道每台手机上的版本，`current` 和 `offered` 都是 `QUEUE_MOBILE_UPDATE_MANIFEST` 指向的移动端更新清单（格式与终端的相同），即机厅提供的安装包；移动端拿自己的版本与 `offered` 比较。没有这个文件时为 `available: false`、`status: "UNAVAILABLE"`，`notice` 为“这个机厅尚未提供移动端安装包。”。
 - `current`：现场终端取当前快照的 `terminal.app_version` 和 `app_build`（`reported_at` 为快照接收时间）；服务端是项目服务端代码自身的版本；网页端读 `QUEUE_SITE_ROOT` 下的 `queue-client-version.json`，读不到时退回 QQ Bot 以前上报的值；QQ Bot 由 Bot 上报。
 - `offered`（只有现场终端）：`QUEUE_TERMINAL_UPDATE_MANIFEST` 指向的更新清单，即终端检查更新读的同一个文件。
-- `published`：项目最新发布。服务端按 `QUEUE_RELEASE_REPOSITORY` 询问 GitHub Releases 的最新发布，读取其中的 `release.json`（`{"components": {"terminal": {"version", "build"}, ...}}`）；没有该文件的旧发布，按标签版本作为终端、服务端和网页端的版本。默认每 6 小时询问一次，失败后 10 分钟再试，期间沿用上次成功的结果；询问会先记录，避免同时到达的请求重复询问。顶层 `published.checked_at` 是上次成功的时间，`failed` 表示最近一次失败；`enabled` 为 `false` 表示机厅关闭了查询。
+- `published`：项目最新发布。服务端按 `QUEUE_RELEASE_REPOSITORY` 询问 GitHub Releases 的最新发布，读取其中的 `release.json`（`{"components": {"terminal": {"version", "build"}, ...}}`）；没有该文件的旧发布，按标签版本作为终端、服务端和网页端的版本。默认每 6 小时询问一次，失败后 10 分钟再试，期间沿用上次成功的结果；机厅的服务端、已部署的网页端或可提供的终端更新比上次读到的发布更新时（机厅先部署、项目后发布），下一次请求就再问，但两次询问至少相隔 1 分钟（不登录的 GitHub 接口每个地址每小时限 60 次，每次查询用 2 次），读到相同或更新的发布后恢复按间隔询问（1.0.3 起）；询问会先记录，避免同时到达的请求重复询问。顶层 `published.checked_at` 是上次成功的时间，`failed` 表示最近一次失败；`enabled` 为 `false` 表示机厅关闭了查询。
 - `status`：`UPDATE_AVAILABLE`（只有现场终端：机厅提供的更新比终端正在运行的新）、`PROJECT_UPDATE`（低于项目最新发布）、`LATEST`、`AHEAD`、`UNKNOWN`（缺少任一侧）、`UNAVAILABLE`（QQ Bot 暂停，`QUEUE_BOT_AVAILABLE=false`）。比较按语义化版本，版本相同时再比较构建号。网页端另外比较打开的页面自身的版本，页面较旧时在本地提示刷新。
 
 ### 版本状态（旧接口）
