@@ -93,6 +93,9 @@ class OwnActions(private val apiOf: () -> PlayerApi?, private val repositoryOf: 
     var preference by mutableStateOf<PlayPreference?>(null)
     var passing by mutableStateOf(false)
     var pairedTick by mutableStateOf(false)
+    /** The explanation of a tick box over 更改游玩偏好; [explained] keeps each first-time opening to once. */
+    var explanation by mutableStateOf<Explanation?>(null)
+    val explained = mutableSetOf<String>()
 
     val running: Boolean get() = runner?.isRunning == true
 
@@ -210,6 +213,7 @@ fun OwnActionSheets(actions: OwnActions, view: QueueView, onLog: () -> Unit) {
             }
         }
     }
+    actions.explanation?.let { explanation -> ExplanationSheet(explanation) { actions.explanation = null } }
 }
 
 /** Q5: the registration as the terminal's menu shows it, and its round buttons with names. */
@@ -330,8 +334,20 @@ private fun PreferenceContent(actions: OwnActions, view: QueueView, registration
                 actions.preference = PlayPreference.SOLO
             }
             if (actions.preference == PlayPreference.SOLO && passingOffered) {
-                TickRow(actions.passing, SoloPassCopy.SOLO_TICK_BOX_LABEL, SoloPassCopy.SOLO_TICK_BOX_NOTE) {
+                val passingExplanation = { countdown: Int ->
+                    Explanation(SoloPassCopy.DETAILS_TITLE, SoloPassCopy.detailsBlocks().map { com.abcccc.maimaiqueue.player.DetailBlock(it) }, countdown)
+                }
+                TickRow(
+                    actions.passing,
+                    SoloPassCopy.SOLO_TICK_BOX_LABEL,
+                    SoloPassCopy.SOLO_TICK_BOX_NOTE,
+                    onHelp = { actions.explanation = passingExplanation(0) }
+                ) {
                     actions.passing = !actions.passing
+                    // As the website's SoloPassTickBox: the first time it is ticked, the explanation opens by itself.
+                    if (actions.passing && view.data.account?.profile?.passingIntroduced != true && actions.explained.add("passing")) {
+                        actions.explanation = passingExplanation(5)
+                    }
                 }
             }
             RowDivider(48.dp)
@@ -344,12 +360,30 @@ private fun PreferenceContent(actions: OwnActions, view: QueueView, registration
     val pairedOffered = pairedName != null && SoloPassCopy.terminalSupportsQueueOperation(operations, "SET_PAIRED_MACHINE_QUEUEING")
     if (pairedOffered) {
         RowGroup {
+            // The website's PairedQueueTickBox: a fixed pair cannot turn it on (the note says why);
+            // turned on while the registration already waits, it counts after a round.
+            val blockedByFixedPair = registration.fixedPair && !actions.pairedTick
+            val note = when {
+                blockedByFixedPair -> PairedQueueCopy.FIXED_PAIR_REASON
+                !registration.alsoQueuesAtPairedMachine && registration.position != com.abcccc.maimaiqueue.player.RegistrationPlace.PLAYING ->
+                    PairedQueueCopy.LATER_NOTE
+                else -> PairedQueueCopy.TICK_BOX_NOTE
+            }
+            val pairedExplanation = { countdown: Int ->
+                Explanation(PairedQueueCopy.DETAILS_TITLE, PairedQueueCopy.detailsBlocks(pairedName!!), countdown)
+            }
             TickRow(
                 actions.pairedTick,
                 PairedQueueCopy.tickBoxLabel(pairedName!!),
-                PairedQueueCopy.TICK_BOX_NOTE,
-                enabled = !registration.fixedPair
-            ) { actions.pairedTick = !actions.pairedTick }
+                note,
+                enabled = !blockedByFixedPair,
+                onHelp = { actions.explanation = pairedExplanation(0) }
+            ) {
+                actions.pairedTick = !actions.pairedTick
+                if (actions.pairedTick && view.data.account?.profile?.pairedMachineQueueingIntroduced != true && actions.explained.add("paired")) {
+                    actions.explanation = pairedExplanation(5)
+                }
+            }
         }
     }
     val commands = QueueActions.preferenceChangeCommands(
