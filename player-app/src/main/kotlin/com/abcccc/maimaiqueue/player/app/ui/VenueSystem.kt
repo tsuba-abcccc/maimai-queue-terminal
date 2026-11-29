@@ -145,7 +145,7 @@ fun VenueSystemScreen(
                             }
                             lines.forEach { (label, value) -> KeyValueRow(label, value) }
                             component.notice?.let {
-                                Text(it, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
+                                Text(it, color = SecondaryText, fontSize = 11.5.sp, lineHeight = 16.5.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
                             }
                         }
                     }

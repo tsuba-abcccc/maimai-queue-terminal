@@ -523,7 +523,7 @@ private fun MachineRadioRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, color = if (enabled) PrimaryText else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 20.sp)
-            if (description.isNotEmpty()) Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp)
+            if (description.isNotEmpty()) Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 12.sp, lineHeight = 17.sp)
         }
         when {
             badge.isNotEmpty() -> Text(

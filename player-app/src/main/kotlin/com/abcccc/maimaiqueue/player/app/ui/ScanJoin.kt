@@ -526,8 +526,8 @@ internal fun ResultPage(
             Text(
                 note,
                 color = SecondaryText,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp)
             )

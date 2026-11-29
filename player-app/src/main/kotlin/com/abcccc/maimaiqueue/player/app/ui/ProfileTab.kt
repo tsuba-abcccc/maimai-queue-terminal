@@ -88,7 +88,10 @@ fun ProfileTab(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.clip(CircleShape).clickable(onClick = callbacks.onAvatar)) {
-            PlayerAvatarCircle(profile.profileId, profile.nickname, 72)
+            // The picture once one is set (it was never shown before 2026-11-30); the letter
+            // circle until then, as something to tap for 点击头像修改头像.
+            val avatarUrl = profile.avatarUrl
+            if (avatarUrl != null) PlayerAvatarPicture(avatarUrl, 72) else PlayerAvatarCircle(profile.profileId, profile.nickname, 72)
         }
         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(profile.nickname, color = PrimaryText, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -155,7 +158,7 @@ fun ProfileTab(
     Text(
         "网页端与移动端使用同一个玩家账户。",
         color = SecondaryText,
-        fontSize = 13.sp,
+        fontSize = 12.sp,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 20.dp)
     )
@@ -215,8 +218,8 @@ fun SwitchRow(
         Text(
             description,
             color = if (errorText) NoShowStatusColor else SecondaryText,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
+            fontSize = 11.5.sp,
+            lineHeight = 16.5.sp,
             modifier = Modifier.padding(top = 3.dp, end = 56.dp)
         )
     }

@@ -3,6 +3,7 @@ package com.abcccc.maimaiqueue.player.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -279,27 +280,49 @@ private fun MenuContent(actions: OwnActions, view: QueueView, onLog: () -> Unit,
     val location = view.resolution.location ?: return
     val registration = location.registration
     val name = registration.displayId
-    // On a phone (maintainer 2026-11-30: “登记菜单的显示效果也可以优化”): one compact row — the
-    // avatar, the nickname with its two labels, and the pencil of 修改登记昵称 beside them — instead
-    // of the centred column with the pencil far off at the top right (mockup Q5).
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        PlayerAvatarCircle(view.data.account?.profile?.profileId ?: name, name, 52)
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(name, color = PrimaryText, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp)
-            Row(Modifier.padding(top = 6.dp)) {
-                Pill(QueueSnapshot.preferencePillLabel(registration))
-                Spacer(Modifier.width(6.dp))
-                Pill(QueueSnapshot.registrationTypeLabel(registration))
-            }
+    // As the terminal's registration menu (maintainer 2026-11-30: “和终端一样，如果没有设置头像，不显示
+    // 这个首个字的大头像。如果有头像，头像和昵称和终端一样排布（居中）”): with an avatar picture, the
+    // picture and the nickname in the middle and the pencil of 修改登记昵称 at the top right; without
+    // one, no letter avatar — the nickname on the left with the pencil beside it.
+    val avatarUrl = view.data.account?.profile?.avatarUrl
+    val renameOffered = QueueActions.registrationRenameOffered(view.ownRegistration, view.snapshot?.fields?.capabilities?.queueOperations)
+    val pencil: @Composable () -> Unit = {
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).clickable { actions.openRename(view) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(AppIcons.Pencil, contentDescription = QueueActions.RENAME_ENTRY_LABEL, tint = SystemBlue, modifier = Modifier.size(21.dp))
         }
-        if (QueueActions.registrationRenameOffered(view.ownRegistration, view.snapshot?.fields?.capabilities?.queueOperations)) {
-            Box(
-                Modifier.size(44.dp).clip(CircleShape).clickable { actions.openRename(view) },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(AppIcons.Pencil, contentDescription = QueueActions.RENAME_ENTRY_LABEL, tint = SystemBlue, modifier = Modifier.size(21.dp))
+    }
+    if (avatarUrl != null) {
+        Box(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                PlayerAvatarPicture(avatarUrl, 60)
+                Text(
+                    name,
+                    color = PrimaryText,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 28.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
             }
+            if (renameOffered) Box(Modifier.align(Alignment.TopEnd)) { pencil() }
         }
+    } else {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(name, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 28.sp, modifier = Modifier.weight(1f))
+            if (renameOffered) pencil()
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = if (avatarUrl != null) Arrangement.Center else Arrangement.Start
+    ) {
+        Pill(QueueSnapshot.preferencePillLabel(registration))
+        Spacer(Modifier.width(6.dp))
+        Pill(QueueSnapshot.registrationTypeLabel(registration))
     }
     val facts = listOf(
         QueueSnapshot.registrationTimeText(registration.createdAt, "尚无记录", view.nowMillis).let { "${it}创建" },
@@ -500,7 +523,7 @@ private fun PreferenceContent(actions: OwnActions, view: QueueView, registration
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(entry.title, color = if (entry.reason.isEmpty()) PrimaryText else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(entry.description, color = if (entry.reason.isEmpty()) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp)
+                    Text(entry.description, color = if (entry.reason.isEmpty()) SecondaryText else TertiaryText, fontSize = 12.sp, lineHeight = 17.sp)
                 }
                 if (entry.reason.isEmpty()) RowChevron(20.dp)
             }
@@ -571,7 +594,7 @@ private fun MachineChoiceRow(name: String, description: String, wait: String, en
     ) {
         Column(Modifier.weight(1f)) {
             Text(name, color = if (enabled) PrimaryText else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
-            Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
         }
         if (enabled && wait.isNotEmpty()) {
             Column(horizontalAlignment = Alignment.End) {
@@ -618,9 +641,9 @@ private fun PostponeChoicesContent(actions: OwnActions, view: QueueView, registr
             )
             card.facts.forEach { (label, fact) ->
                 Row(Modifier.padding(top = 3.dp)) {
-                    Text(label, color = TertiaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.width(48.dp))
+                    Text(label, color = TertiaryText, fontSize = 11.5.sp, lineHeight = 16.5.sp, modifier = Modifier.width(48.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(fact, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
+                    Text(fact, color = SecondaryText, fontSize = 11.5.sp, lineHeight = 16.5.sp, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -771,7 +794,7 @@ private fun FriendRegistrationRow(id: String, name: String, description: String,
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, color = if (enabled) PrimaryText else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 12.sp, lineHeight = 17.sp)
         }
         if (onClick != null && enabled) RowChevron(20.dp)
     }

@@ -179,7 +179,7 @@ fun QueueStatusTab(
     Text(
         if (view.data.loadError) "连接中断，当前显示上次同步结果" else "现场数据每 10 秒自动刷新",
         color = TertiaryText,
-        fontSize = 12.sp,
+        fontSize = 11.5.sp,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 16.dp)
     )
@@ -296,8 +296,8 @@ private fun MyQueueCard(
             Text(
                 QueueSnapshot.selfStatusDetail(self).orEmpty(),
                 color = SecondaryText,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
+                fontSize = 11.5.sp,
+                lineHeight = 16.5.sp,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
             )
         }

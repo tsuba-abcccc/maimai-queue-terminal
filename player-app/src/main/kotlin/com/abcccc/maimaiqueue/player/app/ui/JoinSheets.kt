@@ -49,7 +49,7 @@ private fun JoinChoiceRow(title: String, description: String, enabled: Boolean, 
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, color = if (enabled) PrimaryText else TertiaryText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
-            Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
         }
         RowChevron(20.dp)
     }

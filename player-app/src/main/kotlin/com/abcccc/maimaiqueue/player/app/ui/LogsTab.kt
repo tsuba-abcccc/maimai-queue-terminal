@@ -121,8 +121,8 @@ fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: 
     Text(
         "仅显示与公开排队状态有关的变动，不包含联系方式或玩家资料。",
         color = SecondaryText,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
         modifier = Modifier.padding(top = 4.dp)
     )
     ChipLabel("范围")
@@ -223,7 +223,7 @@ internal fun LogEntry(event: LogEvent, machines: List<QueueMachine>, mine: Boole
 private fun EmptyLog(title: String?, text: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 60.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (title != null) Text(title, color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Text(text, color = SecondaryText, fontSize = 12.sp, lineHeight = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+        Text(text, color = SecondaryText, fontSize = 11.5.sp, lineHeight = 16.5.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
     }
 }
 

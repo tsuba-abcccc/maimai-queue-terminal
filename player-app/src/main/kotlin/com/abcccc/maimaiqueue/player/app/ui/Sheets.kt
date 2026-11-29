@@ -134,7 +134,7 @@ fun SheetNotice(text: String, danger: Boolean = false, title: String? = null) {
     ) {
         val color = if (danger) NoShowStatusColor else AbsenceStatusColor
         if (title != null) Text(title, color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 19.sp)
-        Text(text, color = color, fontSize = 13.sp, lineHeight = 19.sp)
+        Text(text, color = color, fontSize = 12.sp, lineHeight = 17.sp)
     }
 }
 
@@ -211,7 +211,7 @@ fun RadioRow(
                 }
             }
             if (!description.isNullOrEmpty()) {
-                Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(description, color = if (enabled) SecondaryText else TertiaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -243,7 +243,7 @@ fun TickRow(
                 lineHeight = 20.sp
             )
             if (!description.isNullOrEmpty()) {
-                Text(description, color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(description, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
         if (onHelp != null) {
@@ -337,7 +337,7 @@ fun ResultBannerView(banner: ResultBanner, onClose: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(banner.title, color = color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
             if (banner.detail.isNotEmpty()) {
-                Text(banner.detail, color = SecondaryText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 1.dp))
+                Text(banner.detail, color = SecondaryText, fontSize = 11.5.sp, lineHeight = 16.5.sp, modifier = Modifier.padding(top = 1.dp))
             }
         }
         Box(Modifier.size(28.dp).clickable(onClick = onClose), contentAlignment = Alignment.Center) {

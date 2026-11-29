@@ -319,8 +319,8 @@ fun FieldHelp(text: String, error: Boolean = false) {
     Text(
         text,
         color = if (error) NoShowStatusColor else SecondaryText,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
+        fontSize = 11.5.sp,
+        lineHeight = 16.5.sp,
         modifier = Modifier.padding(start = 4.dp, top = 6.dp)
             .bringIntoViewRequester(requester)
     )
@@ -332,8 +332,8 @@ fun PageNote(text: String, color: Color = SecondaryText, centred: Boolean = fals
     Text(
         text,
         color = color,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
         modifier = Modifier.padding(top = top).fillMaxWidth(),
         textAlign = if (centred) androidx.compose.ui.text.style.TextAlign.Center else null
     )
@@ -361,7 +361,7 @@ fun NoticeBox(title: String?, text: String, tone: NoticeTone, top: Dp = 12.dp) {
             Text(title, color = if (tone == NoticeTone.INFO) PrimaryText else color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 19.sp)
             Spacer(Modifier.height(2.dp))
         }
-        Text(text, color = color, fontSize = 13.sp, lineHeight = 19.sp)
+        Text(text, color = color, fontSize = 12.sp, lineHeight = 17.sp)
     }
 }
 
