@@ -15,6 +15,7 @@ import json
 
 from app import (
     BOT_UNAVAILABLE_NOTICE,
+    MOBILE_NOT_OFFERED_NOTICE,
     SERVER_VERSION,
     TERMINAL_UPDATE_NOT_OFFERED_NOTICE,
     TERMINAL_UPDATE_OFFERED_NOTICE,
@@ -76,6 +77,9 @@ class QueueStatusApiTest(unittest.TestCase):
                 "SITE_ROOT": str(Path(self.temporary_directory.name) / "site"),
                 "TERMINAL_UPDATE_MANIFEST": str(
                     Path(self.temporary_directory.name) / "terminal-update.json"
+                ),
+                "MOBILE_UPDATE_MANIFEST": str(
+                    Path(self.temporary_directory.name) / "mobile-update.json"
                 ),
                 "RELEASE_CHECK_ENABLED": False,
             }
@@ -472,6 +476,408 @@ class QueueStatusApiTest(unittest.TestCase):
             json={"qq": "12345678", "password": "lookup-budget-password"},
         )
         self.assertEqual(200, login.status_code, login.get_json())
+
+    # The player app (移动端) signs in with a token in the Authorization header (2026-11-28).
+
+    def bind_web_account(self, password="app-password"):
+        self.assertEqual(
+            204,
+            self.client.post(
+                "/api/queue-status", json=self.remote_ready_snapshot(), headers=self.headers
+            ).status_code,
+        )
+        binding = self.client.post(
+            "/api/queue-terminal/player-bindings",
+            json={"profile_id": self.profile_id},
+            headers=self.headers,
+        ).get_json()
+        completed = self.client.post(
+            f"/api/player-account/bindings/{binding['binding_token']}/complete",
+            json={"password": password},
+        )
+        self.assertEqual(201, completed.status_code, completed.get_json())
+        return completed.get_json()["account"]
+
+    def mobile_login(self, password="app-password"):
+        app_client = self.app.test_client()
+        response = app_client.post(
+            "/api/player-account/login",
+            json={"qq": "12345678", "password": password, "client": "MOBILE"},
+        )
+        self.assertEqual(200, response.status_code, response.get_json())
+        return response
+
+    def session_row(self, account_id, client):
+        connection = sqlite3.connect(self.database_path)
+        connection.row_factory = sqlite3.Row
+        try:
+            return connection.execute(
+                "SELECT * FROM player_web_session WHERE account_id = ? AND client = ?",
+                (account_id, client),
+            ).fetchone()
+        finally:
+            connection.close()
+
+    def test_mobile_login_answers_with_a_token_instead_of_cookies(self):
+        self.bind_web_account()
+        before = int(time.time())
+        login = self.mobile_login()
+        payload = login.get_json()
+        token = payload["session_token"]
+        bearer = {"Authorization": f"Bearer {token}"}
+
+        self.assertNotIn("csrf_token", payload)
+        self.assertEqual([], login.headers.getlist("Set-Cookie"))
+        self.assertGreaterEqual(payload["session_expires_at"], before + 7776000)
+        current = self.app.test_client().get("/api/player-account", headers=bearer)
+        self.assertEqual(200, current.status_code, current.get_json())
+        self.assertIsNone(current.get_json()["csrf_token"])
+        self.assertEqual("12345678", current.get_json()["account"]["profile"]["qq_number"])
+
+        # The app's token is not accepted as a cookie, nor the website's as a bearer token.
+        as_cookie = self.app.test_client()
+        as_cookie.set_cookie("maimai_q_session", token)
+        self.assertEqual(401, as_cookie.get("/api/player-account").status_code)
+        web_token = self.client.get_cookie("maimai_q_session").value
+        self.assertEqual(
+            401,
+            self.app.test_client().get(
+                "/api/player-account", headers={"Authorization": f"Bearer {web_token}"}
+            ).status_code,
+        )
+
+        unknown_client = self.app.test_client().post(
+            "/api/player-account/login",
+            json={"qq": "12345678", "password": "app-password", "client": "TV"},
+        )
+        self.assertEqual(400, unknown_client.status_code)
+        self.assertEqual("INVALID_SESSION_CLIENT", unknown_client.get_json()["code"])
+
+    def test_mobile_session_writes_without_csrf_and_signs_out(self):
+        account = self.bind_web_account()
+        bearer = {"Authorization": f"Bearer {self.mobile_login().get_json()['session_token']}"}
+        app_client = self.app.test_client()
+
+        updated = app_client.patch(
+            "/api/player-account/profile",
+            json={
+                "expected_profile_revision": account["profile"]["profile_revision"],
+                "notify_machine_status": False,
+            },
+            headers=bearer,
+        )
+        self.assertEqual(200, updated.status_code, updated.get_json())
+        # The website still needs its CSRF token.
+        web_without_csrf = self.client.patch(
+            "/api/player-account/profile",
+            json={
+                "expected_profile_revision": updated.get_json()["account"]["profile"][
+                    "profile_revision"
+                ],
+                "notify_machine_status": True,
+            },
+        )
+        self.assertEqual(403, web_without_csrf.status_code)
+
+        signed_out = app_client.post("/api/player-account/logout", headers=bearer)
+        self.assertEqual(200, signed_out.status_code)
+        self.assertEqual(401, app_client.get("/api/player-account", headers=bearer).status_code)
+        # Signing the app out leaves the website signed in.
+        self.assertEqual(200, self.client.get("/api/player-account").status_code)
+
+    def test_mobile_session_end_moves_forward_with_use_and_the_website_end_does_not(self):
+        with patch("app.time.time", return_value=3_000_000):
+            account = self.bind_web_account()
+            token = self.mobile_login().get_json()["session_token"]
+        account_id = account["account_id"]
+        self.assertEqual(3_000_000 + 7776000, self.session_row(account_id, "MOBILE")["expires_at"])
+        web_end = self.session_row(account_id, "WEB")["expires_at"]
+
+        with patch("app.time.time", return_value=3_000_000 + 86_400):
+            self.assertEqual(
+                200,
+                self.app.test_client().get(
+                    "/api/player-account", headers={"Authorization": f"Bearer {token}"}
+                ).status_code,
+            )
+            self.assertEqual(200, self.client.get("/api/player-account").status_code)
+
+        self.assertEqual(
+            3_000_000 + 86_400 + 7776000, self.session_row(account_id, "MOBILE")["expires_at"]
+        )
+        self.assertEqual(web_end, self.session_row(account_id, "WEB")["expires_at"])
+
+    def test_password_change_on_the_website_signs_the_app_out(self):
+        self.bind_web_account(password="old-password")
+        bearer = {
+            "Authorization": "Bearer "
+            + self.mobile_login(password="old-password").get_json()["session_token"]
+        }
+        changed = self.client.post(
+            "/api/player-account/password",
+            json={
+                "current_password": "old-password",
+                "new_password": "new-password",
+                "new_password_confirmation": "new-password",
+            },
+            headers={"X-CSRF-Token": self.client.get_cookie("maimai_q_session_csrf").value},
+        )
+        self.assertEqual(200, changed.status_code, changed.get_json())
+        self.assertEqual(
+            401, self.app.test_client().get("/api/player-account", headers=bearer).status_code
+        )
+
+    def test_binding_and_profile_creation_can_sign_the_app_in(self):
+        self.assertEqual(
+            204,
+            self.client.post(
+                "/api/queue-status", json=self.remote_ready_snapshot(), headers=self.headers
+            ).status_code,
+        )
+        binding = self.client.post(
+            "/api/queue-terminal/player-bindings",
+            json={"profile_id": self.profile_id},
+            headers=self.headers,
+        ).get_json()
+        app_client = self.app.test_client()
+        bound = app_client.post(
+            f"/api/player-account/bindings/{binding['binding_token']}/complete",
+            json={"password": "app-password", "client": "MOBILE"},
+        )
+        self.assertEqual(201, bound.status_code, bound.get_json())
+        self.assertIn("session_token", bound.get_json())
+        self.assertEqual([], bound.headers.getlist("Set-Cookie"))
+
+        token = self.open_profile_creation(71)
+        created = app_client.post(
+            f"/api/player-profile-creation/sessions/{token}/complete",
+            json=self.profile_creation_body(client="MOBILE"),
+        )
+        self.assertEqual(201, created.status_code, created.get_json())
+        self.assertEqual([], created.headers.getlist("Set-Cookie"))
+        created_account = app_client.get(
+            "/api/player-account",
+            headers={"Authorization": f"Bearer {created.get_json()['session_token']}"},
+        )
+        self.assertEqual(200, created_account.status_code, created_account.get_json())
+        self.assertEqual(
+            "网页建档玩家", created_account.get_json()["account"]["profile"]["nickname"]
+        )
+
+    def mobile_bearer_for_bound_profile(self):
+        binding = self.client.post(
+            "/api/queue-terminal/player-bindings",
+            json={"profile_id": self.profile_id},
+            headers=self.headers,
+        ).get_json()
+        bound = self.app.test_client().post(
+            f"/api/player-account/bindings/{binding['binding_token']}/complete",
+            json={"password": "app-password", "client": "MOBILE"},
+        )
+        self.assertEqual(201, bound.status_code, bound.get_json())
+        return {"Authorization": f"Bearer {bound.get_json()['session_token']}"}
+
+    def test_player_status_is_short_while_nothing_changed_and_lists_own_events(self):
+        self.publish(self.remote_ready_snapshot(revision=4, with_registration=True))
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+
+        self.assertEqual(401, app_client.get("/api/player-account/status").status_code)
+        first = app_client.get("/api/player-account/status", headers=bearer).get_json()
+        self.assertTrue(first["changed"])
+        self.assertTrue(first["version"].endswith(":4"))
+        self.assertEqual(["公开昵称"], [item["display_id"] for item in first["registrations"]])
+        # A fresh start gets the latest cursor but no old events to replay.
+        self.assertEqual([], first["events"])
+
+        unchanged = app_client.get(
+            "/api/player-account/status",
+            query_string={"since": first["version"], "after_event": first["latest_event_cursor"]},
+            headers=bearer,
+        ).get_json()
+        self.assertFalse(unchanged["changed"])
+        self.assertNotIn("registrations", unchanged)
+        self.assertEqual([], unchanged["events"])
+
+        event_id = "00000000-0000-0000-0000-000000000731"
+        changed_snapshot = self.remote_ready_snapshot(revision=5, with_registration=True)
+        changed_snapshot["recent_events"] = [
+            self.event(event_id, "REGISTRATION_UPDATED", int(time.time() * 1000))
+        ]
+        self.publish(changed_snapshot)
+        changed = app_client.get(
+            "/api/player-account/status",
+            query_string={"since": first["version"], "after_event": first["latest_event_cursor"]},
+            headers=bearer,
+        ).get_json()
+        self.assertTrue(changed["changed"])
+        self.assertTrue(changed["version"].endswith(":5"))
+        self.assertEqual([event_id], [item["event_id"] for item in changed["events"]])
+        self.assertEqual("a" * 24, changed["events"][0]["registration_id"])
+        self.assertEqual(changed["events"][0]["cursor"], changed["latest_event_cursor"])
+
+        # Once handled, the event is not listed again.
+        again = app_client.get(
+            "/api/player-account/status",
+            query_string={
+                "since": changed["version"],
+                "after_event": changed["latest_event_cursor"],
+            },
+            headers=bearer,
+        ).get_json()
+        self.assertEqual([], again["events"])
+        self.assertEqual(
+            400,
+            app_client.get(
+                "/api/player-account/status",
+                query_string={"after_event": "x"},
+                headers=bearer,
+            ).status_code,
+        )
+
+    def test_player_status_says_when_the_registration_is_in_the_next_group(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+        before = app_client.get("/api/player-account/status", headers=bearer).get_json()
+
+        next_snapshot = self.remote_ready_snapshot(revision=5, with_registration=True)
+        next_snapshot["machines"]["A"]["waiting_positions"][0]["registrations"][0][
+            "next_group"
+        ] = True
+        self.publish(next_snapshot)
+        after = app_client.get(
+            "/api/player-account/status",
+            query_string={"since": before["version"]},
+            headers=bearer,
+        ).get_json()
+
+        self.assertIs(False, before["registrations"][0]["next_group"])
+        self.assertIs(True, after["registrations"][0]["next_group"])
+
+    def test_player_status_gives_the_times_of_the_ongoing_notification(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        registration = snapshot["machines"]["A"]["waiting_positions"][0]["registrations"][0]
+        registration["online_check_in_started_at"] = registration["created_at"] + 60_000
+        self.publish(snapshot)
+        status = self.app.test_client().get(
+            "/api/player-account/status", headers=self.mobile_bearer_for_bound_profile()
+        ).get_json()
+
+        own = status["registrations"][0]
+        self.assertEqual(registration["created_at"], own["created_at"])
+        self.assertEqual(registration["created_at"] + 60_000, own["online_check_in_started_at"])
+        self.assertIsNone(own["playing_started_at"], "only in a playing position")
+        self.assertEqual([], own["partner_display_ids"])
+
+    def test_player_status_refuses_too_many_requests_from_one_session(self):
+        self.app.config["PLAYER_STATUS_LIMIT_PER_MINUTE"] = 3
+        self.publish(self.remote_ready_snapshot(revision=4, with_registration=True))
+        bearer = self.mobile_bearer_for_bound_profile()
+        other = {
+            "Authorization": "Bearer "
+            + self.app.test_client().post(
+                "/api/player-account/login",
+                json={"qq": "12345678", "password": "app-password", "client": "MOBILE"},
+            ).get_json()["session_token"]
+        }
+        app_client = self.app.test_client()
+
+        answers = [
+            app_client.get("/api/player-account/status", headers=bearer).status_code
+            for _ in range(4)
+        ]
+        self.assertEqual([200, 200, 200, 429], answers)
+        self.assertEqual(
+            200, app_client.get("/api/player-account/status", headers=other).status_code
+        )
+
+    def test_player_status_does_not_list_events_of_other_players(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+        start = app_client.get("/api/player-account/status", headers=bearer).get_json()
+
+        other_event = self.event(
+            "00000000-0000-0000-0000-000000000732",
+            "REGISTRATION_UPDATED",
+            int(time.time() * 1000),
+        )
+        other_event["registration_ids"] = ["f" * 24]
+        changed_snapshot = self.remote_ready_snapshot(revision=5, with_registration=True)
+        changed_snapshot["recent_events"] = [other_event]
+        self.publish(changed_snapshot)
+        answer = app_client.get(
+            "/api/player-account/status",
+            query_string={"after_event": start["latest_event_cursor"]},
+            headers=bearer,
+        ).get_json()
+        self.assertEqual([], answer["events"])
+        self.assertGreater(answer["latest_event_cursor"], start["latest_event_cursor"])
+
+    def test_signed_in_app_sees_and_registers_only_its_own_profile(self):
+        snapshot = self.remote_ready_snapshot(revision=4)
+        other = self.player_profile()
+        other.update(
+            profile_id="00000000-0000-0000-0000-000000000902",
+            nickname="别的玩家",
+            qq_number="23456780",
+        )
+        snapshot["private_player_profiles"].append(other)
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        token = self.open_mobile_session(snapshot, 72)
+        app_client = self.app.test_client()
+
+        web_view = self.app.test_client().get(f"/api/queue-mobile/sessions/{token}").get_json()
+        app_view = app_client.get(f"/api/queue-mobile/sessions/{token}", headers=bearer).get_json()
+        self.assertEqual(2, len(web_view["profiles"]))
+        self.assertEqual(
+            [self.profile_id], [profile["profile_id"] for profile in app_view["profiles"]]
+        )
+        self.assertEqual({}, app_view["profile_aliases"])
+        self.assertEqual(
+            401,
+            app_client.get(
+                f"/api/queue-mobile/sessions/{token}",
+                headers={"Authorization": "Bearer not-a-session"},
+            ).status_code,
+        )
+
+        endpoint = f"/api/queue-mobile/sessions/{token}/submit"
+        someone_else = app_client.post(
+            endpoint,
+            json={
+                "request_id": "00000000-0000-0000-0000-000000000873",
+                "profile_id": other["profile_id"],
+                "expected_profile_revision": 3,
+            },
+            headers=bearer,
+        )
+        new_profile = app_client.post(
+            endpoint,
+            json={
+                "request_id": "00000000-0000-0000-0000-000000000874",
+                "new_profile": self.mobile_new_profile(),
+            },
+            headers=bearer,
+        )
+        own = app_client.post(
+            endpoint,
+            json={
+                "request_id": "00000000-0000-0000-0000-000000000875",
+                "profile_id": self.profile_id,
+                # Binding the web account raised it; the app reads it from the session.
+                "expected_profile_revision": app_view["profiles"][0]["profile_revision"],
+            },
+            headers=bearer,
+        )
+        self.assertEqual(403, someone_else.status_code)
+        self.assertEqual("MOBILE_OWN_PROFILE_ONLY", someone_else.get_json()["code"])
+        self.assertEqual(403, new_profile.status_code)
+        self.assertEqual(202, own.status_code, own.get_json())
 
     def test_mobile_player_profile_creation_creates_bound_account_and_syncs_profile(self):
         snapshot = self.remote_ready_snapshot()
@@ -11878,6 +12284,37 @@ class QueueStatusApiTest(unittest.TestCase):
             json.dumps({"version": version}), encoding="utf-8"
         )
 
+    def test_versions_shows_the_player_app_package_the_venue_offers(self):
+        self.enable_release_check(
+            {
+                "mobile": {"version": "1.1.1", "build": 4},
+                "server": {"version": SERVER_VERSION},
+            }
+        )
+        _, without_package = self.versions()
+        Path(self.app.config["MOBILE_UPDATE_MANIFEST"]).write_text(
+            json.dumps(
+                {
+                    "versionCode": 3,
+                    "versionName": "1.1.0",
+                    "tag": "v1.1.0",
+                    "asset": "maimai-Q-1.1.0-3-mobile.apk",
+                    "sha256": "0" * 64,
+                }
+            ),
+            encoding="utf-8",
+        )
+        _, with_package = self.versions()
+
+        self.assertEqual("UNAVAILABLE", without_package["mobile"]["status"])
+        self.assertFalse(without_package["mobile"]["available"])
+        self.assertEqual(MOBILE_NOT_OFFERED_NOTICE, without_package["mobile"]["notice"])
+        mobile = with_package["mobile"]
+        self.assertEqual("PROJECT_UPDATE", mobile["status"])
+        self.assertEqual({"version": "1.1.0", "build": 3}, mobile["offered"])
+        self.assertEqual({"version": "1.1.0", "build": 3}, mobile["current"])
+        self.assertEqual("1.1.1", mobile["published"]["version"])
+
     def write_terminal_manifest(self, version, build):
         Path(self.app.config["TERMINAL_UPDATE_MANIFEST"]).write_text(
             json.dumps(
@@ -11920,7 +12357,7 @@ class QueueStatusApiTest(unittest.TestCase):
         payload = response.get_json()
         return payload, {component["key"]: component for component in payload["components"]}
 
-    def test_versions_lists_four_components_in_order_with_their_names(self):
+    def test_versions_lists_five_components_in_order_with_their_names(self):
         self.publish_terminal("1.0.1", 75)
         self.write_terminal_manifest("1.0.1", 75)
         self.write_site_version("1.0.1")
@@ -11936,11 +12373,11 @@ class QueueStatusApiTest(unittest.TestCase):
             payload, components = self.versions()
 
         self.assertEqual(
-            ["terminal", "server", "website", "bot"],
+            ["terminal", "mobile", "server", "website", "bot"],
             [component["key"] for component in payload["components"]],
         )
         self.assertEqual(
-            ["现场终端", "服务端", "网页端", "QQ Bot"],
+            ["现场终端", "移动端", "服务端", "网页端", "QQ Bot"],
             [component["name"] for component in payload["components"]],
         )
         self.assertEqual(

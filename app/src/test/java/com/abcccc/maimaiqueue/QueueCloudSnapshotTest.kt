@@ -530,6 +530,54 @@ class QueueCloudSnapshotTest {
     }
 
     @Test
+    fun publicSnapshotMarksOnlyTheGroupThatPlaysNext() {
+        val machine = buildPublicQueueSnapshot(
+            state(
+                machineA = MachineQueue(
+                    playing = listOf(registration(1, "正在游玩")),
+                    waiting = listOf(registration(2, "下一组"), registration(3, "再下一组"))
+                )
+            ),
+            terminalId = "terminal-1",
+            capturedAtMillis = 1_000L
+        ).getJSONObject("machines").getJSONObject("A")
+        val positions = machine.getJSONArray("waiting_positions")
+        fun registrationAt(index: Int) =
+            positions.getJSONObject(index).getJSONArray("registrations").getJSONObject(0)
+
+        assertEquals("下一组", registrationAt(0).getString("display_id"))
+        assertTrue(registrationAt(0).optBoolean("next_group"))
+        assertFalse(registrationAt(1).has("next_group"))
+        // The playing registration is not "next".
+        assertFalse(machine.getJSONArray("playing").getJSONObject(0).has("next_group"))
+    }
+
+    @Test
+    fun stoppedMachineMarksNoGroupAsNext() {
+        val state = state(
+            machineA = MachineQueue(waiting = listOf(registration(2, "等待玩家")))
+        ).let { state ->
+            state.copy(
+                machines = state.machines + (
+                    MachineId.A to state.machine(MachineId.A).copy(
+                        status = MachineStatus().stop(
+                            reason = MachineStopReason.MAINTENANCE,
+                            atMillis = 900L
+                        )
+                    )
+                )
+            )
+        }
+
+        val registration = buildPublicQueueSnapshot(state, "terminal-1", 1_000L)
+            .getJSONObject("machines").getJSONObject("A")
+            .getJSONArray("waiting_positions").getJSONObject(0)
+            .getJSONArray("registrations").getJSONObject(0)
+
+        assertFalse(registration.has("next_group"))
+    }
+
+    @Test
     fun stoppedMachineDoesNotPublishARunningTimerOrWaitEstimate() {
         val nowMillis = 1_000_000L
         val state = state(
