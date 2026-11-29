@@ -12517,7 +12517,7 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(22_600_000, payload["published"]["checked_at"])
 
     def test_versions_failed_release_check_keeps_the_last_answer_and_retries_later(self):
-        calls = self.enable_release_check({"server": {"version": "1.0.3"}})
+        calls = self.enable_release_check({"server": {"version": "99.0.0"}})
         with patch("app.time.time", return_value=1_000):
             self.versions()
         self.app.config["RELEASE_FETCHER"] = lambda repository: calls.append(repository) or (
