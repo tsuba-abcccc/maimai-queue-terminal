@@ -33,7 +33,7 @@
 
 ## 1.1.0 · 移动端第一期、现场终端流畅度与修复（开发中）
 
-- **移动端（玩家应用）第一期**：安卓 10 及以上，方案和详细设计见 [`releases/player-app-plan.md`](releases/player-app-plan.md)、[`releases/player-app-design.md`](releases/player-app-design.md)。在分支 `claude/player-app` 上开发，2026-11-30 并入 `main`（`f8a062a`，维护者：“移动端已就绪，现在可以合并”），开发过程见 [`handoff/2026-11-28-player-app.md`](handoff/2026-11-28-player-app.md)。机厅实例服务端已在 11-30 先行更新到这个分支的服务端（1.1.0）。
+- **移动端（玩家应用）第一期**：安卓 10 及以上，方案和详细设计见 [`releases/player-app-plan.md`](releases/player-app-plan.md)、[`releases/player-app-design.md`](releases/player-app-design.md)。在分支 `claude/player-app` 上开发，2026-11-30 并入 `main`（`f8a062a`，维护者：“移动端已就绪，现在可以合并”），开发过程见交接记录 [`handoff/2026-11-17-project-review.md`](handoff/2026-11-17-project-review.md) 7.178。机厅实例服务端已在 11-30 先行更新到这个分支的服务端（1.1.0）。
 - **现场终端卡顿修复**：首页不再每秒整页重绘，发布版开启代码优化（R8），见 [`releases/terminal-performance-2026-11.md`](releases/terminal-performance-2026-11.md)。已并入 `main`（`798c901`）。平板实测由维护者暂缓。
 - **原定 1.0.3 的修复**（维护者 2026-11-28 在 1.0.2 发布后指出；已提交为 `6bde962`）：
   - 服务端和网页端版本显示“高于公开版本”：机厅版本比上次读到的发布更新时，下一次有人打开“版本信息”就立刻再查询 GitHub（维护者：“如果是高于公开版本，就立刻查询是否现在才是最新版本”），两次至少相隔 1 分钟。维护者的机厅仍运行 1.0.2，要部署后才是这个行为。
