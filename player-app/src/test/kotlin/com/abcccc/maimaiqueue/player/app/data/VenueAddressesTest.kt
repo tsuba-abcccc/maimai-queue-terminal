@@ -29,6 +29,12 @@ class VenueAddressesTest {
         assertEquals("http://localhost:8791", VenueAddresses.normalize("http://localhost:8791", keepLocalHttp = true))
         assertEquals("https://localhost:8791", VenueAddresses.normalize("http://localhost:8791"))
         assertEquals("https://queue.example.com", VenueAddresses.normalize("http://queue.example.com", keepLocalHttp = true))
+        // A test server on one's own network (测试包).
+        assertEquals("http://192.168.1.20:8080", VenueAddresses.normalize("http://192.168.1.20:8080", keepLocalHttp = true))
+        assertEquals("http://10.0.0.5", VenueAddresses.normalize("http://10.0.0.5", keepLocalHttp = true))
+        assertEquals("http://172.20.3.4", VenueAddresses.normalize("http://172.20.3.4", keepLocalHttp = true))
+        assertEquals("https://172.32.3.4", VenueAddresses.normalize("http://172.32.3.4", keepLocalHttp = true))
+        assertEquals("https://192.168.1.20:8080", VenueAddresses.normalize("http://192.168.1.20:8080"))
     }
 
     @Test

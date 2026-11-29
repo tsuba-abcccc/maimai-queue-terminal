@@ -380,7 +380,7 @@ class AppState(private val context: Context) {
     fun checkAddress() {
         if (addressChecking) return
         // The address is tidied here, when 继续 is pressed, and the field shows the tidied form.
-        address = VenueAddresses.normalize(address, keepLocalHttp = com.abcccc.maimaiqueue.player.app.BuildConfig.DEBUG)
+        address = VenueAddresses.normalize(address, keepLocalHttp = com.abcccc.maimaiqueue.player.app.BuildConfig.DEBUG || com.abcccc.maimaiqueue.player.app.BuildConfig.TEST_BUILD)
         val origin = originOf(address) ?: run {
             addressError = ADDRESS_UNREACHABLE
             return

@@ -14,7 +14,11 @@ object VenueAddresses {
     /** Hosts of the developer's own computer, seen from the emulator, that debug builds may reach over http. */
     private val LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2")
 
-    /** [keepLocalHttp]: debug builds only, so that the local demo server (plain http) can still be used. */
+    /**
+     * [keepLocalHttp]: debug builds and the 测试包 only, so that a local demo or a test server on
+     * one's own network (plain http) can still be used: this computer and the private address
+     * ranges 10.x, 172.16–31.x and 192.168.x.
+     */
     fun normalize(text: String, keepLocalHttp: Boolean = false): String {
         val typed = text.trim().replace('：', ':')
         if (typed.isEmpty()) return typed
@@ -28,6 +32,11 @@ object VenueAddresses {
         }
     }
 
-    private fun isLocal(address: String): Boolean =
-        runCatching { URI(address).host?.lowercase() in LOCAL_HOSTS }.getOrDefault(false)
+    private fun isLocal(address: String): Boolean {
+        val host = runCatching { URI(address).host?.lowercase() }.getOrNull() ?: return false
+        if (host in LOCAL_HOSTS) return true
+        val parts = host.split('.').map { it.toIntOrNull() ?: return false }
+        if (parts.size != 4 || parts.any { it !in 0..255 }) return false
+        return parts[0] == 10 || (parts[0] == 172 && parts[1] in 16..31) || (parts[0] == 192 && parts[1] == 168)
+    }
 }

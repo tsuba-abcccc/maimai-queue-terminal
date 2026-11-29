@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 测试包 only. Android cannot list address ranges here, so plain HTTP is permitted; the app keeps
+     http:// only for this computer and local-network addresses (VenueAddresses), and turns every
+     other address into https:// as the release build does. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

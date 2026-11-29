@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 测试包 only: plain HTTP to this computer and to local-network test servers
+     (res/xml/preview_network_security.xml). The release build keeps Android's default of HTTPS only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/preview_network_security" />
+</manifest>

@@ -24,6 +24,7 @@ android {
         versionCode = playerAppVersionCode
         versionName = playerAppVersionName
         resValue("string", "app_name", "maimai Q")
+        buildConfigField("boolean", "TEST_BUILD", "false")
     }
 
     buildTypes {
@@ -33,6 +34,17 @@ android {
                 enable = true
             }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        // 测试包 (maintainer 2026-11-29: “先调试”): the release build, signed with the debug key so
+        // that it installs without the release keystore, named “1.1.0-test”. A release-signed
+        // package cannot replace it; uninstall it first. It may use plain http to this computer
+        // and to local-network addresses (src/preview), for a test server on one's own network.
+        create("preview") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            versionNameSuffix = "-test"
+            buildConfigField("boolean", "TEST_BUILD", "true")
         }
     }
     compileOptions {
