@@ -100,7 +100,7 @@ fun ProfilePageScreen(
         // P3
         ProfilePage.QQ -> FullPage(
             title = "填写 QQ 号",
-            subtitle = "QQ 号用于登录网页账户、QQ Bot 识别玩家和发送排队通知，也会显示在登记菜单中，供现场联系。",
+            subtitle = "QQ 号用于登录玩家账户、QQ Bot 识别玩家和发送排队通知，也会显示在登记菜单中，供现场联系。",
             onBack = callbacks.onBack,
             bottom = save
         ) {

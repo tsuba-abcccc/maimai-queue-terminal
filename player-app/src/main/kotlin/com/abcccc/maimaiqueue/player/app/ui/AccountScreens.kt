@@ -37,12 +37,12 @@ import com.abcccc.maimaiqueue.player.AccountBinding
 import com.abcccc.maimaiqueue.player.NotificationSettings
 import com.abcccc.maimaiqueue.player.ProfileCreationDraft
 
-// 扫码绑定网页账户 (S4) and 扫码创建网页玩家资料 (S5), design 二 and 3.7. S4 is the website's
+// 扫码绑定玩家账户 (S4) and 扫码创建玩家账户 (S5), design 二 and 3.7. S4 is the website's
 // binding (PlayerAccountDialog.vue) on a page; S5 the website's creation (MobileProfileCreationFlow.vue)
 // in the terminal's steps (QueueTerminalUi.kt, ProfileSetupStep) plus 账户密码 and the summary.
 // Both sign the app in when done.
 
-/** S4: one 绑定网页账户 code. */
+/** S4: one 绑定玩家账户 code. */
 class BindingState(val token: String, val binding: AccountBinding) {
     var password by mutableStateOf("")
     var confirmation by mutableStateOf("")
@@ -52,14 +52,14 @@ class BindingState(val token: String, val binding: AccountBinding) {
 
 /** The account the app is signed in to when a code of another one is scanned (design 3.7). */
 private fun switchingNotice(signedInNickname: String?): String? =
-    signedInNickname?.let { "当前已登录“$it”。完成后，移动端将改为登录这份资料的网页账户。" }
+    signedInNickname?.let { "当前已登录“$it”。完成后，移动端将改为登录这份资料的玩家账户。" }
 
 @Composable
 fun BindingScreen(state: BindingState, signedInNickname: String?, onBack: () -> Unit, onSubmit: () -> Unit) {
     val binding = state.binding
     FullPage(
-        title = "绑定网页账户",
-        subtitle = "请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定网页账户；之后使用 QQ 和密码登录。",
+        title = "绑定玩家账户",
+        subtitle = "请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 和密码登录。",
         onBack = onBack,
         bottom = {
             BarButton(
@@ -102,7 +102,7 @@ enum class CreationStep { IDENTITY, CONTACT, PREFERENCE, NOTIFICATIONS, PASSWORD
 
 enum class CreationOutcome { FORM, SUBMIT_ERROR, REJECTED }
 
-/** S5: one 创建网页玩家资料 code. */
+/** S5: one 创建玩家账户 code. */
 class CreationState(val token: String, val venueName: String?) {
     var draft by mutableStateOf(ProfileCreationDraft())
     var step by mutableStateOf(CreationStep.IDENTITY)
@@ -147,7 +147,7 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
             ResultPage(
                 mark = ResultMark.WARNING,
                 top = 150.dp,
-                title = "无法继续创建网页玩家资料",
+                title = "无法继续创建玩家账户",
                 text = state.outcomeDetail,
                 primary = "重新打开" to callbacks.onReopen,
                 secondary = "返回排队状态" to callbacks.onLeave
@@ -186,7 +186,7 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
         CreationStep.PREFERENCE -> "选择默认游玩偏好" to "使用这份资料创建登记时，默认采用这里的选择。"
         CreationStep.NOTIFICATIONS -> "设置排队通知" to "排队通知由 QQ Bot 以私信发送。需要添加现场 QQ Bot 为好友，才能接收主动私信通知。"
         CreationStep.PASSWORD -> "设置账户密码" to "请设置本人能够记住的密码；忘记密码时，需要联系管理员重置。"
-        CreationStep.SUMMARY -> "确认玩家资料" to "创建后，这份玩家资料会保存到当前机厅的玩家资料库，并立即绑定网页账户；之后可以使用 QQ 和密码登录网页修改资料。"
+        CreationStep.SUMMARY -> "确认玩家资料" to "玩家账户包含玩家资料和登录密码。创建后，玩家资料会保存到当前机厅的玩家资料库；之后可以使用 QQ 和密码登录账户，自行修改资料。"
     }
     val canGoOn = when (state.step) {
         CreationStep.IDENTITY -> draft.nicknameValid
@@ -305,7 +305,7 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
                     RowDivider()
                     DetailRow("排队通知", creationNotificationSummary(draft.notifications)) { edit(CreationStep.NOTIFICATIONS) }
                 }
-                PageNote("绑定网页账户后，QQ 号会显示在网页端的登记详情中，现场终端默认不能编辑这份玩家资料；之后可以登录网页账户更改这两项设置。")
+                PageNote("创建玩家账户后，QQ 号会显示在网页端的登记详情中，现场终端默认不能编辑这份玩家资料；之后可以登录账户更改这两项设置。")
                 if (state.error.isNotEmpty()) FieldHelp(state.error, error = true)
             }
         }

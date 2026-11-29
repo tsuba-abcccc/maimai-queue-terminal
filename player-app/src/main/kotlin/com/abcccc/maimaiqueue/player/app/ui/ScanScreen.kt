@@ -63,7 +63,7 @@ import kotlinx.coroutines.delay
 // under it and 打开手电筒. What a code leads to is decided by [onText].
 
 private const val SCAN_TITLE = "扫描现场终端上的二维码"
-private const val SCAN_HINT = "加入排队、签到、绑定网页账户和创建玩家资料时，现场终端会显示二维码。"
+private const val SCAN_HINT = "加入排队、签到、绑定玩家账户和创建玩家账户时，现场终端会显示二维码。"
 private const val SCAN_UNREADABLE = "无法识别这张二维码。请扫描现场终端上显示的二维码。"
 
 /**
@@ -165,7 +165,7 @@ fun ScanSheetView(sheet: ScanSheet, callbacks: ScanSheetCallbacks) {
                 SheetPrimary("重新扫码", onClick = { callbacks.onClose(true) })
                 SheetTextButton("关闭") { callbacks.onClose(false) }
             }
-            // C2-a for the codes of 绑定网页账户 and 创建网页玩家资料 (mockup note: their own sentences).
+            // C2-a for the codes of 绑定玩家账户 and 创建玩家账户 (mockup note: their own sentences).
             is ScanSheet.Failed -> {
                 SheetTitle(sheet.title)
                 SheetText(sheet.text)

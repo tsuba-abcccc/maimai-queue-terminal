@@ -76,6 +76,22 @@ class AccountAndUpdateTest {
     }
 
     @Test
+    fun theSignInLookupTellsTheThreeCasesApart() {
+        val lookups = api(
+            200 to JSONObject().put("bound", true).put("state", "ACCOUNT").toString(),
+            200 to JSONObject().put("bound", false).put("state", "PROFILE").toString(),
+            200 to JSONObject().put("bound", false).put("state", "NONE").toString(),
+            // A server before 2026-11-29 sends bound only.
+            200 to JSONObject().put("bound", false).toString()
+        )
+        assertEquals(LoginLookup(true, "ACCOUNT"), lookups.loginLookupResult("12345678"))
+        assertEquals(LoginLookup(false, "PROFILE"), lookups.loginLookupResult("22223333"))
+        assertEquals(LoginLookup(false, "NONE"), lookups.loginLookupResult("33334444"))
+        assertEquals(LoginLookup(false, null), lookups.loginLookupResult("44445555"))
+        assertEquals("https://venue.example/api/player-account/login-lookup", requests.first().url)
+    }
+
+    @Test
     fun aRefusedChangeCarriesTheServersSentence() {
         try {
             api(409 to JSONObject().put("code", "PROFILE_UPDATED").put("error", "玩家资料已经在其他端更新，请刷新后重试。").toString())

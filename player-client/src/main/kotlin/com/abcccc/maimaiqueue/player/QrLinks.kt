@@ -9,10 +9,10 @@ enum class QrLinkKind(val parameter: String) {
     /** 使用移动设备登记 (the terminal's join flow, step 2): the scan page. */
     MOBILE_REGISTRATION("mobile_registration"),
 
-    /** 创建网页玩家资料. */
+    /** 创建玩家账户 (the terminal's 创建玩家资料 dialog). */
     PROFILE_CREATION("player_profile_creation"),
 
-    /** 绑定网页账户. */
+    /** 绑定玩家账户. */
     ACCOUNT_BINDING("account_binding")
 }
 

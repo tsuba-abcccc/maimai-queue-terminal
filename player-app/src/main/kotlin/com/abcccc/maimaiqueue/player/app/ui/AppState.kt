@@ -81,7 +81,7 @@ sealed interface ScanSheet {
     /** The venue the code names does not answer. */
     data object Unreachable : ScanSheet
 
-    /** A code of 绑定网页账户 or 创建网页玩家资料 that cannot be used, with the website's title and the server's sentence. */
+    /** A code of 绑定玩家账户 or 创建玩家账户 that cannot be used, with the website's title and the server's sentence. */
     data class Failed(val title: String, val text: String) : ScanSheet
 }
 
@@ -95,6 +95,8 @@ class LoginState {
     var error by mutableStateOf("")
     var submitting by mutableStateOf(false)
     var forgotPasswordVisible by mutableStateOf(false)
+    /** PROFILE or NONE when the QQ number has no 玩家账户; null from servers before 2026-11-29. */
+    var lookupState by mutableStateOf<String?>(null)
 
     fun reset() {
         step = LoginStep.QQ
@@ -395,8 +397,9 @@ class AppState(private val context: Context) {
         login.forgotPasswordVisible = false
         scope.launch {
             try {
-                val bound = withContext(Dispatchers.IO) { api.loginLookup(qq) }
-                login.step = if (bound) LoginStep.PASSWORD else LoginStep.UNBOUND
+                val lookup = withContext(Dispatchers.IO) { api.loginLookupResult(qq) }
+                login.lookupState = lookup.state
+                login.step = if (lookup.bound) LoginStep.PASSWORD else LoginStep.UNBOUND
                 login.password = ""
             } catch (error: Exception) {
                 login.error = messageOf(error)
@@ -626,7 +629,7 @@ class AppState(private val context: Context) {
         }
     }
 
-    // S4 扫码绑定网页账户, S5 扫码创建网页玩家资料
+    // S4 扫码绑定玩家账户, S5 扫码创建玩家账户
     var binding by mutableStateOf<BindingState?>(null)
         private set
     var creation by mutableStateOf<CreationState?>(null)
@@ -644,7 +647,7 @@ class AppState(private val context: Context) {
             screen = Screen.AccountBinding
         } catch (error: Exception) {
             // The website's binding dialog shows the server's sentence under its title.
-            showScanSheet(ScanSheet.Failed("绑定网页账户", messageOf(error)))
+            showScanSheet(ScanSheet.Failed("绑定玩家账户", messageOf(error)))
         }
     }
 
@@ -665,7 +668,7 @@ class AppState(private val context: Context) {
                 binding = null
                 signedInWith(session)
                 // The website's title once the account is bound.
-                ownActions.banner = ResultBanner(BannerKind.SUCCESS, "网页账户已绑定", "")
+                ownActions.banner = ResultBanner(BannerKind.SUCCESS, "玩家账户已绑定", "")
             } catch (error: Exception) {
                 state.error = messageOf(error)
             } finally {
@@ -679,13 +682,13 @@ class AppState(private val context: Context) {
         try {
             val session = withContext(Dispatchers.IO) { api.readProfileCreation(link.token) }
             if (session.status != "OPEN") {
-                showScanSheet(ScanSheet.Failed("无法继续创建网页玩家资料", CREATION_ALREADY_DONE))
+                showScanSheet(ScanSheet.Failed("无法继续创建玩家账户", CREATION_ALREADY_DONE))
                 return
             }
             creation = CreationState(link.token, session.venue.name)
             screen = Screen.ProfileCreation
         } catch (error: Exception) {
-            showScanSheet(ScanSheet.Failed("无法继续创建网页玩家资料", messageOf(error)))
+            showScanSheet(ScanSheet.Failed("无法继续创建玩家账户", messageOf(error)))
         }
     }
 
@@ -724,8 +727,8 @@ class AppState(private val context: Context) {
                 signedInWith(session)
                 ownActions.banner = ResultBanner(
                     BannerKind.SUCCESS,
-                    "网页玩家资料已创建",
-                    nickname?.let { "“$it”已经创建并绑定网页账户。" } ?: "玩家资料已经创建并绑定网页账户。"
+                    "玩家账户已创建",
+                    nickname?.let { "“$it”的玩家账户已经创建。" } ?: "玩家账户已经创建。"
                 )
             } catch (error: Exception) {
                 val code = (error as? PlayerApiException)?.code

@@ -134,13 +134,16 @@ data class AccountStatus(
     }
 }
 
-/** What the terminal shows when it opens 绑定网页账户 for a profile. */
+/** What the terminal shows when it opens 绑定玩家账户 for a profile. */
 data class AccountBinding(val nickname: String, val publicPlayerId: String?, val qqNumber: String?, val venue: Venue)
 
-/** A 创建网页玩家资料 session; only OPEN can be filled in. */
+/** The answer of the sign-in's first step. */
+data class LoginLookup(val bound: Boolean, val state: String?)
+
+/** A 创建玩家账户 session; only OPEN can be filled in. */
 data class ProfileCreationSession(val status: String, val venue: Venue)
 
-/** What the player fills in on 创建网页玩家资料 (S5), with the website's starting values. */
+/** What the player fills in on 创建玩家账户 (S5), with the website's starting values. */
 data class ProfileCreationDraft(
     val nickname: String = "",
     /** MALE, FEMALE or UNDISCLOSED. */
@@ -165,7 +168,7 @@ data class ProfileCreationDraft(
 }
 
 /**
- * The server's interfaces for a player (docs/cloud-queue-sync.md, 网页账户接口 and 移动端（玩家应用）
+ * The server's interfaces for a player (docs/cloud-queue-sync.md, 玩家账户接口 and 移动端（玩家应用）
  * 接口). [origin] is the venue's address, as https://queue.example.com; the interfaces are under
  * its /api. [sessionToken] gives the app's token, or null while nobody is signed in.
  *
@@ -270,8 +273,17 @@ class PlayerApi(
     // Signing in
 
     /** Whether a web account is bound to this QQ number. */
-    fun loginLookup(qqNumber: String): Boolean =
-        requestJson("POST", "/player-account/login-lookup", JSONObject().put("qq", qqNumber)).flag("bound")
+    fun loginLookup(qqNumber: String): Boolean = loginLookupResult(qqNumber).bound
+
+    /**
+     * Whether [qqNumber] has a 玩家账户, and when not, which of the other two cases it is
+     * (state: ACCOUNT, PROFILE — bound to a local 玩家资料 only — or NONE). Servers before
+     * 2026-11-29 send `bound` only; [state] is then null.
+     */
+    fun loginLookupResult(qqNumber: String): LoginLookup {
+        val payload = requestJson("POST", "/player-account/login-lookup", JSONObject().put("qq", qqNumber))
+        return LoginLookup(payload.flag("bound"), payload.string("state")?.takeIf { it in setOf("ACCOUNT", "PROFILE", "NONE") })
+    }
 
     fun login(qqNumber: String, password: String): PlayerSession = session(
         requestJson(
@@ -281,7 +293,7 @@ class PlayerApi(
         )
     )
 
-    /** The profile a 绑定网页账户 code of the terminal is for. */
+    /** The profile a 绑定玩家账户 code of the terminal is for. */
     fun readBinding(bindingToken: String): AccountBinding {
         val payload = requestJson("GET", "/player-account/bindings/${encode(bindingToken)}")
         val profile = payload.obj("profile") ?: payload
@@ -302,7 +314,7 @@ class PlayerApi(
         )
     )
 
-    /** The session of a 创建网页玩家资料 code of the terminal (MobileProfileCreationFlow.vue). */
+    /** The session of a 创建玩家账户 code of the terminal (MobileProfileCreationFlow.vue). */
     fun readProfileCreation(token: String): ProfileCreationSession {
         val payload = requestJson("GET", "/player-profile-creation/sessions/${encode(token)}")
         return ProfileCreationSession(

@@ -89,14 +89,14 @@ fun VenueAddressScreen(state: AppState, onBack: () -> Unit) {
     }
 }
 
-/** S3 登录玩家资料, in the website's three states. */
+/** S3 登录玩家账户, in the website's states. */
 @Composable
 fun LoginScreen(state: AppState, onBack: () -> Unit, onScan: () -> Unit) {
     val login = state.login
     when (login.step) {
         LoginStep.QQ -> FullPage(
-            title = "登录玩家资料",
-            subtitle = "先输入 QQ 号，确认是否已经绑定网页玩家资料。",
+            title = "登录玩家账户",
+            subtitle = "先输入 QQ 号，确认是否已经绑定玩家账户。",
             onBack = onBack,
             bottom = {
                 BarButton(if (login.submitting) "正在查询" else "继续", onClick = state::lookUpLogin, enabled = !login.submitting)
@@ -119,7 +119,7 @@ fun LoginScreen(state: AppState, onBack: () -> Unit, onScan: () -> Unit) {
         }
 
         LoginStep.PASSWORD -> FullPage(
-            title = "登录玩家资料",
+            title = "登录玩家账户",
             onBack = { login.reset() },
             bottom = {
                 BarButton(if (login.submitting) "正在登录" else "登录", onClick = state::signIn, enabled = !login.submitting)
@@ -163,7 +163,7 @@ fun LoginScreen(state: AppState, onBack: () -> Unit, onScan: () -> Unit) {
         }
 
         LoginStep.UNBOUND -> FullPage(
-            title = "登录玩家资料",
+            title = "登录玩家账户",
             onBack = { login.reset() },
             bottom = {
                 BarButton("扫描现场终端上的二维码", onClick = onScan)
@@ -171,12 +171,16 @@ fun LoginScreen(state: AppState, onBack: () -> Unit, onScan: () -> Unit) {
                 BarButton("更换 QQ", onClick = { login.reset() }, secondary = true)
             }
         ) {
-            NoticeBox(
-                "这个 QQ 尚未绑定网页玩家资料",
-                "请先在现场终端打开对应的玩家资料，选择“绑定网页账户”，再用移动端扫描显示的二维码设置密码。完成绑定后，再使用 QQ 和密码登录。",
-                NoticeTone.INFO,
-                top = 16.dp
-            )
+            // The website's three cases (PlayerAccountDialog.vue, 2026-11-29), with 用移动端扫描 as on S3-c.
+            val (title, text) = when (login.lookupState) {
+                "PROFILE" -> "这个 QQ 仅绑定了本地玩家资料" to
+                    "请在现场终端的玩家资料库中打开这份资料，选择“绑定玩家账户”，再用移动端扫描显示的二维码设置密码。完成后，再使用 QQ 和密码登录。"
+                "NONE" -> "这个 QQ 尚未绑定玩家资料" to
+                    "请在现场终端创建玩家资料时，用移动端扫描二维码创建玩家账户。完成后，再使用 QQ 和密码登录。"
+                else -> "这个 QQ 尚未绑定玩家账户" to
+                    "请先在现场终端打开对应的玩家资料，选择“绑定玩家账户”，再用移动端扫描显示的二维码设置密码。完成绑定后，再使用 QQ 和密码登录。"
+            }
+            NoticeBox(title, text, NoticeTone.INFO, top = 16.dp)
         }
     }
 }

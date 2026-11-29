@@ -71,7 +71,7 @@ fun ProfileTab(
     if (banner != null) ResultBannerView(banner, onCloseBanner)
     if (account == null) {
         RowGroup(top = 12.dp) {
-            DetailRow("登录玩家资料", "", onClick = callbacks.onSignIn)
+            DetailRow("登录玩家账户", "", onClick = callbacks.onSignIn)
         }
         SectionLabel("机厅与系统")
         RowGroup {
@@ -153,7 +153,7 @@ fun ProfileTab(
         DetailRow("应用详情", BuildConfig.VERSION_NAME, dot = updateAvailable, onClick = callbacks.onAppDetails)
     }
     Text(
-        "网页端与移动端使用同一个网页账户。",
+        "网页端与移动端使用同一个玩家账户。",
         color = SecondaryText,
         fontSize = 13.sp,
         textAlign = TextAlign.Center,

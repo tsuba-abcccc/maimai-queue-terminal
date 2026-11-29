@@ -307,7 +307,7 @@ fun InputField(
 @Composable
 fun FieldHelp(text: String, error: Boolean = false) {
     // A red line that appears is scrolled into view above the page's bottom bar, which covers
-    // the lowest 150 of the page (seen with the keyboard open on 绑定网页账户).
+    // the lowest 150 of the page (seen with the keyboard open on 绑定玩家账户).
     val requester = androidx.compose.runtime.remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     val barHeight = with(androidx.compose.ui.platform.LocalDensity.current) { 150.dp.toPx() }
     if (error) {
