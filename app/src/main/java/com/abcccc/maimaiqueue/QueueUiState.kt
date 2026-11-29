@@ -431,25 +431,6 @@ internal data class PairedMachineQueueJoinOption(
     val previewPosition: String? = null
 )
 
-internal data class MenuAction(
-    val title: String,
-    val description: String,
-    val onClick: () -> Unit,
-    val destructive: Boolean = false,
-    val enabled: Boolean = true,
-    val accented: Boolean? = null,
-    val accentColor: Color? = null,
-    val accentBackgroundColor: Color? = null,
-    /**
-     * Shown as a menu entry with its line of explanation, for the few entries whose explanation
-     * must be read before choosing (docs/ui-guide.md). Otherwise the title says enough, and the
-     * entry is an ordinary button; [description] then only explains why it is unavailable.
-     */
-    val explained: Boolean = false,
-    /** The operation's icon, for the few key operations that have one (OperationIcons.kt). */
-    val icon: OperationIcon? = null
-)
-
 /**
  * The waiting positions a drag of a position works on: this machine's registrations grouped as
  * the home screen shows them (pending online registrations as if they check in, without a pass
