@@ -37,12 +37,19 @@ import {
   NEW_REGISTRATION_WAIT_LABEL,
   NEW_REGISTRATION_WAIT_NOTE,
   closingWarningText,
+  newRegistrationWaitText,
   newRegistrationWaitTextWithPaired,
   waitExtendsPastClosing
 } from './waitEstimateCopy.js'
 
 const props = defineProps({
-  token: { type: String, required: true }
+  // The session of 使用移动设备登记, or empty while the page opens [onSiteCode].
+  token: { type: String, default: '' },
+  // The terminal's on-site code (S7, 1.1.0): ?on_site=<code>, with &machine=<A> on step 2 of the
+  // terminal's join flow. It checks in the signed-in player's online registration, or opens a
+  // session for the code's machine or for a machine chosen here.
+  onSiteCode: { type: String, default: '' },
+  onSiteMachine: { type: String, default: '' }
 })
 
 const QUEUE_API_URL = import.meta.env.VITE_QUEUE_STATUS_API_URL ||
@@ -51,6 +58,9 @@ const PLAYER_ACCOUNT_API_URL = import.meta.env.VITE_PLAYER_ACCOUNT_API_URL ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'player-account')
 const MOBILE_API_BASE = import.meta.env.VITE_QUEUE_MOBILE_API_BASE ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-mobile/sessions')
+const ON_SITE_API_URL = QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-mobile/on-site')
+const COMMAND_API_BASE = import.meta.env.VITE_QUEUE_ONLINE_COMMAND_API_BASE ||
+  QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-online/commands')
 const PROFILE_COOKIE = 'maimai_q_mobile_profile'
 const RESULT_POLL_INTERVAL = 1500
 const DEFAULT_NOTIFICATIONS = Object.freeze({
@@ -99,6 +109,14 @@ const sessionCapabilities = ref(null)
 // both out: the page then shows no wait and asks nothing about closing time.
 const sessionMachines = ref([])
 const sessionBusinessHours = ref(null)
+// The session in use: [props.token], or the one the on-site code opened.
+const sessionToken = ref(props.token)
+// Without a signed-in player the server finds profiles only by a search (decided 2026-11-28).
+const searchOnly = ref(false)
+// A session opened from a code without a machine: the player chooses it here (design J1-p2).
+const machineChosenOnPhone = ref(false)
+const chosenMachineId = ref(null)
+const checkInFailureTitle = ref('')
 // The warning that the new registration may not play before closing time, asked once before
 // the registration is submitted; 仍然继续 is not asked again.
 const closingWarningVisible = ref(false)
@@ -111,8 +129,24 @@ let resultTimer
 let searchSequence = 0
 
 const sessionEndpoint = computed(() => (
-  `${MOBILE_API_BASE}/${encodeURIComponent(props.token)}`
+  `${MOBILE_API_BASE}/${encodeURIComponent(sessionToken.value)}`
 ))
+
+// The machines to choose from, as the online join lists them: what waits there and the wait of
+// a new registration, or why a machine cannot be chosen.
+const machineChoices = computed(() => sessionMachines.value.map((machine) => {
+  const count = Number(machine?.registration_count) || 0
+  const minutes = newRegistrationWaitMinutes(machine)
+  return {
+    id: machine.id,
+    name: formatMiddleDots(String(machine.name || machine.id)),
+    available: machine.available === true,
+    description: machine.available === true
+      ? (count === 0 ? '当前没有登记，可以直接开始。' : `${count} 份登记`)
+      : String(machine.unavailable_reason || '当前不可加入'),
+    wait: machine.available === true && minutes !== null ? newRegistrationWaitText(minutes) : ''
+  }
+}))
 
 const displayedProfiles = computed(() => {
   const remembered = rememberedProfileId.value
@@ -418,6 +452,26 @@ async function initialize() {
     }
     const loaded = await loadProfiles('')
     if (!loaded) return
+    // A code without a machine (the terminal's home page or step 1): the machine comes first.
+    if (machineChosenOnPhone.value && !chosenMachineId.value) {
+      step.value = 'MACHINE'
+      return
+    }
+    await continueWithProfiles()
+  } catch (error) {
+    if (isTemporaryRequestError(error)) {
+      step.value = 'ERROR'
+      errorDetail.value = error?.message || '无法打开这次移动设备登记。'
+    } else {
+      step.value = 'REJECTED'
+      resultDetail.value = error?.message || '这次移动设备登记已经结束。'
+    }
+  }
+}
+
+// The signed-in player's profile, or the one this browser remembers, or the choice of profiles.
+async function continueWithProfiles() {
+  try {
     const accountProfile = await readLoggedInProfile()
     if (accountProfile) {
       const loggedInProfile = findLoggedInProfile(accountProfile)
@@ -483,12 +537,20 @@ async function loadProfiles(query) {
   try {
     const url = new URL(sessionEndpoint.value, window.location.href)
     if (query.trim()) url.searchParams.set('q', query.trim())
-    const payload = await requestJson(url)
+    // Without a signed-in player, the one profile this browser chose last time is still given.
+    if (rememberedProfileId.value) url.searchParams.set('remembered', rememberedProfileId.value)
+    // The player account's cookie goes along, so that a signed-in player's own profile is listed
+    // (the server lists profiles without a search only for a signed-in player).
+    const payload = await requestJson(url, { credentials: 'include' })
     if (sequence !== searchSequence) return
     session.value = payload.session || null
+    searchOnly.value = payload.search_only === true
+    machineChosenOnPhone.value = Boolean(session.value) &&
+      !(session.value.machine_id ?? session.value.machineId)
     sessionCapabilities.value = payload.capabilities || null
     sessionMachines.value = Array.isArray(payload.machines) ? payload.machines : []
     sessionBusinessHours.value = payload.business_hours || null
+    if (machineChosenOnPhone.value && chosenMachineId.value) applyChosenMachine()
     botQq.value = payload.bot_qq || null
     profiles.value = Array.isArray(payload.profiles)
       ? payload.profiles.map(normalizeProfile).filter(Boolean)
@@ -605,6 +667,8 @@ async function submitRegistration() {
     request_id: requestId.value,
     preference
   }
+  // The machine chosen here, for a session opened from a code without one.
+  if (machineChosenOnPhone.value) payload.machine_id = chosenMachineId.value
   // Sent only when ticked: the terminal then stores the chosen preference as the profile's
   // default.
   if (rememberOffered.value && rememberPreference.value) payload.remember_preference = true
@@ -751,6 +815,8 @@ function retryResult() {
 function leaveFlow() {
   const url = new URL(window.location.href)
   url.searchParams.delete('mobile_registration')
+  url.searchParams.delete('on_site')
+  url.searchParams.delete('machine')
   window.location.assign(`${url.pathname}${url.search}${url.hash}`)
 }
 
@@ -783,7 +849,104 @@ watch(searchText, (value) => {
   searchTimer = window.setTimeout(() => loadProfiles(value), 280)
 })
 
-onMounted(initialize)
+// The session's machine fields from the machine chosen here, so that the rest of the page reads
+// them as it reads a session opened for a machine.
+function applyChosenMachine() {
+  const machine = sessionMachineEntry(chosenMachineId.value)
+  if (!machine || !session.value) return
+  const paired = sessionMachineEntry(machine.paired_machine_id)
+  session.value = {
+    ...session.value,
+    machine_id: machine.id,
+    machine_name: machine.name,
+    machine_configuration: machine.configuration,
+    paired_machine_id: paired ? paired.id : null,
+    paired_machine_name: paired ? paired.name : null
+  }
+}
+
+async function chooseMachine(machine) {
+  if (!machine.available) return
+  chosenMachineId.value = machine.id
+  applyChosenMachine()
+  step.value = 'LOADING'
+  await continueWithProfiles()
+}
+
+function changeMachine() {
+  chosenMachineId.value = null
+  step.value = 'MACHINE'
+}
+
+function csrfHeaders() {
+  const cookie = document.cookie.split('; ').find((part) => part.startsWith('maimai_q_session_csrf='))
+  return cookie ? { 'X-CSRF-Token': decodeURIComponent(cookie.slice('maimai_q_session_csrf='.length)) } : {}
+}
+
+// The terminal's on-site code: the server checks it, then checks in the signed-in player's
+// online registration, or opens a session for this page (S7).
+async function openOnSiteCode() {
+  step.value = 'LOADING'
+  errorDetail.value = ''
+  let payload
+  try {
+    payload = await requestJson(ON_SITE_API_URL, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
+      body: JSON.stringify({
+        request_id: createRequestId(),
+        code: props.onSiteCode,
+        ...(props.onSiteMachine ? { machine_id: props.onSiteMachine } : {})
+      })
+    })
+  } catch (error) {
+    step.value = 'ON_SITE_ERROR'
+    errorDetail.value = error?.message || '无法打开这次移动设备登记。'
+    return
+  }
+  const url = new URL(window.location.href)
+  url.searchParams.delete('on_site')
+  url.searchParams.delete('machine')
+  if (payload.kind === 'CHECK_IN') {
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+    await followCheckIn(payload.command?.command_id)
+    return
+  }
+  // The page goes on as for the terminal's own link, which a reload opens again.
+  sessionToken.value = payload.session_token
+  url.searchParams.set('mobile_registration', payload.session_token)
+  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+  await initialize()
+}
+
+async function followCheckIn(commandId) {
+  step.value = 'CHECKING_IN'
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await new Promise((resolve) => { window.setTimeout(resolve, RESULT_POLL_INTERVAL) })
+    try {
+      const command = await requestJson(`${COMMAND_API_BASE}/${encodeURIComponent(commandId)}`, {
+        credentials: 'include'
+      })
+      if (command.status === 'PENDING') continue
+      if (command.status === 'APPLIED') {
+        step.value = 'CHECKED_IN'
+        return
+      }
+      checkInFailureTitle.value = '操作未完成'
+      resultDetail.value = command.result_detail || '现场终端没有执行这次操作。'
+      step.value = 'CHECK_IN_FAILED'
+      return
+    } catch {
+      // Read again a little later.
+    }
+  }
+  checkInFailureTitle.value = '等待现场终端处理'
+  resultDetail.value = '操作仍在等待现场终端处理，请稍后刷新查看。'
+  step.value = 'CHECK_IN_FAILED'
+}
+
+onMounted(() => (props.onSiteCode ? openOnSiteCode() : initialize()))
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
   window.clearTimeout(resultTimer)
@@ -799,7 +962,7 @@ onBeforeUnmount(() => {
             <span aria-hidden="true"><Smartphone :size="22" /></span>
             <div>
               <h1>使用移动设备登记</h1>
-              <p v-if="session">{{ sessionMachineName }}</p>
+              <p v-if="session && !(machineChosenOnPhone && !chosenMachineId)">{{ sessionMachineName }}</p>
               <p v-else>连接现场终端</p>
             </div>
           </div>
@@ -822,6 +985,22 @@ onBeforeUnmount(() => {
           <button class="mobile-secondary" type="button" @click="leaveFlow">返回队列</button>
         </section>
 
+        <template v-else-if="step === 'MACHINE'">
+          <section class="mobile-registration-intro">
+            <div>
+              <span>现场登记</span>
+              <h2>选择机台</h2>
+            </div>
+          </section>
+          <div class="mobile-machine-list">
+            <button v-for="machine in machineChoices" :key="machine.id" type="button" :disabled="!machine.available"
+              @click="chooseMachine(machine)">
+              <span><strong>{{ machine.name }}</strong><small>{{ machine.description }}</small></span>
+              <span v-if="machine.wait" class="mobile-machine-wait"><small>{{ NEW_REGISTRATION_WAIT_LABEL }}</small><strong>{{ machine.wait }}</strong></span>
+            </button>
+          </div>
+        </template>
+
         <template v-else-if="step === 'SELECT'">
           <section class="mobile-registration-intro">
             <div>
@@ -831,11 +1010,17 @@ onBeforeUnmount(() => {
             </div>
             <button type="button" @click="beginNewProfile"><UserPlus :size="17" aria-hidden="true" />创建玩家资料</button>
           </section>
+          <p v-if="machineChosenOnPhone" class="mobile-chosen-machine">
+            <span>排队机台</span><strong>{{ sessionMachineName }}</strong>
+            <button type="button" @click="changeMachine">修改</button>
+          </p>
           <label class="mobile-search">
             <Search :size="18" aria-hidden="true" />
             <input v-model="searchText" type="search" maxlength="32" autocomplete="off" placeholder="搜索昵称、QQ 号或玩家编号" />
             <RefreshCw v-if="searching" :size="16" class="is-spinning" aria-label="正在搜索" />
           </label>
+          <p v-if="searchOnly && !searchText.trim()" class="mobile-search-hint">输入昵称、QQ 号或玩家编号，搜索本人的玩家资料。</p>
+          <p v-if="searchOnly && onSiteCode" class="mobile-information"><Smartphone :size="17" aria-hidden="true" /><span>已有线上登记的玩家，请先登录玩家账户，<span class="mobile-keep">再扫码签到。</span></span></p>
           <p v-if="errorDetail" class="mobile-form-error" role="alert">{{ errorDetail }}</p>
           <div v-if="displayedProfiles.length" class="mobile-profile-grid">
             <button v-for="profile in displayedProfiles" :key="profile.profileId" type="button"
@@ -848,7 +1033,7 @@ onBeforeUnmount(() => {
               <span v-if="!profile.setupComplete" class="mobile-profile-incomplete">需要补全资料</span>
             </button>
           </div>
-          <div v-else class="mobile-empty">
+          <div v-else-if="!(searchOnly && !searchText.trim())" class="mobile-empty">
             <strong>{{ searching ? '正在搜索' : '没有找到玩家资料' }}</strong>
             <p>{{ searching ? '请稍候。' : '可以更换关键词，或创建一份玩家资料。' }}</p>
           </div>
@@ -978,6 +1163,33 @@ onBeforeUnmount(() => {
           <p>{{ resultDetail }}</p>
           <p class="mobile-information"><Smartphone :size="17" aria-hidden="true" />这份登记在现场扫码创建，无需签到。</p>
           <button class="mobile-primary" type="button" @click="leaveFlow">查看排队状态</button>
+        </section>
+
+        <section v-else-if="step === 'CHECKING_IN'" class="mobile-registration-result" aria-live="polite">
+          <span class="is-progress" aria-hidden="true"><Clock3 :size="25" /></span>
+          <h2>正在等待现场终端确认</h2>
+          <p>请保持页面打开。</p>
+        </section>
+
+        <section v-else-if="step === 'CHECKED_IN'" class="mobile-registration-result is-success" aria-live="polite">
+          <span aria-hidden="true"><CircleCheck :size="26" /></span>
+          <h2>现场签到已完成</h2>
+          <p>这份线上登记已完成现场签到。</p>
+          <button class="mobile-primary" type="button" @click="leaveFlow">查看排队状态</button>
+        </section>
+
+        <section v-else-if="step === 'CHECK_IN_FAILED'" class="mobile-registration-result is-error" aria-live="assertive">
+          <span aria-hidden="true"><TriangleAlert :size="25" /></span>
+          <h2>{{ checkInFailureTitle }}</h2>
+          <p>{{ resultDetail }}</p>
+          <button class="mobile-primary" type="button" @click="leaveFlow">返回队列</button>
+        </section>
+
+        <section v-else-if="step === 'ON_SITE_ERROR'" class="mobile-registration-result is-error" aria-live="assertive">
+          <span aria-hidden="true"><TriangleAlert :size="25" /></span>
+          <h2>无法继续移动设备登记</h2>
+          <p>{{ errorDetail }}</p>
+          <button class="mobile-primary" type="button" @click="leaveFlow">返回队列</button>
         </section>
 
         <section v-else-if="step === 'REJECTED'" class="mobile-registration-result is-error" aria-live="assertive">
@@ -1136,4 +1348,19 @@ onBeforeUnmount(() => {
   .mobile-registration-result > span.is-progress svg, .is-spinning { animation: none; }
 }
 @keyframes mobile-spin { to { transform: rotate(360deg); } }
+.mobile-machine-list { display: grid; margin-top: 18px; gap: 9px; }
+.mobile-machine-list > button { display: flex; min-height: 72px; padding: 14px 16px; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid var(--mobile-separator); border-radius: 8px; color: var(--mobile-text); background: var(--mobile-card); text-align: left; cursor: pointer; }
+.mobile-machine-list > button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--mobile-blue) 48%, var(--mobile-separator)); background: color-mix(in srgb, var(--mobile-soft-blue) 36%, var(--mobile-card)); }
+.mobile-machine-list > button:disabled { color: var(--mobile-tertiary); cursor: not-allowed; }
+.mobile-machine-list > button > span:first-child { display: grid; gap: 4px; }
+.mobile-machine-list strong { font-size: 16px; font-weight: 630; }
+.mobile-machine-list small { color: var(--mobile-secondary); font-size: 12px; }
+.mobile-machine-wait { display: grid; justify-items: end; gap: 2px; white-space: nowrap; }
+.mobile-machine-wait strong { font-size: 15px; }
+.mobile-chosen-machine { display: flex; margin: 16px 0 0; align-items: center; gap: 10px; font-size: 13px; }
+.mobile-chosen-machine > span { color: var(--mobile-secondary); }
+.mobile-chosen-machine > button { margin-left: auto; border: 0; color: var(--mobile-blue); background: transparent; cursor: pointer; font: inherit; font-weight: 620; }
+.mobile-search-hint { margin: 12px 0 0; color: var(--mobile-secondary); font-size: 13px; line-height: 1.6; }
+/* Keeps the end of a sentence together, so that no line holds only one or two characters. */
+.mobile-keep { white-space: nowrap; }
 </style>

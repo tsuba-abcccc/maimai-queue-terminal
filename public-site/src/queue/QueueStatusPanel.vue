@@ -352,6 +352,9 @@ const onlineJoinTerminalApplied = ref(false)
 // (website review W-L7).
 const onlineJoinConfirming = ref(false)
 const mobileRegistrationToken = ref('')
+// The terminal's on-site code (S7, 1.1.0): ?on_site=<code>[&machine=<A>], opened by the scan page.
+const onSiteCode = ref('')
+const onSiteMachine = ref('')
 const mobileProfileCreationToken = ref('')
 const playerAccountBindingToken = ref('')
 const playerAccountDialogVisible = ref(false)
@@ -3121,6 +3124,8 @@ function handleKeydown(event) {
 onMounted(async () => {
   const query = new URLSearchParams(window.location.search)
   mobileRegistrationToken.value = query.get('mobile_registration') || ''
+  onSiteCode.value = mobileRegistrationToken.value ? '' : query.get('on_site') || ''
+  onSiteMachine.value = onSiteCode.value ? query.get('machine') || '' : ''
   mobileProfileCreationToken.value = query.get('player_profile_creation') || ''
   playerAccountBindingToken.value = query.get('account_binding') || ''
   playerAccountDialogVisible.value = Boolean(playerAccountBindingToken.value)
@@ -3129,7 +3134,7 @@ onMounted(async () => {
     url.searchParams.delete('account_binding')
     window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
   }
-  if (mobileRegistrationToken.value || mobileProfileCreationToken.value) {
+  if (mobileRegistrationToken.value || onSiteCode.value || mobileProfileCreationToken.value) {
     await nextTick()
     return
   }
@@ -3152,7 +3157,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <MobileRegistrationFlow v-if="mobileRegistrationToken" :token="mobileRegistrationToken" />
+  <MobileRegistrationFlow v-if="mobileRegistrationToken || onSiteCode" :token="mobileRegistrationToken"
+    :on-site-code="onSiteCode" :on-site-machine="onSiteMachine" />
   <MobileProfileCreationFlow v-else-if="mobileProfileCreationToken" :token="mobileProfileCreationToken" />
   <main v-else class="queue-panel">
     <header class="queue-header">

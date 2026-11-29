@@ -998,6 +998,13 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual("a" * 24, payload["registration_id"])
         self.assertTrue(payload["on_site"])
         self.assertEqual("MOBILE", payload["operation_client"])
+        # Its result is the player's alone.
+        command_id = answer.get_json()["command"]["command_id"]
+        self.assertEqual(
+            200,
+            self.app.test_client().get(f"/api/queue-online/commands/{command_id}", headers=bearer).status_code,
+        )
+        self.assertEqual(404, self.client.get(f"/api/queue-online/commands/{command_id}").status_code)
 
     def test_check_in_by_the_code_waits_for_a_terminal_that_can_do_it(self):
         self.publish(self.remote_ready_snapshot(with_registration=True, pending_check_in=True))

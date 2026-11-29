@@ -11061,6 +11061,8 @@ def create_on_site_check_in_command(
             "temporary_away_skipped_turns", 0
         ),
         "expected_pending_check_in": True,
+        # Only this player reads the result (read_website_command).
+        "_request": {"actor_profile_id": profile["profile_id"], "operation": "CHECK_IN", "on_site": True},
     }
     if session_row["client"] == PLAYER_SESSION_CLIENT_MOBILE:
         payload["operation_client"] = "MOBILE"
