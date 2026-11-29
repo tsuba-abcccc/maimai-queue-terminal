@@ -16255,36 +16255,6 @@ private enum class JoinFlowPage(val index: Int) {
     MACHINE(0), METHOD(1), NICKNAME(2), PROFILE(2), PREFERENCE(3), CONFIRM(3)
 }
 
-private fun pathIcon(name: String, pathData: String): ImageVector =
-    ImageVector.Builder(
-        name = name,
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).addPath(pathData = addPathNodes(pathData), fill = SolidColor(Color.Black)).build()
-
-// Material Icons, rounded set: the same path data draws the mockup, so the two cannot differ.
-private val PersonRoundIcon: ImageVector by lazy {
-    pathIcon(
-        "PersonRound",
-        "M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v1c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-1c0-2.66-5.33-4-8-4z"
-    )
-}
-private val SmartphoneRoundIcon: ImageVector by lazy {
-    pathIcon(
-        "SmartphoneRound",
-        "M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM16 18H8c-.55 0-1-.45-1-1V7c0-.55.45-1 1-1h8c.55 0 1 .45 1 1v10c0 .55-.45 1-1 1z"
-    )
-}
-private val PeopleRoundIcon: ImageVector by lazy {
-    pathIcon(
-        "PeopleRound",
-        "M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V18c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-1.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05.02.01.03.03.04.04 1.14.83 1.93 1.94 1.93 3.41V18c0 .35-.07.69-.18 1H22c.55 0 1-.45 1-1v-1.5c0-2.33-4.67-3.5-7-3.5z"
-    )
-}
-private val MinusIcon: ImageVector by lazy { pathIcon("Minus", "M5 11h14v2H5z") }
-
 /**
  * A step of a flow on the whole screen: the summary of every step on the left, the step itself
  * on the right. Nothing is centred in the empty space; both columns start at the top.
@@ -16452,94 +16422,8 @@ private fun FlowListGroup(modifier: Modifier = Modifier, content: @Composable Co
     )
 }
 
-/**
- * One choice in a [FlowListGroup]: an optional leading mark, a title with one line of
- * explanation, and an optional trailing mark. The hairline above starts under the text.
- */
-@Composable
-private fun FlowListRow(
-    title: String,
-    description: String,
-    onClick: () -> Unit,
-    leading: (@Composable () -> Unit)? = null,
-    /** Start of the hairline above this row; null for the first row of a group. */
-    dividerInset: Dp? = null,
-    selected: Boolean = false,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-    /** What the explanation of a grey row is about; the title unless that reads badly. */
-    disabledActionTitle: String = title,
-    titleBadge: String? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    /** A nested tick box follows inside the same row, 10 dp below its text block. */
-    continuesBelow: Boolean = false
-) {
-    val context = LocalContext.current
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = if (continuesBelow) 78.dp else 80.dp)
-                .background(if (selected) SelectedRowBackground else Color.Transparent)
-                .clickable {
-                    if (enabled) onClick() else showDisabledActionReason(context, disabledActionTitle, disabledReason)
-                }
-                .padding(
-                    start = QueueSpacing.L,
-                    end = QueueSpacing.L,
-                    top = QueueSpacing.M,
-                    bottom = if (continuesBelow) 10.dp else QueueSpacing.M
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            leading?.invoke()
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        title,
-                        color = if (enabled) PrimaryText else TertiaryText,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    titleBadge?.let { badge ->
-                        Spacer(Modifier.width(QueueSpacing.S))
-                        FlowBadge(badge)
-                    }
-                }
-                Spacer(Modifier.height(QueueSpacing.XS))
-                Text(
-                    description,
-                    color = if (enabled) SecondaryText else TertiaryText,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp
-                )
-            }
-            trailing?.invoke()
-        }
-        if (dividerInset != null) {
-            HorizontalDivider(
-                Modifier.align(Alignment.TopStart).padding(start = dividerInset),
-                color = Separator.copy(alpha = .6f)
-            )
-        }
-    }
-}
-
 /** Inset of the hairline above a row that starts with a 42 dp tile. */
 private val FlowTileDividerInset = 72.dp
-private val FlowTextDividerInset = 16.dp
-
-/** A 42 dp tile in front of a row; its mark takes the colour it is given. */
-@Composable
-private fun FlowIconTile(enabled: Boolean = true, content: @Composable (Color) -> Unit) {
-    Box(
-        Modifier.size(42.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SoftBlue else NeutralBadgeBackground),
-        contentAlignment = Alignment.Center
-    ) {
-        content(if (enabled) SystemBlue else TertiaryText)
-    }
-}
-
 @Composable
 private fun FlowChevron(tint: Color = FaintMarkColor, size: Dp = 24.dp) {
     Icon(
@@ -16547,32 +16431,6 @@ private fun FlowChevron(tint: Color = FaintMarkColor, size: Dp = 24.dp) {
         contentDescription = null,
         tint = tint,
         modifier = Modifier.size(size)
-    )
-}
-
-@Composable
-private fun FlowBadge(text: String) {
-    Text(
-        text,
-        color = SystemBlue,
-        fontSize = QueueTextSize.Label,
-        fontWeight = FontWeight.SemiBold,
-        lineHeight = 15.sp,
-        modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(SoftBlue)
-            .padding(horizontal = QueueSpacing.S, vertical = 2.dp)
-    )
-}
-
-@Composable
-private fun FlowGreyBadge(text: String) {
-    Text(
-        text,
-        color = SecondaryText,
-        fontSize = QueueTextSize.Label,
-        fontWeight = FontWeight.Medium,
-        lineHeight = 15.sp,
-        modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(NeutralBadgeBackground)
-            .padding(horizontal = QueueSpacing.S, vertical = 3.dp)
     )
 }
 
@@ -16597,109 +16455,8 @@ private fun FlowActions(content: @Composable RowScope.() -> Unit) {
     )
 }
 
-/** The main button of a step page: as wide as its words, not the whole column. */
-@Composable
-private fun FlowPrimaryButton(
-    text: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-    /** The operation's icon, when the step ends in a key operation (组成固定组合). */
-    icon: OperationIcon? = null
-) {
-    val context = LocalContext.current
-    Box(
-        Modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SystemBlue else DisabledBackground)
-            .clickable { if (enabled) onClick() else showDisabledActionReason(context, text, disabledReason) }
-            .padding(horizontal = 28.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        ButtonIconAndText(text, icon, if (enabled) Color.White else TertiaryText, QueueTextSize.Control)
-    }
-}
-
-/** The second button of a step page, to the left of the main one. */
-@Composable
-private fun FlowSecondaryButton(
-    text: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    disabledReason: String? = null
-) {
-    val context = LocalContext.current
-    Box(
-        Modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SoftBlue else DisabledBackground)
-            .clickable { if (enabled) onClick() else showDisabledActionReason(context, text, disabledReason) }
-            .padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text,
-            color = if (enabled) SystemBlue else TertiaryText,
-            fontSize = QueueTextSize.Control,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
 /** The gap between the two buttons of [FlowActions]. */
 private val FlowActionGap = 10.dp
-
-/** A label and its value in a [FlowListGroup], read-only. */
-@Composable
-private fun FlowDetailRow(
-    label: String,
-    value: String,
-    first: Boolean = false,
-    valueColor: Color = PrimaryText
-) {
-    FlowDetailRow(label, first) {
-        Text(value, color = valueColor, fontSize = QueueTextSize.Control, lineHeight = 21.sp)
-    }
-}
-
-@Composable
-private fun FlowDetailRow(label: String, first: Boolean = false, value: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                .padding(horizontal = QueueSpacing.L, vertical = QueueSpacing.M),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // One line height for label and value, so Latin and CJK text sit on the same centre line.
-            Text(
-                label,
-                color = SecondaryText,
-                fontSize = 13.sp,
-                lineHeight = 21.sp,
-                modifier = Modifier.width(128.dp)
-            )
-            Box(Modifier.weight(1f)) { value() }
-        }
-        if (!first) {
-            HorizontalDivider(
-                Modifier.align(Alignment.TopStart).padding(start = FlowTextDividerInset),
-                color = Separator.copy(alpha = .6f)
-            )
-        }
-    }
-}
-
-/** A short explanation on a white card, such as what a flow will and will not change. */
-@Composable
-private fun FlowNoteCard(title: String, text: String) {
-    val shape = RoundedCornerShape(CardRadius)
-    Column(
-        Modifier.fillMaxWidth().clip(shape).background(CardBackground).border(1.dp, Separator, shape)
-            .padding(horizontal = QueueSpacing.L, vertical = 14.dp)
-    ) {
-        Text(title, color = PrimaryText, fontSize = QueueTextSize.Control, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(QueueSpacing.XS))
-        Text(text, color = SecondaryText, fontSize = 13.sp, lineHeight = 19.sp)
-    }
-}
 
 /** An explanation under a step's content: grey, or orange when it warns, or red when it blocks. */
 @Composable
@@ -18922,23 +18679,6 @@ private fun BatchAmountScreen(
 }
 
 @Composable
-private fun StepperButton(increase: Boolean, onClick: () -> Unit, enabled: Boolean) {
-    Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SoftBlue else DisabledBackground)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = if (increase) Icons.Default.Add else MinusIcon,
-            contentDescription = if (increase) "增加" else "减少",
-            tint = if (enabled) SystemBlue else TertiaryText,
-            modifier = Modifier.size(22.dp)
-        )
-    }
-}
-
-@Composable
 private fun ClaimRegistrationScreen(
     displayId: String,
     summary: FlowSummary,
@@ -19366,58 +19106,6 @@ private fun FriendPairFlowDialog(
             CancelAction(onDismiss)
         }
     }
-}
-
-@Composable
-private fun FriendConsentConfirmation(
-    checked: Boolean,
-    text: String,
-    onToggle: () -> Unit,
-    fontSize: TextUnit = 12.sp,
-    lineHeight: TextUnit = 18.sp
-) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PageBackground)
-            .clickable(onClick = onToggle).padding(horizontal = 13.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TickBox(checked)
-        Spacer(Modifier.width(10.dp))
-        Text(text, color = PrimaryText, fontSize = fontSize, lineHeight = lineHeight)
-    }
-}
-
-/** A tick box for one of several independent choices (docs/ui-guide.md). */
-@Composable
-private fun TickBox(checked: Boolean, enabled: Boolean = true) {
-    Box(
-        Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))
-            .background(
-                when {
-                    !enabled -> PageBackground
-                    checked -> SystemBlue
-                    else -> CardBackground
-                }
-            )
-            .border(
-                1.dp,
-                when {
-                    !enabled -> Separator.copy(alpha = .6f)
-                    checked -> SystemBlue
-                    else -> Separator
-                },
-                RoundedCornerShape(6.dp)
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (checked) StraightCheckMark(Modifier.size(12.dp), color = if (enabled) Color.White else TertiaryText)
-    }
-}
-
-/** The tick box of a step page, at the size of the mockup (14 sp). */
-@Composable
-private fun FlowCheckRow(checked: Boolean, text: String, onToggle: () -> Unit) {
-    FriendConsentConfirmation(checked, text, onToggle, fontSize = QueueTextSize.Body, lineHeight = 20.sp)
 }
 
 @Composable
@@ -20290,64 +19978,6 @@ private fun MoveIntoPlayingConfirmation(
         Spacer(Modifier.height(8.dp))
         CancelAction(onDismiss)
     }
-}
-
-/**
- * A tag that carries its own action in blue (临时登记 · 认领, 玩家资料 · 编辑). The whole tag is the
- * tappable area, at least 48 high (docs/ui-guide.md), while it looks no bigger than other tags.
- */
-@Composable
-private fun ActionPill(
-    label: String,
-    action: String,
-    enabled: Boolean = true,
-    disabledReason: String? = null,
-    onClick: () -> Unit
-) {
-    val context = LocalContext.current
-    Box(
-        Modifier.heightIn(min = MinTouchTarget)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (enabled) onClick() else showDisabledActionReason(context, action, disabledReason)
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            Modifier.clip(RoundedCornerShape(100.dp))
-                .background(PageBackground)
-                .padding(horizontal = 11.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(label, color = SecondaryText, fontSize = QueueTextSize.Label)
-            Spacer(Modifier.width(6.dp))
-            Box(Modifier.width(1.dp).height(10.dp).background(Separator))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                action,
-                color = if (enabled) SystemBlue else TertiaryText,
-                fontSize = QueueTextSize.Label,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-@Composable
-private fun DetailPill(
-    text: String,
-    color: Color = SecondaryText,
-    backgroundColor: Color = PageBackground
-) {
-    Text(
-        text,
-        color = color,
-        fontSize = 11.sp,
-        modifier = Modifier.clip(RoundedCornerShape(100.dp)).background(backgroundColor)
-            .padding(horizontal = 9.dp, vertical = 5.dp)
-    )
 }
 
 /**
