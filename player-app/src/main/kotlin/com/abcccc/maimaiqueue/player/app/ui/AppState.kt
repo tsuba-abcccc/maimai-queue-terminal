@@ -11,6 +11,7 @@ import com.abcccc.maimaiqueue.player.QrLinks
 import com.abcccc.maimaiqueue.player.QueueSnapshot
 import com.abcccc.maimaiqueue.player.app.AppGraph
 import com.abcccc.maimaiqueue.player.app.appGraph
+import com.abcccc.maimaiqueue.player.app.data.VenueAddresses
 import com.abcccc.maimaiqueue.player.app.data.VenueRepository
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
 import kotlinx.coroutines.CoroutineScope
@@ -181,6 +182,8 @@ class AppState(private val context: Context) {
     /** 继续 of S2: the venue answers at [address] when its version list can be read. */
     fun checkAddress() {
         if (addressChecking) return
+        // The address is tidied here, when 继续 is pressed, and the field shows the tidied form.
+        address = VenueAddresses.normalize(address, keepLocalHttp = com.abcccc.maimaiqueue.player.app.BuildConfig.DEBUG)
         val origin = originOf(address) ?: run {
             addressError = ADDRESS_UNREACHABLE
             return
