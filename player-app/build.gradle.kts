@@ -35,13 +35,15 @@ android {
             }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
-        // 测试包 (maintainer 2026-11-29: “先调试”): the release build, signed with the debug key so
-        // that it installs without the release keystore, named “1.1.0-test”. A release-signed
-        // package cannot replace it; uninstall it first. It may use plain http to this computer
-        // and to local-network addresses (src/preview), for a test server on one's own network.
+        // 测试包: the release build named “1.1.0-test”. It may use plain http to this computer and to
+        // local-network addresses (src/preview), for a test server on one's own network. First
+        // signed with the debug key (maintainer 2026-11-29: “先调试”); since 2026-11-30 the
+        // maintainer signs it with the release key (“现在我要给他们签名。这个文件名只标注构建号”), so
+        // the build leaves it unsigned, as the release build. Its file is named by the build
+        // number only (maimai-Q-build<N>-player.apk), not to be taken for a release.
         create("preview") {
             initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = null
             matchingFallbacks += listOf("release")
             versionNameSuffix = "-test"
             buildConfigField("boolean", "TEST_BUILD", "true")
