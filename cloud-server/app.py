@@ -7289,7 +7289,7 @@ def create_management_terminal_queue_action():
             else False
         )
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台执行现场终端队列操作"
+            "管理端执行现场终端队列操作"
         )
 
         machine_only_actions = {
@@ -7735,7 +7735,7 @@ def create_management_queue_reorder_command():
         if set(expected_order) != set(desired_order):
             raise ValidationError("新的登记顺序必须包含当前机台的全部登记。")
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台调整等待顺序"
+            "管理端调整等待顺序"
         )
     except ValidationError as error:
         return jsonify({"ok": False, "error": str(error)}), 400
@@ -7931,7 +7931,7 @@ def create_management_terminal_policy_command():
         allow_temporary_leave = read_boolean(source, "allow_temporary_leave")
         onebot_sync_enabled = read_boolean(source, "onebot_sync_enabled")
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台更新接管的设置"
+            "管理端更新接管的设置"
         )
     except ValidationError as error:
         return jsonify({"ok": False, "error": str(error)}), 400
@@ -7974,7 +7974,7 @@ def create_management_terminal_policy_command():
         snapshot = json.loads(snapshot_row["payload"])
         if not snapshot_is_online(snapshot_row):
             connection.rollback()
-            return jsonify({"ok": False, "error": "现场终端暂时离线，暂不能更新由管理后台接管的设置。"}), 503
+            return jsonify({"ok": False, "error": "现场终端暂时离线，暂不能更新由管理端接管的设置。"}), 503
         if expected_queue_id != snapshot_row["queue_id"]:
             connection.rollback()
             return jsonify(
@@ -7982,7 +7982,7 @@ def create_management_terminal_policy_command():
             ), 409
         if not snapshot.get("management_policy_supported", False):
             connection.rollback()
-            return jsonify({"ok": False, "error": "当前现场终端不支持管理后台接管设置。"}), 409
+            return jsonify({"ok": False, "error": "当前现场终端不支持管理端接管设置。"}), 409
         current_revision = int(snapshot.get("management_policy_revision", 0))
         if expected_revision != current_revision:
             connection.rollback()
@@ -7990,7 +7990,7 @@ def create_management_terminal_policy_command():
                 {
                     "ok": False,
                     "code": "TERMINAL_POLICY_CONTEXT_CHANGED",
-                    "error": "由管理后台接管的设置已经更新，请刷新后再提交。",
+                    "error": "由管理端接管的设置已经更新，请刷新后再提交。",
                 }
             ), 409
         pending = connection.execute(
@@ -8004,7 +8004,7 @@ def create_management_terminal_policy_command():
         ).fetchone()
         if pending is not None:
             connection.rollback()
-            return jsonify({"ok": False, "error": "由管理后台接管的设置已有修改正在等待处理。"}), 409
+            return jsonify({"ok": False, "error": "由管理端接管的设置已有修改正在等待处理。"}), 409
 
         payload = {
             "queue_id": snapshot_row["queue_id"],
@@ -8176,7 +8176,7 @@ def create_management_terminal_settings_command():
             else None
         )
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台更新终端设置"
+            "管理端更新终端设置"
         )
     except ValidationError as error:
         return jsonify({"ok": False, "error": str(error)}), 400
@@ -8250,7 +8250,7 @@ def create_management_terminal_settings_command():
         current_policy_revision = int(snapshot.get("management_policy_revision", 0))
         if expected_policy_revision != current_policy_revision:
             connection.rollback()
-            return jsonify({"ok": False, "code": "TERMINAL_POLICY_CONTEXT_CHANGED", "error": "由管理后台接管的设置已经更新，请刷新后重试。"}), 409
+            return jsonify({"ok": False, "code": "TERMINAL_POLICY_CONTEXT_CHANGED", "error": "由管理端接管的设置已经更新，请刷新后重试。"}), 409
         current_machine_revision = int(snapshot.get("machine_configuration_revision", 1))
         if expected_machine_revision != current_machine_revision:
             connection.rollback()
@@ -8379,7 +8379,7 @@ def create_management_registration_availability_command():
             raise ValidationError("expected_registration_ids 不能包含重复编号。")
         confirm_clear_queue = read_boolean(source, "confirm_clear_queue")
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台开启登记排队" if registration_open else "管理后台关闭登记排队"
+            "管理端开启登记排队" if registration_open else "管理端关闭登记排队"
         )
     except ValidationError as error:
         return jsonify({"ok": False, "error": str(error)}), 400
@@ -8448,7 +8448,7 @@ def create_management_registration_availability_command():
             != int(snapshot.get("management_policy_revision", 0))
         ):
             connection.rollback()
-            return jsonify({"ok": False, "code": "QUEUE_CONTEXT_CHANGED", "error": "由管理后台接管的设置已经更新，请刷新后再提交。"}), 409
+            return jsonify({"ok": False, "code": "QUEUE_CONTEXT_CHANGED", "error": "由管理端接管的设置已经更新，请刷新后再提交。"}), 409
         if expected_registration_open != bool(
             snapshot.get(
                 "registration_control_open",
@@ -8535,7 +8535,7 @@ def create_management_machine_status_command():
             source, "stop_reason_detail", MAX_STOP_REASON_DETAIL_CHARACTERS
         )
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台恢复机台" if operational else "管理后台停止机台"
+            "管理端恢复机台" if operational else "管理端停止机台"
         )
     except ValidationError as error:
         return jsonify({"ok": False, "error": str(error)}), 400
@@ -8609,7 +8609,7 @@ def create_management_machine_status_command():
             != int(snapshot.get("management_policy_revision", 0))
         ):
             connection.rollback()
-            return jsonify({"ok": False, "code": "QUEUE_CONTEXT_CHANGED", "error": "由管理后台接管的设置已经更新，请刷新后再提交。"}), 409
+            return jsonify({"ok": False, "code": "QUEUE_CONTEXT_CHANGED", "error": "由管理端接管的设置已经更新，请刷新后再提交。"}), 409
         machine = (snapshot.get("machines") or {}).get(machine_id)
         if not isinstance(machine, dict) or machine.get("stable_id") != machine_stable_id:
             connection.rollback()
@@ -8949,7 +8949,7 @@ def create_management_queue_command():
             maximum=2**63 - 1,
         )
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台立即签到"
+            "管理端立即签到"
         )
     except ValidationError as error:
         return jsonify({"ok": False, "error": str(error)}), 400
@@ -11697,7 +11697,7 @@ def create_management_profile_delete_command(profile_id: str):
             source, "expected_updated_at", minimum=1, maximum=2**63 - 1
         )
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台删除玩家资料"
+            "管理端删除玩家资料"
         )
         if source.get("confirm") is not True:
             raise ValidationError("必须明确确认删除玩家资料。")
@@ -11745,7 +11745,7 @@ def create_management_profile_delete_command(profile_id: str):
         snapshot = json.loads(snapshot_row["payload"])
         if not snapshot.get("management_policy_supported", False):
             connection.rollback()
-            return jsonify({"ok": False, "error": "当前现场终端不支持管理后台删除玩家资料。"}), 409
+            return jsonify({"ok": False, "error": "当前现场终端不支持管理端删除玩家资料。"}), 409
         if not snapshot.get("management_app_bound", False):
             connection.rollback()
             return jsonify({"ok": False, "error": "请先绑定并接管现场终端设置。"}), 409
@@ -11867,7 +11867,7 @@ def create_management_registration_command():
         )
         preference = read_optional_choice(source, "preference", PREFERENCES)
         reason = read_optional_string(source, "reason", maximum_length=200) or (
-            "管理后台创建登记"
+            "管理端创建登记"
         )
     except (ValidationError, ValueError) as error:
         detail = str(error) if isinstance(error, ValidationError) else "玩家资料编号无效。"
@@ -12819,7 +12819,7 @@ def authorize_management():
     """
     expected_token = configured_management_auth_token()
     if expected_token is None:
-        return jsonify({"ok": False, "error": "管理后台鉴权配置无效。"}), 503
+        return jsonify({"ok": False, "error": "管理端鉴权配置无效。"}), 503
 
     authorization = request.headers.get("Authorization", "")
     supplied_token = authorization[7:] if authorization.startswith("Bearer ") else ""
@@ -12828,7 +12828,7 @@ def authorize_management():
     except UnicodeEncodeError:
         supplied_token_bytes = b""
     if not hmac.compare_digest(supplied_token_bytes, expected_token):
-        return jsonify({"ok": False, "error": "管理后台认证失败，请核对管理令牌。"}), 401
+        return jsonify({"ok": False, "error": "管理端认证失败，请核对管理令牌。"}), 401
     return None
 
 

@@ -64,7 +64,7 @@ def all_versions():
     return {
         "本地版（app/build.gradle.kts）": names["local"],
         "现场终端（app/build.gradle.kts）": names["terminal"],
-        "管理后台（app/build.gradle.kts）": names["management"],
+        "管理端（app/build.gradle.kts）": names["management"],
         "服务端（cloud-server/app.py 的 SERVER_VERSION）": server_version(),
         "网页端（public-site/package.json）": package_version,
         "网页端（public-site/public/queue-client-version.json）": file_version,

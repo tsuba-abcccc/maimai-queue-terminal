@@ -285,8 +285,8 @@ private suspend fun processPlayerProfileDeleteCommand(
         hasRegistration(profile) -> "这份玩家资料仍有登记在队列中，请先退出排队或移除登记后再删除。"
         profile.revision != command.expectedRevision ||
             profile.updatedAtMillis != command.expectedUpdatedAtMillis ->
-            "玩家资料已在终端发生更新，请刷新管理后台后重试。"
-        !managementAppBound -> "现场终端已解除管理后台接管，请重新绑定后再提交。"
+            "玩家资料已在终端发生更新，请刷新管理端后重试。"
+        !managementAppBound -> "现场终端已解除管理端接管，请重新绑定后再提交。"
         else -> null
     }
     val result = if (rejection == null) {
@@ -1631,7 +1631,7 @@ internal fun RegistrationApp() {
         ) {
             Toast.makeText(
                 context,
-                panguSpacing("由管理后台接管的设置只能从管理后台修改。"),
+                panguSpacing("由管理端接管的设置只能从管理端修改。"),
                 Toast.LENGTH_LONG
             ).show()
             return false
@@ -2611,7 +2611,7 @@ internal fun RegistrationApp() {
         ) {
             Toast.makeText(
                 context,
-                panguSpacing("机台管理已由管理后台接管，只能从管理后台修改。"),
+                panguSpacing("机台管理已由管理端接管，只能从管理端修改。"),
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -2684,7 +2684,7 @@ internal fun RegistrationApp() {
         ) {
             Toast.makeText(
                 context,
-                panguSpacing("机台管理已由管理后台接管，只能从管理后台修改。"),
+                panguSpacing("机台管理已由管理端接管，只能从管理端修改。"),
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -3081,7 +3081,7 @@ internal fun RegistrationApp() {
         showHomeOperationFeedback(
             title = "登记排队已重新开启",
             detail = "机台配置和状态已刷新，现在可以创建新的排队登记。",
-            contextLabel = if (source == AuditLogSource.MANAGEMENT_APP) "管理后台" else "现场终端"
+            contextLabel = if (source == AuditLogSource.MANAGEMENT_APP) "管理端" else "现场终端"
         )
     }
 
@@ -3159,7 +3159,7 @@ internal fun RegistrationApp() {
             detail = detail,
             contextLabel = when {
                 automaticBusinessHours -> "系统自动"
-                source == AuditLogSource.MANAGEMENT_APP -> "管理后台"
+                source == AuditLogSource.MANAGEMENT_APP -> "管理端"
                 else -> "现场终端"
             },
             tone = HomeSidePanelFeedbackTone.WARNING
@@ -3332,7 +3332,7 @@ internal fun RegistrationApp() {
             }
             Toast.makeText(
                 context,
-                panguSpacing("这份玩家资料已被管理后台删除。"),
+                panguSpacing("这份玩家资料已被管理端删除。"),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -4914,7 +4914,7 @@ internal fun RegistrationApp() {
                 machineId = machineId,
                 beforeQueue = commandAuditBaseline(machineName, beforeQueues, result.state.queues, result.action),
                 afterQueue = afterQueue,
-                titleOverride = "管理后台：${result.detail.removeSuffix("。")}",
+                titleOverride = "管理端：${result.detail.removeSuffix("。")}",
                 source = AuditLogSource.MANAGEMENT_APP,
                 classifyAvailabilityOutcomes = true,
                 semanticAction = result.action
@@ -4926,7 +4926,7 @@ internal fun RegistrationApp() {
         if (result.changedMachineIds.isNotEmpty()) {
             queueSoundPlayer.play(QueueSoundCue.QUEUE_CHANGE)
             showHomeOperationFeedback(
-                title = "管理后台操作已执行",
+                title = "管理端操作已执行",
                 detail = result.detail,
                 contextLabel = result.changedMachineIds.mapNotNull { name ->
                     MachineId.entries.firstOrNull { it.name == name }
@@ -5154,10 +5154,10 @@ internal fun RegistrationApp() {
                                         "现场已经开始新的队列，请刷新后再提交。"
                                     command.expectedPolicyRevision !=
                                         queueRuleSettings.managementPolicyRevision ->
-                                        "由管理后台接管的设置已经更新，请管理后台刷新后重试。"
+                                        "由管理端接管的设置已经更新，请管理端刷新后重试。"
                                     command.nextPolicyRevision !=
                                         command.expectedPolicyRevision + 1L ->
-                                        "由管理后台接管的设置未能修改，请刷新后再提交。"
+                                        "由管理端接管的设置未能修改，请刷新后再提交。"
                                     else -> null
                                 }
                                 val applied = if (detail == null) {
@@ -5178,12 +5178,12 @@ internal fun RegistrationApp() {
                                 }
                                 val resultDetail = if (applied) {
                                     if (command.managementAppBound) {
-                                        "由管理后台接管的设置已更新。"
+                                        "由管理端接管的设置已更新。"
                                     } else {
-                                        "管理后台已解除对设置的接管。"
+                                        "管理端已解除对设置的接管。"
                                     }
                                 } else {
-                                    detail ?: "由管理后台接管的设置未能写入本机。"
+                                    detail ?: "由管理端接管的设置未能写入本机。"
                                 }
                                 if (!persistTerminalCommandReceipt(
                                         TerminalCommandReceipt(
@@ -5219,19 +5219,19 @@ internal fun RegistrationApp() {
                                     command.queueId != queueId ->
                                         "现场已经开始新的队列，请刷新后再提交。"
                                     !queueRuleSettings.managementAppBound ->
-                                        "现场终端已解除管理后台接管，请重新绑定后再提交。"
+                                        "现场终端已解除管理端接管，请重新绑定后再提交。"
                                     command.expectedPolicyRevision != null &&
                                         command.expectedPolicyRevision != queueRuleSettings.managementPolicyRevision ->
-                                        "由管理后台接管的设置已经更新，请管理后台刷新后重试。"
+                                        "由管理端接管的设置已经更新，请管理端刷新后重试。"
                                     command.expectedQueueRevision != queueRevision.get() ->
                                         "现场队列已经更新，请刷新后再提交。"
                                     command.expectedMachineConfigurationRevision !=
                                         queueRuleSettings.machineConfigurationRevision ->
-                                        "现场机台配置已经更新，请管理后台刷新后重试。"
+                                        "现场机台配置已经更新，请管理端刷新后重试。"
                                     command.expectedRegistrationOpen != registrationOpen ->
-                                        "登记排队状态已经更新，请管理后台刷新后重试。"
+                                        "登记排队状态已经更新，请管理端刷新后重试。"
                                     command.expectedRegistrationIds != currentRegistrationIds ->
-                                        "当前队列登记已经更新，请管理后台重新确认。"
+                                        "当前队列登记已经更新，请管理端重新确认。"
                                     else -> null
                                 }
                                 val applied = if (detail == null) {
@@ -5248,9 +5248,9 @@ internal fun RegistrationApp() {
                                 }
                                 val resultDetail = if (applied) {
                                     if (command.registrationOpen) {
-                                        "登记排队已由管理后台开启，并开始新的空队列。"
+                                        "登记排队已由管理端开启，并开始新的空队列。"
                                     } else {
-                                        "登记排队已由管理后台关闭，所有机台的登记已全部清空。"
+                                        "登记排队已由管理端关闭，所有机台的登记已全部清空。"
                                     }
                                 } else {
                                     detail ?: "登记排队状态未能在终端更新。"
@@ -5293,7 +5293,7 @@ internal fun RegistrationApp() {
                                     false
                                 }
                                 val resultDetail = if (applied) {
-                                    "营业时间、机台配置和队列显示设置已由管理后台更新。"
+                                    "营业时间、机台配置和队列显示设置已由管理端更新。"
                                 } else {
                                     detail ?: "终端设置未能写入本机。"
                                 }
@@ -5324,20 +5324,20 @@ internal fun RegistrationApp() {
                                     command.queueId != queueId ->
                                         "现场已经开始新的队列，请刷新后再提交。"
                                     !queueRuleSettings.managementAppBound ->
-                                        "现场终端已经解除管理后台接管，请重新绑定后再提交。"
+                                        "现场终端已经解除管理端接管，请重新绑定后再提交。"
                                     command.expectedPolicyRevision != null &&
                                         command.expectedPolicyRevision != queueRuleSettings.managementPolicyRevision ->
-                                        "由管理后台接管的设置已经更新，请管理后台刷新后重试。"
+                                        "由管理端接管的设置已经更新，请管理端刷新后重试。"
                                     command.machineId !in configuredMachineIds ->
-                                        "目标机台已经不存在，请管理后台刷新后重试。"
+                                        "目标机台已经不存在，请管理端刷新后重试。"
                                     command.expectedMachineConfigurationRevision !=
                                         queueRuleSettings.machineConfigurationRevision ->
-                                        "现场机台配置已经更新，请管理后台刷新后重试。"
+                                        "现场机台配置已经更新，请管理端刷新后重试。"
                                     command.machineStableId !=
                                         queueRuleSettings.machineStableId(command.machineId) ->
-                                        "目标机台身份已经更新，请管理后台刷新后重试。"
+                                        "目标机台身份已经更新，请管理端刷新后重试。"
                                     command.expectedOperational != currentStatus.isOperational ->
-                                        "机台状态已经更新，请管理后台刷新后重试。"
+                                        "机台状态已经更新，请管理端刷新后重试。"
                                     else -> null
                                 }
                                 val applied = if (detail == null) {
@@ -5360,9 +5360,9 @@ internal fun RegistrationApp() {
                                 }
                                 val resultDetail = if (applied) {
                                     if (command.operational) {
-                                        "${configuredMachineName(command.machineId)}已由管理后台恢复正常使用。"
+                                        "${configuredMachineName(command.machineId)}已由管理端恢复正常使用。"
                                     } else {
-                                        "${configuredMachineName(command.machineId)}已由管理后台停止使用。"
+                                        "${configuredMachineName(command.machineId)}已由管理端停止使用。"
                                     }
                                 } else {
                                     detail ?: "机台状态未能在终端更新。"
@@ -6631,7 +6631,7 @@ internal fun RegistrationApp() {
                                 } else if (queueRuleSettings.managementAppBound) {
                                     Toast.makeText(
                                         context,
-                                        panguSpacing("机台管理已由管理后台接管，只能从管理后台修改。"),
+                                        panguSpacing("机台管理已由管理端接管，只能从管理端修改。"),
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
@@ -8543,7 +8543,7 @@ internal fun RegistrationApp() {
                             if (queueRuleSettings.managementAppBound) {
                                 Toast.makeText(
                                     context,
-                                    panguSpacing("机台管理已由管理后台接管，只能从管理后台修改。"),
+                                    panguSpacing("机台管理已由管理端接管，只能从管理端修改。"),
                                     Toast.LENGTH_LONG
                                 ).show()
                             } else if (statusFor(machineId).isOperational) {
@@ -9897,7 +9897,7 @@ private fun AuditLogScreen(
         AuditLogSource.SYSTEM_AUTOMATIC to "系统自动",
         AuditLogSource.WEBSITE_REMOTE to "网页端",
         AuditLogSource.MOBILE_DEVICE to "移动设备",
-        AuditLogSource.MANAGEMENT_APP to "管理后台"
+        AuditLogSource.MANAGEMENT_APP to "管理端"
     )
     val displayedLogs = logs.filter { entry ->
         (selectedFilter.machineStableId?.let { it == entry.machineStableId }
@@ -10099,7 +10099,7 @@ private fun QueueRuleSettingsScreen(
         if (!terminalNameEdited) terminalNameDraft = terminalInstallation.terminalName
     }
     val managementSensitiveControlsLocked = persistedSettings.managementAppBound
-    val managementSensitiveSettingsLockReason = "已由管理后台接管，只能从管理后台修改。"
+    val managementSensitiveSettingsLockReason = "已由管理端接管，只能从管理端修改。"
     fun updateDraft(updatedSettings: QueueRuleSettings) {
         if (
             managementSensitiveControlsLocked &&
@@ -10136,7 +10136,10 @@ private fun QueueRuleSettingsScreen(
     }
     val machineGroupsValid = settings.configuredMachineGroups.isNotEmpty() &&
         settings.configuredMachineGroups.all { it.name.trim().isNotBlank() }
-    val normalizedQueueSyncEndpointDraft = normalizeQueueSyncEndpoint(queueSyncEndpointDraft)
+    // What is typed is corrected only when it is saved; the check, the preview below the field
+    // and the saved address use the corrected address (maintainer, 2026-11-29).
+    val correctedQueueSyncEndpointDraft = correctServerAddressInput(queueSyncEndpointDraft)
+    val normalizedQueueSyncEndpointDraft = normalizeQueueSyncEndpoint(correctedQueueSyncEndpointDraft)
     val normalizedQueueSyncTokenDraft = queueSyncTokenDraft.trim()
     val queueSyncEndpointValid = normalizedQueueSyncEndpointDraft != null
     val queueSyncTokenValid = isValidQueueSyncToken(normalizedQueueSyncTokenDraft)
@@ -10146,13 +10149,13 @@ private fun QueueRuleSettingsScreen(
     val queueConnectionChanged = hasQueueConnectionDraftChanged(
         persistedEndpoint = persistedSettings.queueSyncEndpoint,
         persistedToken = persistedSettings.queueSyncToken,
-        endpointDraft = queueSyncEndpointDraft,
+        endpointDraft = correctedQueueSyncEndpointDraft,
         tokenDraft = queueSyncTokenDraft
     )
     val settingsToSave = normalizeMachineLayoutSettings(
         settings.copy(
             machineConfigurations = normalizedMachineConfigurations,
-            queueSyncEndpoint = normalizedQueueSyncEndpointDraft ?: queueSyncEndpointDraft.trim(),
+            queueSyncEndpoint = normalizedQueueSyncEndpointDraft ?: correctedQueueSyncEndpointDraft,
             queueSyncToken = normalizedQueueSyncTokenDraft
         )
     )
@@ -10526,7 +10529,7 @@ private fun QueueRuleSettingsScreen(
                         title = "允许线上登记",
                         description = when {
                             managementSensitiveControlsLocked ->
-                                "已由管理后台接管，只能从管理后台修改。"
+                                "已由管理端接管，只能从管理端修改。"
                             !settings.websiteSyncEnabled ->
                                 "与服务端同步关闭期间不会接收新的线上登记；重新开启后将按照此设置执行。"
                             settings.allowOnlineRegistration ->
@@ -10545,7 +10548,7 @@ private fun QueueRuleSettingsScreen(
                         title = "QQ Bot 联动",
                         description = when {
                             managementSensitiveControlsLocked ->
-                                "已由管理后台接管，只能从管理后台修改。"
+                                "已由管理端接管，只能从管理端修改。"
                             !settings.websiteSyncEnabled ->
                                 "需要先开启与服务端同步，QQ Bot 才能读取队列、修改玩家资料和发送通知。"
                             settings.oneBotSyncEnabled ->
@@ -10732,7 +10735,7 @@ private fun QueueRuleSettingsScreen(
             ) {
                 if (managementSensitiveControlsLocked) {
                     Text(
-                        "暂缓一次、暂时离开等设置已由管理后台接管，只能从管理后台修改；终端仍可拖动调整等待顺序。",
+                        "暂缓一次、暂时离开等设置已由管理端接管，只能从管理端修改；终端仍可拖动调整等待顺序。",
                         color = WarningText,
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
@@ -10743,7 +10746,7 @@ private fun QueueRuleSettingsScreen(
                 QueueRuleSettingRow(
                     title = "允许暂缓一次",
                     description = if (managementSensitiveControlsLocked) {
-                        "已由管理后台接管，只能从管理后台修改。"
+                        "已由管理端接管，只能从管理端修改。"
                     } else {
                         "允许玩家跳过一次游玩机会，并保留当前等待顺序。"
                     },
@@ -10757,7 +10760,7 @@ private fun QueueRuleSettingsScreen(
                 QueueRuleSettingRow(
                     title = "允许暂时离开",
                     description = if (managementSensitiveControlsLocked) {
-                        "已由管理后台接管，只能从管理后台修改。"
+                        "已由管理端接管，只能从管理端修改。"
                     } else {
                         "允许玩家暂时离开现场。暂时离开的登记每次轮到时移至队尾，直到玩家手动取消暂时离开；第 4 次轮到时，系统会将其移除。"
                     },
@@ -10773,7 +10776,7 @@ private fun QueueRuleSettingsScreen(
                     // R1: locked like the other settings the management app holds; saving a change
                     // was refused before, after the switch had moved (copy table, 2026-11-28).
                     description = if (managementSensitiveControlsLocked) {
-                        "已由管理后台接管，只能从管理后台修改。"
+                        "已由管理端接管，只能从管理端修改。"
                     } else {
                         "等待位置中只有一份允许他人加入的登记时，显示按当前轮换规则预计与其共同游玩的玩家。预览不会改变真实队列。"
                     },
@@ -11110,7 +11113,8 @@ private fun TerminalOnboardingScreen(
     var submitting by remember { mutableStateOf(false) }
     var connectionFailure by remember { mutableStateOf<String?>(null) }
 
-    val normalizedEndpoint = normalizeQueueSyncEndpoint(endpointDraft)
+    // Corrected only when it is saved (maintainer, 2026-11-29), as in the settings.
+    val normalizedEndpoint = normalizeQueueSyncEndpoint(correctServerAddressInput(endpointDraft))
     val normalizedToken = tokenDraft.trim()
     val connectionValid = normalizedEndpoint != null && isValidQueueSyncToken(normalizedToken)
     val venueName = venueNameDraft.trim()
@@ -11254,6 +11258,8 @@ private fun TerminalOnboardingScreen(
                 FlowPrimaryButton(
                     text = if (useServer) "保存连接并继续" else "暂时跳过并继续",
                     onClick = {
+                        // The field shows the address that was saved.
+                        if (useServer && normalizedEndpoint != null) endpointDraft = normalizedEndpoint
                         onSaveConnection(
                             normalizedEndpoint.orEmpty(),
                             normalizedToken,
@@ -12497,7 +12503,7 @@ private fun auditLogSourceLabel(source: AuditLogSource): String = when (source) 
     AuditLogSource.SYSTEM_AUTOMATIC -> "系统自动"
     AuditLogSource.WEBSITE_REMOTE -> "网页端"
     AuditLogSource.MOBILE_DEVICE -> "移动设备"
-    AuditLogSource.MANAGEMENT_APP -> "管理后台"
+    AuditLogSource.MANAGEMENT_APP -> "管理端"
 }
 
 private fun remoteQueueOperationFeedbackTitle(operation: RemoteQueueOperation): String =
@@ -12513,7 +12519,7 @@ private fun remoteQueueOperationFeedbackTitle(operation: RemoteQueueOperation): 
         RemoteQueueOperation.CHANGE_PLAY_PREFERENCE -> "游玩偏好已更改"
         RemoteQueueOperation.LEAVE_QUEUE -> "登记已退出排队"
         RemoteQueueOperation.CHECK_IN -> "线上登记已签到"
-        RemoteQueueOperation.CREATE_REGISTRATION -> "管理后台已创建登记"
+        RemoteQueueOperation.CREATE_REGISTRATION -> "管理端已创建登记"
         RemoteQueueOperation.REORDER_QUEUE -> "等待顺序已调整"
         RemoteQueueOperation.SET_PAIRED_MACHINE_QUEUEING -> "两台机台之间的安排已更改"
         // The choice belongs to the play preference; no short name is made up for it.
@@ -12526,7 +12532,7 @@ private fun remoteQueueOperationSourceLabel(source: RemoteQueueOperationSource):
     when (source) {
         RemoteQueueOperationSource.QQ_BOT -> "QQ Bot"
         RemoteQueueOperationSource.WEBSITE_REMOTE -> "网页端"
-        RemoteQueueOperationSource.MANAGEMENT_APP -> "管理后台"
+        RemoteQueueOperationSource.MANAGEMENT_APP -> "管理端"
     }
 
 private fun formatAuditLogTimestamp(timestampMillis: Long): String =
@@ -13848,7 +13854,7 @@ private fun MachineLane(
                     "恢复正常使用",
                     onRestore,
                     enabled = machineManagementEditable,
-                    disabledReason = "机台管理已由管理后台接管，只能从管理后台修改。"
+                    disabledReason = "机台管理已由管理端接管，只能从管理端修改。"
                 )
                 queue.playing.isNotEmpty() -> SmallActionButton(
                     "结束本轮",
@@ -23258,7 +23264,7 @@ private fun MoreMenu(
                 MenuAction(
                     title = "报告机台停止使用",
                     description = when {
-                        machineManagementLocked -> "已由管理后台接管，只能从管理后台修改。"
+                        machineManagementLocked -> "已由管理端接管，只能从管理端修改。"
                         // R5: greyed for want of a machine in use.
                         !canReportMachineStop -> "所有机台都已停止使用。"
                         else -> "保留所选机台的登记顺序，并暂停该机台的队列操作与计时。"
@@ -23555,8 +23561,8 @@ private fun VersionHistoryDialog(onDismiss: () -> Unit) {
         ),
         Triple(
             "0.13.2",
-            "自定义头像与管理后台收尾",
-            "已绑定网页账户的玩家可以在网页个人资料顶部点击头像，从系统图库上传自定义头像；现场终端只在原有玩家头像位置显示，加载失败时继续使用昵称首字。管理后台补齐登记开关、营业时间、机台配置与状态、终端策略和日志管理。"
+            "自定义头像与管理端收尾",
+            "已绑定网页账户的玩家可以在网页个人资料顶部点击头像，从系统图库上传自定义头像；现场终端只在原有玩家头像位置显示，加载失败时继续使用昵称首字。管理端补齐登记开关、营业时间、机台配置与状态、终端策略和日志管理。"
         ),
         Triple(
             "0.13.1",
@@ -26745,7 +26751,7 @@ private fun PairedMachineQueueSettings(
     QueueRuleSettingRow(
         title = "允许系统在一对机台之间安排登记",
         description = if (locked) {
-            "已由管理后台接管，只能从管理后台修改。"
+            "已由管理端接管，只能从管理端修改。"
         } else {
             "开启后，玩家可以允许系统在一对机台之间安排自己的登记。"
         },
@@ -26805,7 +26811,7 @@ private fun PairedMachineQueueSettings(
             onClick = onAddPair,
             enabled = !locked && availableMachines.size >= 2,
             disabledReason = if (locked) {
-                "已由管理后台接管，只能从管理后台修改。"
+                "已由管理端接管，只能从管理端修改。"
             } else {
                 "当前没有两台尚未设为一对的机台。"
             }

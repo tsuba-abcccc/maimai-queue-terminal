@@ -957,12 +957,12 @@ class AuditLogsTest {
             machineLabel = "机台 A",
             before = before,
             after = before.removeAll(setOf(1)),
-            titleOverride = "管理后台：已移除“线上玩家”",
+            titleOverride = "管理端：已移除“线上玩家”",
             source = AuditLogSource.MANAGEMENT_APP,
             classifyAvailabilityOutcomes = true,
             semanticAction = QueueAction.RemoveRegistrations("A", setOf(1))
         )
-        assertEquals(listOf("管理后台：已移除“线上玩家”"), removal.map { it.title })
+        assertEquals(listOf("管理端：已移除“线上玩家”"), removal.map { it.title })
         assertTrue(removal.none { it.publicEventType == PublicQueueEventType.ONLINE_CHECK_IN_MISSED })
 
         val cancelled = createQueueAuditLogs(
@@ -972,7 +972,7 @@ class AuditLogsTest {
             after = before.copy(
                 waiting = listOf(pending, deferred.copy(absenceStatus = QueueAbsenceStatus.NONE))
             ),
-            titleOverride = "管理后台：已取消“暂缓玩家”的暂缓一次",
+            titleOverride = "管理端：已取消“暂缓玩家”的暂缓一次",
             source = AuditLogSource.MANAGEMENT_APP,
             classifyAvailabilityOutcomes = true,
             semanticAction = QueueAction.CancelDeferOneRound("A", 2)

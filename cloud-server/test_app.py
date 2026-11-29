@@ -8880,7 +8880,7 @@ class QueueStatusApiTest(unittest.TestCase):
             "machine_groups": copy.deepcopy(snapshot["machine_groups"]),
             "default_machine_group_id": snapshot["default_machine_group_id"],
             "machines": machines,
-            "reason": "管理后台更新终端设置",
+            "reason": "管理端更新终端设置",
         }
 
     def management_registration_availability_body(
@@ -8909,9 +8909,9 @@ class QueueStatusApiTest(unittest.TestCase):
             ),
             "confirm_clear_queue": not registration_open,
             "reason": (
-                "管理后台开启登记排队"
+                "管理端开启登记排队"
                 if registration_open
-                else "管理后台关闭登记排队"
+                else "管理端关闭登记排队"
             ),
         }
 
@@ -8929,7 +8929,7 @@ class QueueStatusApiTest(unittest.TestCase):
             "operational": False,
             "stop_reason": "OTHER",
             "stop_reason_detail": "临时检修",
-            "reason": "管理后台停止机台",
+            "reason": "管理端停止机台",
         }
 
     def test_management_sensitive_settings_require_takeover_and_logs_use_management_auth(self):

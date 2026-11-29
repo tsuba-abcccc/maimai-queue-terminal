@@ -615,6 +615,32 @@ class QueueRuleSettingsTest {
     }
 
     @Test
+    fun typedServerAddressIsCorrectedWhenSaved() {
+        // Maintainer, 2026-11-29: add https://, change http to https, full-width colon to half-width.
+        assertEquals("https://queue.example.com", correctServerAddressInput(" queue.example.com "))
+        assertEquals("https://queue.example.com", correctServerAddressInput("http://queue.example.com"))
+        assertEquals("https://queue.example.com", correctServerAddressInput("HTTP://queue.example.com"))
+        assertEquals("https://queue.example.com", correctServerAddressInput("https：//queue.example.com"))
+        assertEquals("https://queue.example.com", correctServerAddressInput("http：//queue.example.com"))
+        assertEquals("https://queue.example.com:8443", correctServerAddressInput("queue.example.com：8443"))
+        assertEquals("https://queue.example.com", correctServerAddressInput("https//queue.example.com"))
+        assertEquals("https://queue.example.com", correctServerAddressInput("https://queue.example.com"))
+        assertEquals("", correctServerAddressInput("   "))
+        // Another scheme is left for the check to refuse.
+        assertEquals("ftp://queue.example.com", correctServerAddressInput("ftp://queue.example.com"))
+        assertNull(normalizeQueueSyncEndpoint(correctServerAddressInput("ftp://queue.example.com")))
+        // Corrected addresses then pass the terminal's check.
+        assertEquals(
+            "https://queue.example.com/api/queue-status",
+            normalizeQueueSyncEndpoint(correctServerAddressInput("queue.example.com"))
+        )
+        assertEquals(
+            "https://queue.example.com/api/queue-status",
+            normalizeQueueSyncEndpoint(correctServerAddressInput("http：//queue.example.com/"))
+        )
+    }
+
+    @Test
     fun equivalentQueueSyncEndpointFormsCompareAsTheSameServer() {
         assertTrue(
             sameQueueSyncEndpoint(

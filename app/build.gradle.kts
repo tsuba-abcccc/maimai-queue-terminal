@@ -101,7 +101,7 @@ android {
             applicationIdSuffix = ".management"
             versionCode = managementVersionCode
             versionName = managementAppVersionName
-            resValue("string", "app_name", "maimai Q 管理后台")
+            resValue("string", "app_name", "maimai Q 管理端")
             buildConfigField("Boolean", "CLOUD_SYNC_AVAILABLE", "false")
             buildConfigField("String", "QUEUE_SYNC_URL", "\"\"")
             buildConfigField("String", "QUEUE_SYNC_TOKEN", "\"\"")

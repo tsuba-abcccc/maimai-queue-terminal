@@ -65,7 +65,7 @@ internal fun ManagementLogsPage(
     var filterExpanded by remember { mutableStateOf(false) }
     val sourceOptions = listOf(
         "ALL" to "全部来源",
-        "MANAGEMENT_APP" to "管理后台",
+        "MANAGEMENT_APP" to "管理端",
         "ON_SITE_TERMINAL" to "现场终端",
         "WEBSITE_REMOTE" to "网页端",
         "MOBILE_DEVICE" to "移动设备",
@@ -197,7 +197,7 @@ private fun ManagementLogCard(log: ManagementLogEntry) {
 }
 
 private fun operationSourceLabel(value: String): String = when (value) {
-    "MANAGEMENT_APP" -> "管理后台"
+    "MANAGEMENT_APP" -> "管理端"
     "ON_SITE_TERMINAL" -> "现场终端"
     "WEBSITE_REMOTE" -> "网页端"
     "MOBILE_DEVICE" -> "移动设备"
