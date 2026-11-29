@@ -311,6 +311,7 @@ private fun MenuContent(actions: OwnActions, view: QueueView, onLog: () -> Unit,
             Text("查看日志", color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         }
     }
+    PassingSentence(view, registration, tellsHowToCancel = true)
     Spacer(Modifier.height(18.dp))
     OperationCircleRow(ownMenuActions(actions, view))
     SheetTextButton("关闭", close)

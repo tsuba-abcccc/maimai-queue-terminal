@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abcccc.maimaiqueue.OperationIcon
@@ -53,6 +54,8 @@ import kotlinx.coroutines.withContext
 sealed interface DetailSheet {
     data class Machine(val machineId: String) : DetailSheet
     data class Registration(val registrationId: String) : DetailSheet
+    /** Q3: [index] of the waiting positions, null for the playing position. */
+    data class Position(val machineId: String, val index: Int?) : DetailSheet
     /** A7 for another player's registration; 返回 goes back to its details. */
     data class Log(val registrationId: String, val displayId: String) : DetailSheet
 }
@@ -207,6 +210,7 @@ fun RegistrationDetailContent(view: QueueView, location: RegistrationLocation, o
             )
         }
     }
+    PassingSentence(view, registration, tellsHowToCancel = false)
     val minutes = location.estimate
     RowGroup(top = 14.dp) {
         val rows = buildList {
@@ -239,7 +243,14 @@ fun RegistrationDetailContent(view: QueueView, location: RegistrationLocation, o
     if (!playing && QueueSnapshot.positionEstimateUncertain(minutes, location.registrations, machine, location.estimateUncertain, estimateState)) {
         PageNote(QueueSnapshot.uncertainEstimateNote("这份登记", location.estimateUpper))
     }
-    earlierThanAheadNote(location, estimateState)?.let { PageNote(it) }
+    earlierThanAheadNote(
+        listOfNotNull(registration.registrationId),
+        minutes,
+        location.registrations,
+        location.machine,
+        estimateState,
+        position = false
+    )?.takeIf { !playing }?.let { PageNote(it) }
     if (!playing && QueueSnapshot.positionEstimateUnavailableText(minutes, location.registrations, machine, estimateState) == null) {
         WaitEstimateCopy.onlineMissingWaitNote("这份登记", registration.waitMinutesIfOnlineMissing)?.let { PageNote(it) }
     }
@@ -247,19 +258,136 @@ fun RegistrationDetailContent(view: QueueView, location: RegistrationLocation, o
 }
 
 /**
- * The website's earlierThanAheadNote for one registration: a later position plays earlier than
- * one ahead of it only through moves between the two machines of a pair.
+ * The website's earlierThanAheadNote: a later position plays earlier than one ahead of it only
+ * through moves between the two machines of a pair. [keys] are the registrations of the position,
+ * or the one registration; [position] words it for a whole position.
  */
-private fun earlierThanAheadNote(location: RegistrationLocation, state: EstimateState): String? {
-    if (location.kind == RegistrationPlace.PLAYING) return null
-    val id = location.registration.registrationId ?: return null
-    val minutes = location.estimate ?: return null
-    if (QueueSnapshot.positionEstimateUnavailableText(minutes, location.registrations, location.machine, state) != null) return null
-    val positions = location.machine.waitingPositions
-    val index = positions.indexOfFirst { position -> position.registrations.any { it.registrationId == id } }
+private fun earlierThanAheadNote(
+    keys: List<String>,
+    minutes: Int?,
+    registrations: List<QueueRegistration>,
+    machine: QueueMachine,
+    state: EstimateState,
+    position: Boolean
+): String? {
+    if (keys.isEmpty() || minutes == null) return null
+    if (QueueSnapshot.positionEstimateUnavailableText(minutes, registrations, machine, state) != null) return null
+    val positions = machine.waitingPositions
+    val index = positions.indexOfFirst { candidate -> candidate.registrations.any { it.registrationId in keys } }
     if (index <= 0) return null
     if (positions.take(index).none { (it.estimatedWaitMinutes ?: -1) > minutes }) return null
-    return "受系统在两台机台之间安排登记的影响，这份登记预计早于前方的部分登记游玩。"
+    return if (position) {
+        "受系统在两台机台之间安排登记的影响，这个位置预计早于前方的部分位置游玩。"
+    } else {
+        "受系统在两台机台之间安排登记的影响，这份登记预计早于前方的部分登记游玩。"
+    }
+}
+
+/**
+ * The website's 越过 sentence (detailSoloPassParts), with its middle part in blue; only the
+ * player of the registration is told how to cancel.
+ */
+@Composable
+fun PassingSentence(view: QueueView, registration: QueueRegistration, tellsHowToCancel: Boolean) {
+    val id = registration.registrationId ?: return
+    val states = androidx.compose.runtime.remember(view.machines) {
+        com.abcccc.maimaiqueue.player.SoloPassCopy.statesByRegistrationId(view.machines.map(QueueSnapshot::passingMachine))
+    }
+    val parts = com.abcccc.maimaiqueue.player.SoloPassCopy.statusParts(states[id], tellsHowToCancel, registration.fixedPair) ?: return
+    Text(
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(parts.before)
+            withStyle(androidx.compose.ui.text.SpanStyle(color = SystemBlue, fontWeight = FontWeight.SemiBold)) { append(parts.highlighted) }
+            append(parts.after)
+        },
+        color = SecondaryText,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        modifier = Modifier.padding(top = 8.dp)
+    )
+}
+
+/** Q3 位置详情 (the website's position detail; no mockup). */
+@Composable
+fun PositionDetailContent(
+    view: QueueView,
+    machine: QueueMachine,
+    index: Int?,
+    onRegistration: (QueueRegistration) -> Unit,
+    onClose: () -> Unit
+) {
+    val playing = index == null
+    val position = index?.let { machine.waitingPositions.getOrNull(it) }
+    if (!playing && position == null) {
+        SheetTextButton("关闭", onClose)
+        return
+    }
+    val registrations = if (playing) machine.playing else position!!.registrations
+    val estimateState = EstimateState(view.state?.snapshotStale == true, view.state?.terminalOnline == true)
+    val online = view.state?.terminalOnline == true
+    val preview = position?.commonPlayPreview
+    SheetTitle(if (playing) "游玩位置 ${machine.id}" else QueueSnapshot.positionLabel(machine, position!!, index!!))
+    SheetText(
+        if (playing) {
+            QueueSnapshot.playingLabel(machine, online, view.nowMillis)
+        } else {
+            QueueSnapshot.positionEstimateText(position!!.estimatedWaitMinutes, registrations, machine, position.estimatedWaitUncertain, estimateState)
+        }
+    )
+    PillRow(buildList {
+        add("${registrations.size} 个登记" to null)
+        if (!machine.operational) add("机台已停止使用·${QueueSnapshot.stopReasonLabel(machine.stopReason, machine.stopReasonDetail)}" to null)
+        if (registrations.any { it.temporarilyAway }) add("包含暂时离开" to PillTone.ABSENCE)
+        if (registrations.any { it.skipsOneTurn }) add("包含将轮空一次" to PillTone.ABSENCE)
+        if (registrations.any { it.deferredOnce }) add("包含将暂缓一次" to PillTone.ABSENCE)
+        if (registrations.any { it.noShowCount > 0 }) add("包含未到场记录" to PillTone.WARNING)
+        if (registrations.any { it.onlineRegistrationPendingCheckIn }) add("包含待签到登记" to PillTone.ONLINE)
+        if (preview != null) add("预计与“${preview.displayId}”共同游玩" to null)
+    })
+    RowGroup(top = 14.dp) {
+        registrations.forEachIndexed { rowIndex, registration ->
+            if (rowIndex > 0) RowDivider()
+            Row(
+                Modifier.fillMaxWidth().clickable { onRegistration(registration) }.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(registration.displayId, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        QueueSnapshot.registrationLabel(registration, machine, view.machines, view.namesById),
+                        color = SecondaryText,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+                RowChevron(20.dp)
+            }
+        }
+        if (preview != null) {
+            RowDivider()
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Text(preview.displayId, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("共同游玩预览", color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+        }
+    }
+    if (!playing) {
+        val minutes = position!!.estimatedWaitMinutes
+        if (QueueSnapshot.positionEstimateUncertain(minutes, registrations, machine, position.estimatedWaitUncertain, estimateState)) {
+            PageNote(QueueSnapshot.uncertainEstimateNote("这个位置", position.estimatedWaitUpperMinutes))
+        }
+        earlierThanAheadNote(registrations.mapNotNull { it.registrationId }.takeIf { it.size == registrations.size }.orEmpty(), minutes, registrations, machine, estimateState, position = true)
+            ?.let { PageNote(it) }
+        // The earlier time when the pending online registrations ahead do not check in, for the
+        // whole position: only when every registration of it would play earlier.
+        if (QueueSnapshot.positionEstimateUnavailableText(minutes, registrations, machine, estimateState) == null) {
+            val earlier = registrations.map { it.waitMinutesIfOnlineMissing }
+            if (earlier.isNotEmpty() && earlier.none { it == null }) {
+                WaitEstimateCopy.onlineMissingWaitNote("这个位置", earlier.filterNotNull().minOrNull())?.let { PageNote(it) }
+            }
+        }
+    }
+    SheetTextButton("关闭", onClose)
 }
 
 enum class PillTone { ONLINE, ABSENCE, WARNING }
@@ -312,10 +440,22 @@ fun DetailSheetView(
     view: QueueView,
     log: RegistrationLogState,
     onLoadLog: (registrationId: String, reset: Boolean) -> Unit,
-    onOpen: (DetailSheet?) -> Unit
+    onOpen: (DetailSheet?) -> Unit,
+    /** The player's own registration was chosen in Q3: its menu opens instead. */
+    onOwn: () -> Unit = {}
 ) {
     AppSheet(onDismiss = { onOpen(null) }) {
         when (sheet) {
+            is DetailSheet.Position -> view.machines.firstOrNull { it.id == sheet.machineId }?.let { machine ->
+                PositionDetailContent(view, machine, sheet.index, onRegistration = { registration ->
+                    val id = registration.registrationId
+                    when {
+                        id == null -> Unit
+                        id == view.resolution.location?.registration?.registrationId -> onOwn()
+                        else -> onOpen(DetailSheet.Registration(id))
+                    }
+                }, onClose = { onOpen(null) })
+            } ?: SheetTextButton("关闭") { onOpen(null) }
             is DetailSheet.Machine -> view.machines.firstOrNull { it.id == sheet.machineId }?.let { machine ->
                 MachineDetailContent(view, machine) { onOpen(null) }
             } ?: SheetTextButton("关闭") { onOpen(null) }

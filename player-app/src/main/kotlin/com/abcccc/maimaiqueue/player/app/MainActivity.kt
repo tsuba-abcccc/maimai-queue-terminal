@@ -544,6 +544,7 @@ private fun MainTabs(state: AppState) {
                                     }
                                 },
                                 onMachine = { machine -> detailSheet = DetailSheet.Machine(machine.id) },
+                                onPosition = { machine, index -> detailSheet = DetailSheet.Position(machine.id, index) },
                                 selectedGroupId = selectedGroupId,
                                 onSelectGroup = { selectedGroupId = it }
                             )
@@ -556,7 +557,11 @@ private fun MainTabs(state: AppState) {
                                     onLoadLog = { id, reset ->
                                         scope.launch { state.api()?.let { detailLog.load(it, data.snapshot?.fields?.queueId, id, reset) } }
                                     },
-                                    onOpen = { detailSheet = it }
+                                    onOpen = { detailSheet = it },
+                                    onOwn = {
+                                        detailSheet = null
+                                        own.sheet = OwnSheet.Menu
+                                    }
                                 )
                             }
                             if (joinChooserVisible) {

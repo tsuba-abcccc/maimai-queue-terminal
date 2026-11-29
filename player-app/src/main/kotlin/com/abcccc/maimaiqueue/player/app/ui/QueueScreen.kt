@@ -122,6 +122,8 @@ fun QueueStatusTab(
     onCloseBanner: () -> Unit,
     onRegistration: (QueueMachine, QueueRegistration) -> Unit,
     onMachine: (QueueMachine) -> Unit,
+    /** Q3: a position of [QueueMachine]; null is its playing position. */
+    onPosition: (QueueMachine, Int?) -> Unit = { _, _ -> },
     selectedGroupId: String?,
     onSelectGroup: (String) -> Unit
 ) {
@@ -161,7 +163,7 @@ fun QueueStatusTab(
     } ?: groups.firstOrNull { it.id == snapshot.layout.defaultGroupId } ?: groups.firstOrNull()
     if (groups.size > 1) GroupSwitcher(groups, activeGroup?.id, view, onSelectGroup)
     view.machines.filter { groups.size <= 1 || it.groupId == activeGroup?.id }.forEach { machine ->
-        MachineCard(view, machine, onRegistration, onMachine)
+        MachineCard(view, machine, onRegistration, onMachine, onPosition)
     }
     Text(
         if (view.data.loadError) "连接中断，当前显示上次同步结果" else "现场数据每 10 秒自动刷新",
@@ -411,7 +413,8 @@ private fun MachineCard(
     view: QueueView,
     machine: QueueMachine,
     onRegistration: (QueueMachine, QueueRegistration) -> Unit,
-    onMachine: (QueueMachine) -> Unit
+    onMachine: (QueueMachine) -> Unit,
+    onPosition: (QueueMachine, Int?) -> Unit = { _, _ -> }
 ) {
     val state = view.state
     val online = state?.terminalOnline == true
@@ -428,7 +431,8 @@ private fun MachineCard(
             label = "游玩位置 ${machine.id}",
             sub = playingLabel.substringAfter("·", "").ifEmpty { null },
             playing = true,
-            overtime = QueueSnapshot.playingOvertime(machine, online, view.nowMillis)
+            overtime = QueueSnapshot.playingOvertime(machine, online, view.nowMillis),
+            onClick = { onPosition(machine, null) }
         ) {
             if (machine.playing.isEmpty()) {
                 Text("暂无登记", color = TertiaryText, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
@@ -441,7 +445,13 @@ private fun MachineCard(
             }
         }
         machine.waitingPositions.forEachIndexed { index, position ->
-            PositionRow(label = QueueSnapshot.positionLabel(machine, position, index), sub = null, playing = false, overtime = false) {
+            PositionRow(
+                label = QueueSnapshot.positionLabel(machine, position, index),
+                sub = null,
+                playing = false,
+                overtime = false,
+                onClick = { onPosition(machine, index) }
+            ) {
                 position.registrations.forEach { registration ->
                     RegistrationBlock(view, machine, registration, preview = false, modifier = Modifier.weight(1f, fill = false)) {
                         onRegistration(machine, registration)
@@ -519,6 +529,7 @@ private fun PositionRow(
     sub: String?,
     playing: Boolean,
     overtime: Boolean,
+    onClick: (() -> Unit)? = null,
     tiles: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -526,6 +537,7 @@ private fun PositionRow(
         Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 64.dp).clip(shape)
             .background(if (playing) SoftBlue else PositionBackground)
             .border(if (overtime) 2.dp else 1.dp, if (overtime) OvertimeBorder else if (playing) PlayingPositionBorderColor else Separator, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
