@@ -25,9 +25,14 @@
 /captures
 .externalNativeBuild
 .cxx
+# Signing material and secrets live in ~/Developer/maimai-q-signing, never in the repository.
 *.jks
 *.keystore
+*.p12
+*.pfx
 keystore.properties
+release-signing.properties
+management-token.txt
 *.db
 *.log
 __pycache__/
@@ -42,3 +47,7 @@ cloud-server/data/
 cloud-server/.env
 cloud-server/.venv/
 local.properties
+# Claude's machine-local files
+/.claude/launch.json
+/.claude/settings.local.json
+/.claude/worktrees/
