@@ -6,9 +6,9 @@
 
 - **来源**：
   - 交接记录 [2026-11-17-project-review.md](2026-11-17-project-review.md) 第 7 节各轮的维护者原话；
-  - 使用细节清单 [usability-review-2026-11.md](../releases/usability-review-2026-11.md)；
-  - 整体审查 [review-2026-11-27.md](../releases/review-2026-11-27.md)、网页端审查 [website-review-2026-11.md](../releases/website-review-2026-11.md)；
-  - 字号与圆角对照表 [type-radius-review-2026-11.md](../releases/type-radius-review-2026-11.md)、终端文案对照表 [copy-fixes-2026-11-28.md](../releases/copy-fixes-2026-11-28.md)；
+  - 使用细节清单 [usability-review-2026-11.md](../reviews/usability-review-2026-11.md)；
+  - 整体审查 [review-2026-11-27.md](../reviews/review-2026-11-27.md)、网页端审查 [website-review-2026-11.md](../reviews/website-review-2026-11.md)；
+  - 字号与圆角对照表 [type-radius-review-2026-11.md](../reviews/type-radius-review-2026-11.md)、终端文案对照表 [copy-fixes-2026-11-28.md](../reviews/copy-fixes-2026-11-28.md)；
   - Claude 的工作记忆。
 - **与规范的关系**：具体规则以[文案规范](../copywriting-guide.md)和[界面规范](../ui-guide.md)为准。本文只说维护者看什么、怎样指出问题，不重复规则全文。
 - **引文的区分**：带引号的是维护者原话。标“发现清单”的例子是 Claude 发现、维护者同意修改的，用来说明同一类问题。
@@ -179,7 +179,7 @@
 - **看画面**：截图、HTML 示意图、本机网页演示、模拟器，最终在实机上测试。同一画面常连续调整几次，每次改完要重新截图。
 - **先选方案再实现**：界面和图标先出几个候选和推荐，维护者选定后严格照做。
 - **逐条简短回答**：对编号清单逐条答“改”“加”“不必”“暂缓”“按你的来”。每个回答只对那一条有效；只有维护者明说“我没提的都按你的建议改”时，未提到的才按建议处理。
-- **使用细节集中审查**：维护者会专门找时间审查使用细节，平时发现的写进[使用细节清单](../releases/usability-review-2026-11.md)第二部分，不要遗漏。
+- **使用细节集中审查**：维护者会专门找时间审查使用细节，平时发现的写进[使用细节清单](../reviews/usability-review-2026-11.md)第二部分，不要遗漏。
 - **审查时会追问原因和风险**：“会出bug吗”“目前是如何处理的”。回答时说明现状、复现结果和影响。
 
 ## 十一、交付前自查清单
