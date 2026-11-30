@@ -14479,6 +14479,19 @@ def normalize_private_profiles(
     return profiles
 
 
+def first_usage_of_each_day(timestamps: Any) -> list[int]:
+    """
+    The first time of each business day (from 5 in the morning, China time), the newest days.
+
+    Several registrations on one day are one visit for the terminal's 推荐排序; keeping each of
+    them would push the older days out (docs/plans/recommended-order-2026-11.md).
+    """
+    days: dict[int, int] = {}
+    for value in sorted(set(timestamps)):
+        days.setdefault((value + 3 * 3_600_000) // 86_400_000, value)
+    return sorted(days.values())[-MAX_RECENT_PLAYER_USAGE_EVENTS:]
+
+
 def normalize_recent_usage_history(
     source: Any, *, last_used_at: int | None
 ) -> list[int] | None:
@@ -14499,7 +14512,7 @@ def normalize_recent_usage_history(
     ]
     if last_used_at is not None:
         timestamps.append(last_used_at)
-    return sorted(set(timestamps))[-MAX_RECENT_PLAYER_USAGE_EVENTS:]
+    return first_usage_of_each_day(timestamps)
 
 
 def decode_recent_usage_history(source: Any) -> list[int]:
@@ -14534,7 +14547,7 @@ def merge_recent_usage_history(
     for last_used_at in (incoming_last_used_at, stored_last_used_at):
         if last_used_at is not None and last_used_at > 0:
             timestamps.append(last_used_at)
-    return sorted(set(timestamps))[-MAX_RECENT_PLAYER_USAGE_EVENTS:]
+    return first_usage_of_each_day(timestamps)
 
 
 def encode_recent_usage_history(timestamps: list[int] | None) -> str:

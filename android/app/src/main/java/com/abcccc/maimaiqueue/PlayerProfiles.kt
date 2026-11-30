@@ -2,10 +2,9 @@ package com.abcccc.maimaiqueue
 
 import java.text.Collator
 import java.net.URI
+import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
-import kotlin.math.exp
-import kotlin.math.ln1p
 
 private val chineseNicknameCollator: Collator = Collator.getInstance(Locale.CHINA).apply {
     strength = Collator.PRIMARY
@@ -162,18 +161,21 @@ internal fun PlayerProfile.withPassingIntroduced(atMillis: Long): PlayerProfile 
 
 internal const val MAX_RECENT_PLAYER_USAGE_EVENTS = 16
 
+/**
+ * The times the profile was used, the first of each business day, the newest sixteen days. Several
+ * registrations on one day are one visit (recommended order, 2026-11-30); the last one is kept as
+ * [PlayerProfile.lastUsedAtMillis].
+ */
 internal fun normalizeRecentUsageTimestamps(
     timestamps: Iterable<Long>,
-    lastUsedAtMillis: Long? = null
+    lastUsedAtMillis: Long? = null,
+    zone: ZoneId = ZoneId.systemDefault()
 ): List<Long> = buildList {
     addAll(timestamps.filter { it > 0L })
     lastUsedAtMillis?.takeIf { it > 0L }?.let(::add)
-}.asSequence()
-    .distinct()
-    .sortedDescending()
-    .take(MAX_RECENT_PLAYER_USAGE_EVENTS)
-    .sorted()
-    .toList()
+}.sorted()
+    .distinctBy { businessDay(it, zone) }
+    .takeLast(MAX_RECENT_PLAYER_USAGE_EVENTS)
 
 val PlayerProfile.canEditOnTerminal: Boolean
     get() = !webAccountBound || terminalEditingAllowed
@@ -338,34 +340,32 @@ const val MAX_QQ_NUMBER_LENGTH = 12
 const val PUBLIC_PLAYER_ID_LENGTH = 6
 private val QQ_NUMBER_LENGTH_RANGE = 5..MAX_QQ_NUMBER_LENGTH
 
-fun filterAndSortPlayerProfiles(
+internal fun filterAndSortPlayerProfiles(
     profiles: List<PlayerProfile>,
     query: String,
     sortMode: ProfileSortMode,
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    recentRegistrations: List<RecentRegistration> = emptyList(),
+    /** Profiles that cannot be chosen because they are queueing: last of their kind in 推荐排序. */
+    unavailable: (PlayerProfile) -> Boolean = { false }
 ): List<PlayerProfile> {
     val normalizedQuery = query.trim()
-    val filtered = if (normalizedQuery.isEmpty()) {
-        profiles
-    } else {
-        profiles.filter { profile ->
-            profile.nickname.contains(normalizedQuery, ignoreCase = true) ||
-                profile.normalizedQqNumber()?.contains(normalizedQuery) == true ||
-                profile.publicPlayerId?.contains(normalizedQuery) == true ||
-                profile.publicPlayerIdAliases.any { it.contains(normalizedQuery) }
-        }
-    }
+    val filtered = matchingPlayerProfiles(profiles, normalizedQuery)
     val nicknameComparator = Comparator<PlayerProfile> { first, second ->
         chineseNicknameCollator.compare(first.nickname, second.nickname)
             .takeIf { it != 0 }
             ?: first.id.compareTo(second.id)
     }
     val modeComparator = when (sortMode) {
-        ProfileSortMode.RECOMMENDED ->
-            compareByDescending<PlayerProfile> { playerProfileRecommendationScore(it, nowMillis) }
+        ProfileSortMode.RECOMMENDED -> {
+            val scores = recommendedOrderScores(filtered, nowMillis, recentRegistrations)
+            val notChoosable = filtered.filter(unavailable).mapTo(mutableSetOf()) { it.id }
+            compareBy<PlayerProfile> { it.id in notChoosable }
+                .thenByDescending { scores.getValue(it.id) }
                 .thenByDescending { it.lastUsedAtMillis ?: Long.MIN_VALUE }
                 .thenByDescending { it.createdAtMillis }
                 .then(nicknameComparator)
+        }
         ProfileSortMode.ALPHABETICAL -> nicknameComparator
     }
     val comparator = if (normalizedQuery.isEmpty()) {
@@ -377,45 +377,30 @@ fun filterAndSortPlayerProfiles(
     return filtered.sortedWith(comparator)
 }
 
-internal fun playerProfileRecommendationScore(
-    profile: PlayerProfile,
-    nowMillis: Long
-): Double {
-    val recentUsageScore = normalizeRecentUsageTimestamps(
-        profile.recentUsageAtMillis,
-        profile.lastUsedAtMillis
-    ).sumOf { usedAtMillis ->
-        val ageMillis = elapsedMillis(nowMillis, usedAtMillis)
-        if (ageMillis > RECENT_USAGE_WINDOW_MILLIS) {
-            0.0
-        } else {
-            RECENT_USAGE_EVENT_WEIGHT * exp(
-                -DECAY_PER_MILLI * ageMillis / RECENT_USAGE_HALF_LIFE_MILLIS
-            )
-        }
+/** The profiles a search finds, in the order they were in. */
+internal fun matchingPlayerProfiles(profiles: List<PlayerProfile>, query: String): List<PlayerProfile> {
+    val normalizedQuery = query.trim()
+    if (normalizedQuery.isEmpty()) return profiles
+    return profiles.filter { profile ->
+        profile.nickname.contains(normalizedQuery, ignoreCase = true) ||
+            profile.normalizedQqNumber()?.contains(normalizedQuery) == true ||
+            profile.publicPlayerId?.contains(normalizedQuery) == true ||
+            profile.publicPlayerIdAliases.any { it.contains(normalizedQuery) }
     }
-    val profileAgeMillis = elapsedMillis(nowMillis, profile.createdAtMillis)
-    val newProfileScore = if (profileAgeMillis < NEW_PROFILE_BOOST_WINDOW_MILLIS) {
-        NEW_PROFILE_MAX_BOOST *
-            (1.0 - profileAgeMillis.toDouble() / NEW_PROFILE_BOOST_WINDOW_MILLIS)
-    } else {
-        0.0
-    }
-    val lifetimeScore = minOf(
-        LIFETIME_USAGE_MAX_SCORE,
-        ln1p(profile.usageCount.coerceAtLeast(0).toDouble()) * LIFETIME_USAGE_LOG_WEIGHT
-    )
-    val lastUsageScore = profile.lastUsedAtMillis?.let { lastUsedAtMillis ->
-        LAST_USAGE_MAX_SCORE * exp(
-            -DECAY_PER_MILLI * elapsedMillis(nowMillis, lastUsedAtMillis) /
-                LAST_USAGE_HALF_LIFE_MILLIS
-        )
-    } ?: 0.0
-    return recentUsageScore + newProfileScore + lifetimeScore + lastUsageScore
 }
 
-private fun elapsedMillis(nowMillis: Long, eventAtMillis: Long): Double =
-    (nowMillis - eventAtMillis).coerceAtLeast(0L).toDouble()
+/**
+ * [profiles] in the order the page was opened with ([order], ids): nothing moves under a finger
+ * while the page is open. What has been added since comes first, the newest of it at the top.
+ */
+internal fun playerProfilesInOpenedOrder(
+    profiles: List<PlayerProfile>,
+    order: List<String>
+): List<PlayerProfile> {
+    val places = order.withIndex().associate { (index, id) -> id to index }
+    val (known, added) = profiles.partition { it.id in places }
+    return added.sortedByDescending { it.createdAtMillis } + known.sortedBy { places.getValue(it.id) }
+}
 
 private fun playerProfileSearchMatchRank(profile: PlayerProfile, query: String): Int {
     val nickname = profile.nickname
@@ -433,18 +418,6 @@ private fun playerProfileSearchMatchRank(profile: PlayerProfile, query: String):
         else -> 3
     }
 }
-
-private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1_000L
-private const val RECENT_USAGE_WINDOW_MILLIS = 90L * MILLIS_PER_DAY
-private const val RECENT_USAGE_HALF_LIFE_MILLIS = 14.0 * MILLIS_PER_DAY
-private const val RECENT_USAGE_EVENT_WEIGHT = 36.0
-private const val NEW_PROFILE_BOOST_WINDOW_MILLIS = 14L * MILLIS_PER_DAY
-private const val NEW_PROFILE_MAX_BOOST = 72.0
-private const val LIFETIME_USAGE_LOG_WEIGHT = 6.0
-private const val LIFETIME_USAGE_MAX_SCORE = 28.0
-private const val LAST_USAGE_HALF_LIFE_MILLIS = 21.0 * MILLIS_PER_DAY
-private const val LAST_USAGE_MAX_SCORE = 16.0
-private const val DECAY_PER_MILLI = 0.6931471805599453
 
 fun ProfilePlayPreference.toPlayPreferenceOrNull(): PlayPreference? = when (this) {
     ProfilePlayPreference.SOLO -> PlayPreference.SOLO

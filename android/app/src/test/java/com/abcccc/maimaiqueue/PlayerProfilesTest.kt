@@ -272,12 +272,20 @@ class PlayerProfilesTest {
 
     @Test
     fun recordingUsageIncrementsFrequencyAndUpdatesTimestamps() {
-        val updated = profile("1", "小雨", usageCount = 4, lastUsedAtMillis = 200L).recordUsage(800L)
+        val first = 200L * DAY
+        val updated = profile("1", "小雨", usageCount = 4, lastUsedAtMillis = first)
+            .recordUsage(first + 2L * DAY)
 
         assertEquals(5, updated.usageCount)
-        assertEquals(800L, updated.lastUsedAtMillis)
-        assertEquals(listOf(200L, 800L), updated.recentUsageAtMillis)
-        assertEquals(800L, updated.updatedAtMillis)
+        assertEquals(first + 2L * DAY, updated.lastUsedAtMillis)
+        assertEquals(listOf(first, first + 2L * DAY), updated.recentUsageAtMillis)
+        assertEquals(first + 2L * DAY, updated.updatedAtMillis)
+
+        // Again on the same day: one visit, the last time is kept beside it.
+        val again = updated.recordUsage(first + 2L * DAY + 60_000L)
+        assertEquals(6, again.usageCount)
+        assertEquals(first + 2L * DAY + 60_000L, again.lastUsedAtMillis)
+        assertEquals(listOf(first, first + 2L * DAY), again.recentUsageAtMillis)
     }
 
     @Test
@@ -285,15 +293,15 @@ class PlayerProfilesTest {
         val original = profile(
             "1",
             "小雨",
-            recentUsageAtMillis = (1L..MAX_RECENT_PLAYER_USAGE_EVENTS.toLong()).toList(),
-            lastUsedAtMillis = MAX_RECENT_PLAYER_USAGE_EVENTS.toLong()
+            recentUsageAtMillis = (1L..MAX_RECENT_PLAYER_USAGE_EVENTS.toLong()).map { it * DAY },
+            lastUsedAtMillis = MAX_RECENT_PLAYER_USAGE_EVENTS * DAY
         )
 
-        val updated = original.recordUsage(MAX_RECENT_PLAYER_USAGE_EVENTS + 1L)
+        val updated = original.recordUsage((MAX_RECENT_PLAYER_USAGE_EVENTS + 1L) * DAY)
 
         assertEquals(MAX_RECENT_PLAYER_USAGE_EVENTS, updated.recentUsageAtMillis.size)
-        assertEquals(2L, updated.recentUsageAtMillis.first())
-        assertEquals(MAX_RECENT_PLAYER_USAGE_EVENTS + 1L, updated.recentUsageAtMillis.last())
+        assertEquals(2L * DAY, updated.recentUsageAtMillis.first())
+        assertEquals((MAX_RECENT_PLAYER_USAGE_EVENTS + 1L) * DAY, updated.recentUsageAtMillis.last())
     }
 
     @Test
@@ -315,11 +323,8 @@ class PlayerProfilesTest {
             createdAtMillis = Long.MAX_VALUE
         )
 
-        assertEquals(
-            playerProfileRecommendationScore(current, now),
-            playerProfileRecommendationScore(future, now),
-            0.0
-        )
+        val scores = recommendedOrderScores(listOf(current, future), now)
+        assertEquals(scores.getValue("current"), scores.getValue("future"), 0.0)
     }
 
     @Test

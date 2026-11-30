@@ -17,8 +17,8 @@ class QueueCloudSnapshotTest {
             nickname = "测试玩家",
             gender = PlayerGender.UNDISCLOSED,
             defaultPreference = ProfilePlayPreference.SOLO,
-            lastUsedAtMillis = 90L,
-            recentUsageAtMillis = listOf(70L, 80L, 90L),
+            lastUsedAtMillis = 900_000_000L,
+            recentUsageAtMillis = listOf(700_000_000L, 800_000_000L, 900_000_000L),
             createdAtMillis = 100L,
             updatedAtMillis = 100L
         )
@@ -53,8 +53,8 @@ class QueueCloudSnapshotTest {
             nickname = "测试玩家",
             gender = PlayerGender.UNDISCLOSED,
             defaultPreference = ProfilePlayPreference.SOLO,
-            lastUsedAtMillis = 90L,
-            recentUsageAtMillis = listOf(70L, 80L, 90L),
+            lastUsedAtMillis = 900_000_000L,
+            recentUsageAtMillis = listOf(700_000_000L, 800_000_000L, 900_000_000L),
             createdAtMillis = 50L,
             updatedAtMillis = 100L
         )
@@ -73,7 +73,7 @@ class QueueCloudSnapshotTest {
         val recentUsage = snapshot.getJSONArray("private_player_profiles")
             .getJSONObject(0)
             .getJSONArray("recent_usage_at")
-        assertEquals(listOf(70L, 80L, 90L), List(recentUsage.length()) { recentUsage.getLong(it) })
+        assertEquals(listOf(700_000_000L, 800_000_000L, 900_000_000L), List(recentUsage.length()) { recentUsage.getLong(it) })
     }
 
     @Test

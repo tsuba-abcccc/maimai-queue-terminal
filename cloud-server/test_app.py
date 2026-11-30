@@ -25,6 +25,7 @@ from app import (
     compact_middle_dots,
     create_app,
     fetch_published_release,
+    first_usage_of_each_day,
     initialize_database,
     normalize_avatar_upload,
     on_site_code_key,
@@ -2403,7 +2404,12 @@ class QueueStatusApiTest(unittest.TestCase):
             ).get_json()["venue"]["id"]
         }
         profile = snapshot["private_player_profiles"][0]
-        profile["recent_usage_at"] = [700_000, 850_000, 900_000]
+        day = 86_400_000
+        # Several registrations on one day are one visit, its first time (推荐排序, 2026-11-30).
+        profile["recent_usage_at"] = [
+            700_000, 850_000, 900_000, 2 * day, 2 * day + 3_600_000, 3 * day,
+        ]
+        kept = [700_000, 2 * day, 3 * day]
         headers = self.schema_eight_terminal_headers()
 
         self.assertEqual(
@@ -2415,7 +2421,7 @@ class QueueStatusApiTest(unittest.TestCase):
         synced = self.client.get(
             "/api/queue-terminal/profiles", headers=headers
         ).get_json()["profiles"][0]
-        self.assertEqual([700_000, 850_000, 900_000], synced["recent_usage_at"])
+        self.assertEqual(kept, synced["recent_usage_at"])
 
         legacy_update = copy.deepcopy(snapshot)
         legacy_update["revision"] = 5
@@ -2432,7 +2438,20 @@ class QueueStatusApiTest(unittest.TestCase):
         preserved = self.client.get(
             "/api/queue-terminal/profiles", headers=headers
         ).get_json()["profiles"][0]
-        self.assertEqual([700_000, 850_000, 900_000], preserved["recent_usage_at"])
+        self.assertEqual(kept, preserved["recent_usage_at"])
+
+    def test_usage_history_keeps_days_and_not_registrations(self):
+        day = 86_400_000
+        # 01:30 in China belongs to the day before, 05:30 to the new one.
+        night, morning = 10 * day - 8 * 3_600_000 + 5_400_000, 10 * day - 8 * 3_600_000 + 19_800_000
+        self.assertEqual(
+            [night - 4 * 3_600_000, morning],
+            first_usage_of_each_day([night, morning, night - 4 * 3_600_000, morning + 60_000]),
+        )
+        many = [d * day + hour * 3_600_000 for d in range(1, 21) for hour in (4, 6)]
+        self.assertEqual(
+            [d * day + 4 * 3_600_000 for d in range(5, 21)], first_usage_of_each_day(many)
+        )
 
     def test_recent_player_usage_history_is_bounded_and_validated(self):
         snapshot = self.remote_ready_snapshot(revision=4)

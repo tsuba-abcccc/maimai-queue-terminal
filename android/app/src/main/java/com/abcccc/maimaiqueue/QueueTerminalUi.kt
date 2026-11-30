@@ -7025,6 +7025,12 @@ internal fun RegistrationApp() {
                                     playerProfileContext == PlayerProfileContext.CLAIM_REGISTRATION
                                 }
                             ),
+                            recentRegistrations = {
+                                recentRegistrations(
+                                    configuredMachineIds.flatMap { queueFor(it).allRegistrations },
+                                    playerProfiles
+                                )
+                            },
                             queuedReason = when (playerProfileContext) {
                                 PlayerProfileContext.CLAIM_REGISTRATION ->
                                     "这份玩家资料已经关联到另一份有效登记，不能重复使用。"
@@ -17714,6 +17720,8 @@ private fun PlayerLibraryScreen(
     queuedLine: (PlayerProfile) -> String? = { null },
     /** Shown when such a card is tapped, in place of opening the profile. */
     queuedReason: String? = null,
+    /** Who registered on site a short while ago; read once, when the order is made. */
+    recentRegistrations: () -> List<RecentRegistration> = { emptyList() },
     /**
      * Opened on its own to look at profiles: a queued profile is not grey and opens as any
      * other, its line only says where it waits (profile-library-mockup.html, 2026-11-28).
@@ -17724,7 +17732,20 @@ private fun PlayerLibraryScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val matchingProfiles = filterAndSortPlayerProfiles(profiles, searchQuery, sortMode)
+    // The order of the moment the page was opened, the search typed or the sorting changed: nothing
+    // moves under a finger because somebody registers meanwhile (recommended order, 2026-11-30).
+    val openedOrder = remember(searchQuery.trim(), sortMode) {
+        filterAndSortPlayerProfiles(
+            profiles = profiles,
+            query = searchQuery,
+            sortMode = sortMode,
+            recentRegistrations = recentRegistrations(),
+            unavailable = { !queuedProfilesOpen && queuedLine(it) != null }
+        ).map { it.id }
+    }
+    val matchingProfiles = remember(profiles, searchQuery.trim(), openedOrder) {
+        playerProfilesInOpenedOrder(matchingPlayerProfiles(profiles, searchQuery), openedOrder)
+    }
     val queuedLines = if (queuedProfilesOpen) {
         matchingProfiles.associate { it.id to queuedLine(it) }
     } else {
