@@ -22,12 +22,7 @@ data class PlayerProfile(
     val gender: String?,
     val defaultPreference: String?,
     val qqVisibility: String?,
-    val notificationEnabled: Boolean,
-    val notifyQueueChanges: Boolean,
-    val notifyPlayingPosition: Boolean,
-    val notifyOnlineCheckIn: Boolean,
-    val notifyAbsence: Boolean,
-    val notifyMachineStatus: Boolean,
+    val notifications: NotificationSettings,
     val setupComplete: Boolean,
     val profileRevision: Int,
     val terminalEditingAllowed: Boolean,
@@ -46,12 +41,7 @@ data class PlayerProfile(
             gender = source.string("gender"),
             defaultPreference = source.string("default_preference"),
             qqVisibility = source.string("qq_visibility"),
-            notificationEnabled = source.flag("notification_enabled"),
-            notifyQueueChanges = source.flag("notify_queue_changes"),
-            notifyPlayingPosition = source.flag("notify_playing_position"),
-            notifyOnlineCheckIn = source.flag("notify_online_check_in"),
-            notifyAbsence = source.flag("notify_absence"),
-            notifyMachineStatus = source.flag("notify_machine_status"),
+            notifications = NotificationSettings.fromJson(source),
             setupComplete = source.flag("setup_complete"),
             profileRevision = source.int("profile_revision") ?: 0,
             terminalEditingAllowed = source.flag("terminal_editing_allowed"),
@@ -108,6 +98,37 @@ data class AccountEvent(
 }
 
 /**
+ * What the player is told about one registration, in the terminal's words. A later one of the same
+ * [topic] about the same registration takes the place of the earlier one.
+ */
+data class AccountNotice(
+    val cursor: Long,
+    val noticeId: String,
+    val registrationId: String?,
+    val kind: String,
+    val category: NotificationKind?,
+    val topic: String,
+    val title: String,
+    val text: String,
+    /** Shown without a sound. */
+    val quiet: Boolean
+) {
+    companion object {
+        fun fromJson(source: JSONObject): AccountNotice = AccountNotice(
+            cursor = source.long("cursor") ?: 0L,
+            noticeId = source.string("notice_id").orEmpty(),
+            registrationId = source.string("registration_id"),
+            kind = source.string("kind").orEmpty(),
+            category = NotificationKind.fromWire(source.string("category")),
+            topic = source.string("topic").orEmpty(),
+            title = source.string("title").orEmpty(),
+            text = source.string("text").orEmpty(),
+            quiet = source.flag("quiet")
+        )
+    }
+}
+
+/**
  * GET /api/player-account/status: what the app asks every few seconds while its player has a
  * registration. While [changed] is false, [queue] and [registrations] are absent and what the
  * app holds stays as it is.
@@ -119,7 +140,11 @@ data class AccountStatus(
     val queue: AccountQueueContext?,
     val registrations: List<AccountRegistration>?,
     val events: List<AccountEvent>,
-    val latestEventCursor: Long
+    val latestEventCursor: Long,
+    /** What the terminal tells this player; empty from servers up to 1.1.0. */
+    val notices: List<AccountNotice> = emptyList(),
+    /** The terminal tells its players itself; null in the short answer, where nothing changed. */
+    val noticesSupported: Boolean? = null
 ) {
     companion object {
         fun fromJson(source: JSONObject): AccountStatus = AccountStatus(
@@ -129,7 +154,9 @@ data class AccountStatus(
             queue = source.obj("queue")?.let(AccountQueueContext::fromJson),
             registrations = source.array("registrations")?.objects()?.map(AccountRegistration::fromJson),
             events = source.array("events")?.objects().orEmpty().map(AccountEvent::fromJson),
-            latestEventCursor = source.long("latest_event_cursor") ?: 0L
+            latestEventCursor = source.long("latest_event_cursor") ?: 0L,
+            notices = source.array("notices")?.objects().orEmpty().map(AccountNotice::fromJson),
+            noticesSupported = if (source.flag("changed")) source.flag("notices_supported") else null
         )
     }
 }
@@ -151,7 +178,12 @@ data class CompletedBinding(val session: PlayerSession, val checkInCommandId: St
 data class LoginLookup(val bound: Boolean, val state: String?)
 
 /** A 创建玩家账户 session; only OPEN can be filled in. */
-data class ProfileCreationSession(val status: String, val venue: Venue)
+data class ProfileCreationSession(
+    val status: String,
+    val venue: Venue,
+    /** The server takes the four kinds of 排队通知 (after 1.1.0). */
+    val fourNotificationKinds: Boolean = true
+)
 
 /** What the player fills in on 创建玩家账户 (S5), with the website's starting values. */
 data class ProfileCreationDraft(
@@ -340,7 +372,8 @@ class PlayerApi(
         val payload = requestJson("GET", "/player-profile-creation/sessions/${encode(token)}")
         return ProfileCreationSession(
             status = payload.string("status").orEmpty(),
-            venue = Venue.fromJson(payload.obj("venue"))
+            venue = Venue.fromJson(payload.obj("venue")),
+            fourNotificationKinds = payload.flag("four_notification_kinds")
         )
     }
 

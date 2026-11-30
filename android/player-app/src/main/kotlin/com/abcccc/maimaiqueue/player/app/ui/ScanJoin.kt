@@ -395,7 +395,6 @@ private fun CompletionPage(join: ScanJoinState, callbacks: ScanJoinCallbacks) {
     val state = join.state
     val profile = state.profile ?: return
     val completion = join.completion
-    val botQq = state.data?.botQq
     FullPage(
         stepLabel = "补全资料",
         title = profile.nickname,
@@ -431,54 +430,18 @@ private fun CompletionPage(join: ScanJoinState, callbacks: ScanJoinCallbacks) {
             }
         }
         SectionLabel("排队通知")
-        NotificationSettingsGroup(completion.notifications, botQq) { join.completion = completion.copy(notifications = it) }
+        NotificationSettingsGroup(completion.notifications) { join.completion = completion.copy(notifications = it) }
         if (state.errorDetail.isNotEmpty()) FieldHelp(state.errorDetail, error = true)
     }
 }
 
-/** The scan page's 排队通知 (MobileProfileSettings.vue): the main switch, then its five items. */
+/** The scan page's 排队通知 (MobileProfileSettings.vue): the main switch, then the four kinds. */
 @Composable
-fun NotificationSettingsGroup(settings: NotificationSettings, botQq: String?, onChange: (NotificationSettings) -> Unit) {
+fun NotificationSettingsGroup(settings: NotificationSettings, onChange: (NotificationSettings) -> Unit) {
     RowGroup {
-        SwitchRow(
-            "排队通知",
-            "需要添加 QQ Bot${botQq?.let { "（$it）" }.orEmpty()}为好友，才能接收主动私信。",
-            settings.enabled
-        ) { onChange(settings.copy(enabled = it)) }
-        listOf(
-            "队列状态变化" to settings.queueChanges,
-            "线上登记与签到" to settings.onlineCheckIn,
-            "暂缓一次、暂时离开和未到场" to settings.absence,
-            "游玩位置变化" to settings.playingPosition,
-            "机台及营业状态" to settings.machineStatus
-        ).forEachIndexed { index, (title, on) ->
-            RowDivider()
-            PlainSwitchRow(title, on, enabled = settings.enabled) { value ->
-                onChange(
-                    when (index) {
-                        0 -> settings.copy(queueChanges = value)
-                        1 -> settings.copy(onlineCheckIn = value)
-                        2 -> settings.copy(absence = value)
-                        3 -> settings.copy(playingPosition = value)
-                        else -> settings.copy(machineStatus = value)
-                    }
-                )
-            }
-        }
-    }
-}
-
-/** A switch row without an explanation, greyed while [enabled] is false. */
-@Composable
-private fun PlainSwitchRow(title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled) { onChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(title, color = if (enabled) PrimaryText else TertiaryText, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(10.dp))
-        AppSwitch(checked, enabled)
+        SwitchRow("接收排队通知", NOTIFICATIONS_OFF_LINE, settings.enabled) { onChange(settings.copy(enabled = it)) }
+        RowDivider()
+        NotificationKindRows(settings) { kind, on -> onChange(settings.with(kind, on)) }
     }
 }
 

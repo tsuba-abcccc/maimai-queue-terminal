@@ -277,7 +277,7 @@ class ScanRegistrationTest {
         val sentCompletion = server.sent.single().getJSONObject("profile_completion")
         assertEquals("23456789", sentCompletion.getString("qq_number"))
         assertEquals("PUBLIC_WEBSITE", sentCompletion.getString("qq_visibility"))
-        assertTrue(sentCompletion.getBoolean("notify_queue_changes"))
+        assertTrue("a server up to 1.1.0", sentCompletion.getBoolean("notify_queue_changes"))
     }
 
     @Test

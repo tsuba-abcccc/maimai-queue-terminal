@@ -32,6 +32,8 @@ import com.abcccc.maimaiqueue.PrimaryText
 import com.abcccc.maimaiqueue.SecondaryText
 import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.Text
+import com.abcccc.maimaiqueue.player.NotificationKind
+import com.abcccc.maimaiqueue.player.NotificationSettings
 import com.abcccc.maimaiqueue.player.PlayerAccount
 import com.abcccc.maimaiqueue.player.PlayerProfile
 import com.abcccc.maimaiqueue.player.app.BuildConfig
@@ -118,7 +120,7 @@ fun ProfileTab(
         RowDivider()
         DetailRow("默认游玩偏好", preferenceWord(profile.defaultPreference)) { callbacks.onEditRow(ProfileRow.DEFAULT_PREFERENCE) }
         RowDivider()
-        DetailRow("排队通知", notificationSummary(profile)) { callbacks.onEditRow(ProfileRow.NOTIFICATIONS) }
+        DetailRow("排队通知", notificationSummary(profile.notifications)) { callbacks.onEditRow(ProfileRow.NOTIFICATIONS) }
     }
     SectionLabel("移动端")
     RowGroup {
@@ -252,12 +254,22 @@ fun qqVisibilityWord(visibility: String?): String? = when (visibility) {
     else -> null
 }
 
-/** 排队通知 on the row (design 4.6): “已开启：全部 5 项”, “已开启：N 项”, or “已关闭”. */
-fun notificationSummary(profile: PlayerProfile): String {
-    if (!profile.notificationEnabled) return "已关闭"
-    val on = listOf(
-        profile.notifyQueueChanges, profile.notifyPlayingPosition, profile.notifyOnlineCheckIn,
-        profile.notifyAbsence, profile.notifyMachineStatus
-    ).count { it }
-    return if (on == 5) "已开启：全部 5 项" else "已开启：$on 项"
+/** Under 设置排队通知, as on the terminal and the website. */
+const val NOTIFICATIONS_SUBTITLE = "排队通知显示在移动端上；QQ Bot 恢复后，也会以私信发送。"
+const val NOTIFICATIONS_OFF_LINE = "关闭后，不会向这名玩家发送下列通知。"
+
+/** 排队通知 on the row (design 4.6): “已开启：全部 4 项”, “已开启：N 项”, or “已关闭”. */
+fun notificationSummary(settings: NotificationSettings): String {
+    if (!settings.enabled) return "已关闭"
+    val on = settings.kinds.size
+    return if (on == NotificationKind.entries.size) "已开启：全部 $on 项" else "已开启：$on 项"
+}
+
+/** The four kinds, each with its line and its switch; under a main switch that is off they are grey. */
+@Composable
+fun NotificationKindRows(settings: NotificationSettings, onChange: (NotificationKind, Boolean) -> Unit) {
+    NotificationKind.entries.forEachIndexed { index, kind ->
+        if (index > 0) RowDivider()
+        SwitchRow(kind.title, kind.line, kind in settings.kinds, enabled = settings.enabled) { onChange(kind, it) }
+    }
 }

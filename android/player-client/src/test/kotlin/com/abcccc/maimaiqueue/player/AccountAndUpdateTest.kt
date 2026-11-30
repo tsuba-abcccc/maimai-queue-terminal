@@ -60,15 +60,14 @@ class AccountAndUpdateTest {
         assertEquals(
             setOf(
                 "nickname", "gender", "default_preference", "qq_number", "password", "password_confirmation",
-                "notification_enabled", "notify_queue_changes", "notify_playing_position", "notify_online_check_in",
-                "notify_absence", "notify_machine_status", "client"
+                "notification_enabled", "notify_turn", "notify_check_in", "notify_registration", "notify_venue", "client"
             ),
             body.keys().asSequence().toSet()
         )
         assertEquals("北川", body.getString("nickname"))
         assertEquals("MOBILE", body.getString("client"))
-        assertEquals(true, body.getBoolean("notify_queue_changes"))
-        assertEquals(false, body.getBoolean("notify_playing_position"))
+        assertEquals(true, body.getBoolean("notify_turn"))
+        assertEquals(true, body.getBoolean("notify_venue"))
         assertEquals("new-token", session.token)
         assertTrue(draft.valid)
         assertTrue(!draft.copy(passwordConfirmation = "other").valid)

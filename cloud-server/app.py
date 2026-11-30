@@ -3269,6 +3269,8 @@ def serialize_player_profile_creation_session(
         "created_at": row["created_at"] * 1000,
         "expires_at": row["expires_at"] * 1000,
         "profile_id": row["profile_id"],
+        # The settings of 排队通知 may be given as the four kinds (read_all_notice_settings).
+        "four_notification_kinds": True,
         "profile_creation_url": (
             f"{site_url}{separator}"
             f"{urlencode({'player_profile_creation': row['session_token']})}"

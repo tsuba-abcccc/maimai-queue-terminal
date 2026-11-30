@@ -116,13 +116,6 @@ class CreationState(val token: String, val venueName: String?) {
     var furthest by mutableIntStateOf(0)
 }
 
-/** 排队通知 on a summary row, as P1 writes it (design 4.6): “已开启：全部 5 项”, “已开启：N 项”, or “已关闭”. */
-fun creationNotificationSummary(settings: NotificationSettings): String {
-    if (!settings.enabled) return "已关闭"
-    val on = listOf(settings.queueChanges, settings.playingPosition, settings.onlineCheckIn, settings.absence, settings.machineStatus).count { it }
-    return if (on == 5) "已开启：全部 5 项" else "已开启：$on 项"
-}
-
 /** What the S5 pages ask of AppState. */
 class CreationCallbacks(
     val onLeave: () -> Unit,
@@ -185,7 +178,7 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
         CreationStep.IDENTITY -> "填写昵称和性别" to "昵称应便于现场辨认。性别以符号显示在登记详情中；选择“不愿透露”时不显示符号。"
         CreationStep.CONTACT -> "填写 QQ 号" to "QQ 号会与玩家资料绑定，用于 QQ Bot 识别玩家和发送排队通知，也会显示在登记菜单中，供现场联系。"
         CreationStep.PREFERENCE -> "选择默认游玩偏好" to "使用这份资料创建登记时，默认采用这里的选择。"
-        CreationStep.NOTIFICATIONS -> "设置排队通知" to "排队通知由 QQ Bot 以私信发送。需要添加现场 QQ Bot 为好友，才能接收主动私信通知。"
+        CreationStep.NOTIFICATIONS -> "设置排队通知" to NOTIFICATIONS_SUBTITLE
         CreationStep.PASSWORD -> "设置账户密码" to "请设置本人能够记住的密码；忘记密码时，需要联系管理员重置。"
         CreationStep.SUMMARY -> "确认玩家资料" to "玩家账户包含玩家资料和登录密码。创建后，玩家资料会保存到当前机厅的玩家资料库；之后可以使用 QQ 和密码登录账户，自行修改资料。"
     }
@@ -261,8 +254,9 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
             CreationStep.NOTIFICATIONS -> {
                 CreationNotifications(draft.notifications) { state.draft = draft.copy(notifications = it) }
                 // The terminal's 恢复推荐设置; the recommended settings are the website's starting ones.
-                if (draft.notifications != NotificationSettings()) {
-                    TextLink("恢复推荐设置") { state.draft = draft.copy(notifications = NotificationSettings()) }
+                val recommended = NotificationSettings(fourKinds = draft.notifications.fourKinds)
+                if (draft.notifications != recommended) {
+                    TextLink("恢复推荐设置") { state.draft = draft.copy(notifications = recommended) }
                 }
             }
             CreationStep.PASSWORD -> {
@@ -304,7 +298,7 @@ fun CreationScreen(state: CreationState, signedInNickname: String?, callbacks: C
                     RowDivider()
                     DetailRow("默认游玩偏好", preferenceWord(draft.defaultPreference)) { edit(CreationStep.PREFERENCE) }
                     RowDivider()
-                    DetailRow("排队通知", creationNotificationSummary(draft.notifications)) { edit(CreationStep.NOTIFICATIONS) }
+                    DetailRow("排队通知", notificationSummary(draft.notifications)) { edit(CreationStep.NOTIFICATIONS) }
                 }
                 PageNote("创建玩家账户后，QQ 号会显示在网页端的登记详情中，现场终端默认不能编辑这份玩家资料；之后可以登录账户更改这两项设置。")
                 if (state.error.isNotEmpty()) FieldHelp(state.error, error = true)
@@ -349,31 +343,12 @@ internal fun ChoiceCells(options: List<Pair<String, String>>, selected: String, 
     }
 }
 
-/** The terminal's 设置排队通知 (ProfileNotificationSettings): the main switch and five kinds with their lines. */
+/** The terminal's 设置排队通知 (ProfileNotificationSettings): the main switch and the four kinds with their lines. */
 @Composable
 private fun CreationNotifications(settings: NotificationSettings, onChange: (NotificationSettings) -> Unit) {
     RowGroup(top = 16.dp) {
-        SwitchRow("接收排队通知", "关闭后，QQ Bot 不会向这名玩家发送下列通知。", settings.enabled) { onChange(settings.copy(enabled = it)) }
-        val rows = listOf(
-            Triple("队列状态变化", "加入、退出排队、转至其他机台、等待顺序和本次游玩偏好变化。", settings.queueChanges),
-            Triple("线上登记与签到", "线上登记创建、签到，以及未签到时轮空和自动移除的结果。", settings.onlineCheckIn),
-            Triple("暂缓一次、暂时离开和未到场", "相关个人状态及系统处理结果。", settings.absence),
-            Triple("游玩位置变化", "进入、离开游玩位置及正常轮换。", settings.playingPosition),
-            Triple("机台及营业状态", "所在机台停止使用、恢复正常使用，以及登记排队开启和关闭。", settings.machineStatus)
-        )
-        rows.forEachIndexed { index, (title, line, on) ->
-            RowDivider()
-            SwitchRow(title, line, on, enabled = settings.enabled) { value ->
-                onChange(
-                    when (index) {
-                        0 -> settings.copy(queueChanges = value)
-                        1 -> settings.copy(onlineCheckIn = value)
-                        2 -> settings.copy(absence = value)
-                        3 -> settings.copy(playingPosition = value)
-                        else -> settings.copy(machineStatus = value)
-                    }
-                )
-            }
-        }
+        SwitchRow("接收排队通知", NOTIFICATIONS_OFF_LINE, settings.enabled) { onChange(settings.copy(enabled = it)) }
+        RowDivider()
+        NotificationKindRows(settings) { kind, on -> onChange(settings.with(kind, on)) }
     }
 }

@@ -332,13 +332,13 @@ class AppState(private val context: Context) {
     }
 
     /** A switch of P4, saved at once; it springs back with the reason when the save fails. */
-    fun setNotification(field: String, value: Boolean) {
+    fun setNotification(fields: Map<String, Boolean>) {
         val api = api() ?: return
         val account = repository?.state?.value?.account ?: return
         notificationsError = ""
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { api.updateProfile(org.json.JSONObject().put(field, value), account.profile.profileRevision) }
+                withContext(Dispatchers.IO) { api.updateProfile(org.json.JSONObject(fields), account.profile.profileRevision) }
             } catch (error: Exception) {
                 notificationsError = messageOf(error)
             }
@@ -865,7 +865,9 @@ class AppState(private val context: Context) {
                 showScanSheet(ScanSheet.Failed("无法继续创建玩家账户", CREATION_ALREADY_DONE))
                 return
             }
-            creation = CreationState(link.token, session.venue.name)
+            creation = CreationState(link.token, session.venue.name).also {
+                it.draft = it.draft.copy(notifications = it.draft.notifications.copy(fourKinds = session.fourNotificationKinds))
+            }
             screen = Screen.ProfileCreation
         } catch (left: kotlinx.coroutines.CancellationException) {
             throw left

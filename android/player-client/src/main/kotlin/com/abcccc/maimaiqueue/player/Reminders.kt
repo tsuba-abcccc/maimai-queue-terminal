@@ -4,19 +4,37 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZoneId
 
-// 排队提醒 (design 3.6) and the ongoing notification (design 4.4): what the app posts while its
-// player has a registration, worked out from the account's status (GET /api/player-account/status).
-// The sentences are those of the copy table (docs/plans/player-app-copy.md, 2.6) and, where
-// the design says 沿用, the website's own.
+// 排队通知 (docs/plans/notifications-plan-2026-11.md) and the ongoing notification (design 4.4): what
+// the app posts while its player has a registration, worked out from the account's status
+// (GET /api/player-account/status). 即将轮到, 现在轮到本人游玩 and the end of the time to check in the
+// app sees by itself; everything else the terminal says, in words for this player (AccountNotice).
 
-/** A reminder to post once. [key] says what it is about, so that it is never posted twice. */
+/** What a button of a reminder opens. */
+enum class ReminderButton { SCAN_TO_CHECK_IN, CANCEL_TEMPORARY_LEAVE }
+
+/**
+ * A reminder to post once. [tag] says what it is about: a later reminder of the same tag takes
+ * the place of the earlier one, and [ReminderDecision.cancelled] takes it away.
+ */
 data class Reminder(
+    /** So that it is never posted twice. */
     val key: String,
-    /** QUEUE_CHANGES, PLAYING_POSITION, ONLINE_CHECK_IN, ABSENCE or MACHINE_STATUS. */
-    val category: String,
+    val kind: NotificationKind,
+    val tag: String,
     val title: String,
     val text: String,
-    val registrationId: String?
+    val registrationId: String?,
+    /** Shown without a sound. */
+    val quiet: Boolean = false,
+    val button: ReminderButton? = null
+)
+
+/** What one reading brings. */
+data class ReminderDecision(
+    val reminders: List<Reminder>,
+    /** The tags of reminders that no longer hold. */
+    val cancelled: Set<String>,
+    val memory: ReminderMemory
 )
 
 /**
@@ -26,14 +44,20 @@ data class Reminder(
 data class ReminderMemory(
     /** The cursor of the last event handled; null before the first reading. */
     val lastEventCursor: Long? = null,
-    /** The latest event ids handled, newest last. */
+    /** The latest event and notice ids handled, newest last. */
     val handledEventIds: List<String> = emptyList(),
     /** Registrations reminded of 即将轮到 in this round (cleared once they have played). */
     val nextGroupReminded: Set<String> = emptySet(),
     /** Registrations in a playing position that were reminded (cleared when they leave it). */
     val playingReminded: Set<String> = emptySet(),
     /** Online registrations reminded that their time to check in runs out. */
-    val checkInReminded: Set<String> = emptySet()
+    val checkInReminded: Set<String> = emptySet(),
+    /** Registrations whose 即将轮到 or 现在轮到本人游玩 stands in the notification shade. */
+    val turnShown: Set<String> = emptySet(),
+    /** Online registrations whose reminder to check in stands there. */
+    val checkInShown: Set<String> = emptySet(),
+    /** The terminal tells its players itself, as last heard. */
+    val noticesSupported: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("last_event_cursor", lastEventCursor ?: JSONObject.NULL)
@@ -41,6 +65,9 @@ data class ReminderMemory(
         .put("next_group_reminded", JSONArray(nextGroupReminded.sorted()))
         .put("playing_reminded", JSONArray(playingReminded.sorted()))
         .put("check_in_reminded", JSONArray(checkInReminded.sorted()))
+        .put("turn_shown", JSONArray(turnShown.sorted()))
+        .put("check_in_shown", JSONArray(checkInShown.sorted()))
+        .put("notices_supported", noticesSupported)
 
     companion object {
         fun fromJson(source: JSONObject?): ReminderMemory = if (source == null) ReminderMemory() else ReminderMemory(
@@ -48,7 +75,10 @@ data class ReminderMemory(
             handledEventIds = source.array("handled_event_ids")?.strings().orEmpty(),
             nextGroupReminded = source.array("next_group_reminded")?.strings().orEmpty().toSet(),
             playingReminded = source.array("playing_reminded")?.strings().orEmpty().toSet(),
-            checkInReminded = source.array("check_in_reminded")?.strings().orEmpty().toSet()
+            checkInReminded = source.array("check_in_reminded")?.strings().orEmpty().toSet(),
+            turnShown = source.array("turn_shown")?.strings().orEmpty().toSet(),
+            checkInShown = source.array("check_in_shown")?.strings().orEmpty().toSet(),
+            noticesSupported = source.flag("notices_supported")
         )
     }
 }
@@ -57,17 +87,15 @@ data class ReminderMemory(
 data class OngoingNotification(
     val title: String,
     val text: String,
-    /** 0–1 with the two ends' labels, or null where the notification shows no progress. */
+    /** 0–1, or null where the notification shows no progress. */
     val progress: Double? = null,
-    val progressStart: String? = null,
-    val progressEnd: String? = null,
     /**
      * The second button (design 4.4): the third round button of 我的排队, which opens its sheet in
      * the app; null where the notification has only 查看排队状态.
      */
     val action: QueueActionMode? = null,
     val actionLabel: String? = null,
-    /** 扫码签到 while the registration waits to check in: opens the camera (U47). */
+    /** While waiting to check in, the second button is 扫码签到 instead (2026-11-30). */
     val scansToCheckIn: Boolean = false
 )
 
@@ -76,24 +104,21 @@ object Reminders {
     const val CHECK_IN_REMINDER_BEFORE_MS = 10 * 60_000L
     private const val KEPT_EVENT_IDS = 200
 
-    /** The categories of the profile's 排队通知 that are on; none while the master switch is off. */
-    fun enabledCategories(settings: NotificationSettings): Set<String> {
-        if (!settings.enabled) return emptySet()
-        return buildSet {
-            if (settings.queueChanges) add("QUEUE_CHANGES")
-            if (settings.playingPosition) add("PLAYING_POSITION")
-            if (settings.onlineCheckIn) add("ONLINE_CHECK_IN")
-            if (settings.absence) add("ABSENCE")
-            if (settings.machineStatus) add("MACHINE_STATUS")
-        }
-    }
+    private const val TOPIC_TURN = "turn"
+    private const val TOPIC_CHECK_IN = "check_in"
+    private const val KIND_PLAYING = "PLAYING"
+    private const val KIND_ARRIVED = "ARRIVED"
+    private const val KIND_AWAY_SKIPPED = "AWAY_SKIPPED"
+    private const val KIND_CHECK_IN_SKIPPED = "CHECK_IN_SKIPPED"
+
+    private fun tag(registrationId: String?, topic: String): String = "${registrationId.orEmpty()}:$topic"
 
     /**
      * The reminders a reading brings, and the memory after it. [registrations] are the account's
-     * registrations now; [events] the account's events after [ReminderMemory.lastEventCursor].
-     * Events from [ownSources] (the app's own commands) are not reminded: the result banner has
-     * told the player already. On the first reading the events are only noted, so that an older
-     * event is not reminded late.
+     * registrations now; [notices] and [events] what came after [ReminderMemory.lastEventCursor].
+     * The notices are the terminal's own words for this player; a terminal up to 1.1.0 has none
+     * ([noticesSupported] false), and its events are shown as they were. On the first reading both
+     * are only noted, so that nothing older is reminded late.
      */
     fun decide(
         memory: ReminderMemory,
@@ -101,17 +126,25 @@ object Reminders {
         events: List<AccountEvent>,
         latestEventCursor: Long,
         settings: NotificationSettings,
-        nickname: String,
         nowMillis: Long,
+        notices: List<AccountNotice> = emptyList(),
+        /** Null: not said in this reading, as it was. */
+        noticesSupported: Boolean? = null,
         zone: ZoneId = ZoneId.systemDefault(),
         ownSources: Set<String> = setOf(OWN_OPERATION_SOURCE)
-    ): Pair<List<Reminder>, ReminderMemory> {
-        val enabled = enabledCategories(settings)
+    ): ReminderDecision {
+        val supported = noticesSupported ?: memory.noticesSupported
         val reminders = mutableListOf<Reminder>()
+        val cancelled = mutableSetOf<String>()
         val ids = registrations.map { it.registrationId }.toSet()
         val nextGroup = memory.nextGroupReminded.filter { it in ids }.toMutableSet()
         val playing = memory.playingReminded.filter { it in ids }.toMutableSet()
         val checkIn = memory.checkInReminded.filter { it in ids }.toMutableSet()
+        val turnShown = memory.turnShown.toMutableSet()
+        val checkInShown = memory.checkInShown.toMutableSet()
+        val fresh = if (memory.lastEventCursor == null) emptyList() else notices.filter {
+            it.cursor > memory.lastEventCursor && it.noticeId !in memory.handledEventIds
+        }
 
         for (registration in registrations) {
             val id = registration.registrationId
@@ -120,78 +153,154 @@ object Reminders {
                 nextGroup -= id
                 if (id !in playing) {
                     playing += id
-                    if ("PLAYING_POSITION" in enabled) {
+                    if (settings.wants(NotificationKind.TURN)) {
+                        // Moved by the system to the other machine of its pair: the terminal says so.
+                        val arrived = fresh.lastOrNull { it.kind == KIND_ARRIVED && it.registrationId == id }
                         reminders += Reminder(
                             "playing:$id:${registration.playingStartedAt ?: 0}",
-                            "PLAYING_POSITION",
+                            NotificationKind.TURN,
+                            tag(id, TOPIC_TURN),
                             "现在轮到本人游玩",
-                            "这份登记已进入游玩位置 ${registration.machineId}。请前往 ${registration.machineName}。",
+                            arrived?.text ?: playingText(registration),
                             id
                         )
+                        turnShown += id
+                    } else if (turnShown.remove(id)) {
+                        cancelled += tag(id, TOPIC_TURN)
                     }
                 }
+                if (checkInShown.remove(id)) cancelled += tag(id, TOPIC_CHECK_IN)
                 continue
             }
             playing -= id
-            if (registration.nextGroup && registration.position == RegistrationPlace.WAITING && id !in nextGroup) {
-                nextGroup += id
-                // Not checked in yet: what its turn would do, for either of the two categories
-                // (maintainer, 2026-11-30: “也要强调线上登记被轮到时仍未签到会自动移除”).
-                val unsigned = registration.onlineRegistrationPendingCheckIn
-                val category = if (unsigned && "ONLINE_CHECK_IN" in enabled) "ONLINE_CHECK_IN" else "PLAYING_POSITION"
-                if (category in enabled) {
-                    reminders += Reminder(
-                        "next:$id:${registration.createdAt ?: 0}:${registration.temporaryAwaySkippedTurns}",
-                        category,
-                        "$nickname·即将轮到这份登记",
+            if (registration.nextGroup && registration.position == RegistrationPlace.WAITING) {
+                if (id !in nextGroup) {
+                    nextGroup += id
+                    // Not checked in yet: what its turn would do, for either of the two kinds
+                    // (maintainer, 2026-11-30: “也要强调线上登记被轮到时仍未签到会自动移除”).
+                    val unsigned = registration.onlineRegistrationPendingCheckIn
+                    val kind = if (unsigned && settings.wants(NotificationKind.CHECK_IN)) NotificationKind.CHECK_IN else NotificationKind.TURN
+                    if (settings.wants(kind)) {
                         if (unsigned) {
-                            "这份线上登记尚未签到，请尽快到现场签到。${unsignedTurnText(registration)}"
+                            checkInShown += id
+                            reminders += Reminder(
+                                "next:$id:${registration.createdAt ?: 0}:${registration.temporaryAwaySkippedTurns}",
+                                kind,
+                                tag(id, TOPIC_CHECK_IN),
+                                "即将轮到，请尽快签到",
+                                "这份线上登记尚未签到。${unsignedTurnText(registration)}",
+                                id,
+                                button = ReminderButton.SCAN_TO_CHECK_IN
+                            )
                         } else {
-                            "这份登记当前在${placeLabel(registration)}。请回到 ${registration.machineName} 附近。"
-                        },
-                        id
-                    )
+                            turnShown += id
+                            reminders += Reminder(
+                                "next:$id:${registration.createdAt ?: 0}:${registration.temporaryAwaySkippedTurns}",
+                                kind,
+                                tag(id, TOPIC_TURN),
+                                "即将轮到这份登记",
+                                "这份登记当前在${placeLabel(registration)}" +
+                                    (waitText(registration)?.let { "，$it" } ?: "") +
+                                    "。请回到 ${registration.machineName} 附近。",
+                                id
+                            )
+                        }
+                    }
                 }
+            } else if (turnShown.remove(id)) {
+                // Its turn has passed, or it was pushed back: what the shade says no longer holds.
+                cancelled += tag(id, TOPIC_TURN)
             }
             val deadline = checkInDeadline(registration)
+            if (deadline == null && checkInShown.remove(id)) cancelled += tag(id, TOPIC_CHECK_IN)
             if (deadline != null && id !in checkIn && deadline - nowMillis <= CHECK_IN_REMINDER_BEFORE_MS && deadline > nowMillis) {
                 checkIn += id
-                if ("ONLINE_CHECK_IN" in enabled) {
+                if (settings.wants(NotificationKind.CHECK_IN)) {
+                    checkInShown += id
                     reminders += Reminder(
                         "check-in:$id:$deadline",
-                        "ONLINE_CHECK_IN",
-                        "线上登记·请在 ${PairedQueueCopy.clockTime(deadline, zone)} 前签到",
-                        unsignedTurnText(registration) + OnlineCheckInCopy.how(registration.onlineCheckIn),
-                        id
+                        NotificationKind.CHECK_IN,
+                        tag(id, TOPIC_CHECK_IN),
+                        "请在 ${PairedQueueCopy.clockTime(deadline, zone)} 前签到",
+                        "这份线上登记尚未签到，超过时限将自动移除。${OnlineCheckInCopy.how(registration.onlineCheckIn)}",
+                        id,
+                        button = ReminderButton.SCAN_TO_CHECK_IN
                     )
                 }
             }
         }
+        // Gone from the queue: its turn and its check-in are no more; what ended it is a notice.
+        (turnShown - ids).forEach { id -> turnShown -= id; cancelled += tag(id, TOPIC_TURN) }
+        (checkInShown - ids).forEach { id -> checkInShown -= id; cancelled += tag(id, TOPIC_CHECK_IN) }
 
         val handled = memory.handledEventIds.toMutableList()
-        if (memory.lastEventCursor != null) {
+        for (notice in fresh.sortedBy { it.cursor }) {
+            handled += notice.noticeId
+            val kind = notice.category ?: continue
+            // The app sees its turn by itself.
+            if (notice.kind == KIND_PLAYING || notice.kind == KIND_ARRIVED || !settings.wants(kind)) continue
+            if (notice.kind == KIND_CHECK_IN_SKIPPED && notice.registrationId != null) checkInShown += notice.registrationId
+            reminders += Reminder(
+                "notice:${notice.noticeId}",
+                kind,
+                tag(notice.registrationId, notice.topic),
+                notice.title,
+                notice.text,
+                notice.registrationId,
+                quiet = notice.quiet,
+                button = when (notice.kind) {
+                    KIND_CHECK_IN_SKIPPED -> ReminderButton.SCAN_TO_CHECK_IN
+                    KIND_AWAY_SKIPPED -> ReminderButton.CANCEL_TEMPORARY_LEAVE
+                    else -> null
+                }
+            )
+        }
+        if (!supported && memory.lastEventCursor != null) {
             for (event in events.sortedBy { it.cursor }) {
                 if (event.cursor <= memory.lastEventCursor || event.eventId in handled) continue
                 handled += event.eventId
                 if (event.operationSource in ownSources) continue
-                val category = event.notificationCategories.firstOrNull { it in enabled } ?: continue
+                val kind = event.notificationCategories.mapNotNull(::kindOfOlderCategory).firstOrNull(settings::wants) ?: continue
                 reminders += Reminder(
                     "event:${event.eventId}",
-                    category,
+                    kind,
+                    "event:${event.eventId}",
                     QueueSnapshot.eventOutcomeTitle(logEvent(event)),
                     event.detail.ifEmpty { event.machineName.orEmpty() },
                     event.registrationId
                 )
             }
         }
-        val cursor = maxOf(memory.lastEventCursor ?: 0L, latestEventCursor, events.maxOfOrNull { it.cursor } ?: 0L)
-        return reminders to ReminderMemory(
-            lastEventCursor = cursor,
-            handledEventIds = handled.takeLast(KEPT_EVENT_IDS),
-            nextGroupReminded = nextGroup,
-            playingReminded = playing,
-            checkInReminded = checkIn
+        // One thing at a time: of several about the same in one reading, the latest.
+        val posted = reminders.asReversed().distinctBy { it.tag }.asReversed()
+        val cursor = maxOf(
+            memory.lastEventCursor ?: 0L,
+            latestEventCursor,
+            events.maxOfOrNull { it.cursor } ?: 0L,
+            notices.maxOfOrNull { it.cursor } ?: 0L
         )
+        return ReminderDecision(
+            reminders = posted,
+            cancelled = cancelled - posted.map { it.tag }.toSet(),
+            memory = ReminderMemory(
+                lastEventCursor = cursor,
+                handledEventIds = handled.takeLast(KEPT_EVENT_IDS),
+                nextGroupReminded = nextGroup,
+                playingReminded = playing,
+                checkInReminded = checkIn,
+                turnShown = turnShown,
+                checkInShown = checkInShown,
+                noticesSupported = supported
+            )
+        )
+    }
+
+    /** The kind an event of a terminal up to 1.1.0 belongs to; 游玩位置变化 alone is the round moving on. */
+    private fun kindOfOlderCategory(category: String): NotificationKind? = when (category) {
+        "QUEUE_CHANGES", "ABSENCE" -> NotificationKind.REGISTRATION
+        "ONLINE_CHECK_IN" -> NotificationKind.CHECK_IN
+        "MACHINE_STATUS" -> NotificationKind.VENUE
+        else -> null
     }
 
     private fun logEvent(event: AccountEvent) = LogEvent(
@@ -207,6 +316,25 @@ object Reminders {
         operationSource = event.operationSource ?: "ON_SITE_TERMINAL",
         registrationIds = listOfNotNull(event.registrationId)
     )
+
+    private fun partners(registration: AccountRegistration): String =
+        registration.partnerDisplayIds.joinToString("、") { "“$it”" }
+
+    private fun playingText(registration: AccountRegistration): String =
+        "这份登记已进入游玩位置 ${registration.machineId}" +
+            (if (registration.partnerDisplayIds.isEmpty()) "" else "，与${partners(registration)}共同游玩") +
+            "。请前往 ${registration.machineName}。"
+
+    /** How long it waits, as the pages say it; null while it cannot be estimated. */
+    private fun waitText(registration: AccountRegistration): String? {
+        val minutes = registration.estimatedWaitMinutes
+        return when {
+            !registration.machineOperational || minutes == null -> null
+            registration.estimatedWaitUncertain -> PairedQueueCopy.uncertainEstimateText(minutes)
+            minutes <= 0 -> "预计很快可以游玩"
+            else -> "${WaitEstimateCopy.formatWaitAmount(minutes)}后游玩"
+        }
+    }
 
     /** Where the registration waits, as the account names it: 位置 A3, or 游玩位置 A. */
     fun placeLabel(registration: AccountRegistration): String =
@@ -237,19 +365,18 @@ object Reminders {
     const val OWN_OPERATION_SOURCE = "MOBILE_APP"
 
     /**
-     * The ongoing notification for [registration] (design 4.4). Its second button is the card's
-     * third round button, shown where the card shows it (not while playing), and not while the
+     * The ongoing notification for [registration] (design 4.4): the time first, so that it is
+     * read in full where the notification is collapsed. Its second button is the card's third
+     * round button, shown where the card shows it (not while playing), and not while the
      * terminal is offline; while waiting to check in it is the card's 扫码签到 (U47).
      */
     fun ongoing(
         registration: AccountRegistration,
-        nickname: String,
-        venueName: String,
         terminalOnline: Boolean,
         nowMillis: Long,
         zone: ZoneId = ZoneId.systemDefault()
     ): OngoingNotification {
-        val content = ongoingContent(registration, nickname, venueName, terminalOnline, nowMillis, zone)
+        val content = ongoingContent(registration, terminalOnline, nowMillis, zone)
         if (!terminalOnline || registration.position == RegistrationPlace.PLAYING) return content
         if (registration.onlineRegistrationPendingCheckIn) return content.copy(scansToCheckIn = true)
         val (action, label) = QueueActions.postponeEntry(registration.deferredOnce, registration.skipsOneTurn, registration.temporarilyAway)
@@ -258,17 +385,13 @@ object Reminders {
 
     private fun ongoingContent(
         registration: AccountRegistration,
-        nickname: String,
-        venueName: String,
         terminalOnline: Boolean,
         nowMillis: Long,
         zone: ZoneId
     ): OngoingNotification {
         if (!terminalOnline) return OngoingNotification(OFFLINE_TITLE, OFFLINE_TEXT)
         val place = placeLabel(registration)
-        // 北川·示例机厅 左侧·机台 A; a venue without a name leaves no gap (北川·左侧·机台 A).
-        val venueAndMachine = listOf(venueName, registration.machineName).filter(String::isNotBlank).joinToString(" ")
-        val where = listOf(nickname, venueAndMachine).filter(String::isNotBlank).joinToString("·")
+        val machine = registration.machineName
         if (registration.position == RegistrationPlace.PLAYING) {
             val startedAt = QueueSnapshot.parseDate(registration.playingStartedAt)
             val title = when {
@@ -278,53 +401,47 @@ object Reminders {
                     if (minutes == 0L) "$place·刚刚" else "$place·已游玩 $minutes 分钟"
                 }
             }
-            val partners = registration.partnerDisplayIds
-            val text = if (partners.isEmpty()) where else "与${partners.joinToString("、") { "“$it”" }}共同游玩"
-            return OngoingNotification(title, text)
+            return OngoingNotification(
+                title,
+                if (registration.partnerDisplayIds.isEmpty()) machine else "$machine·与${partners(registration)}共同游玩"
+            )
         }
         checkInDeadline(registration)?.let { deadline ->
-            val clock = PairedQueueCopy.clockTime(deadline, zone)
             val limit = registration.onlineCheckIn.millis
             return OngoingNotification(
-                if (registration.nextGroup) "线上登记·即将轮到，请尽快签到" else "线上登记·请在 $clock 前签到",
+                if (registration.nextGroup) "即将轮到，请尽快签到" else "请在 ${PairedQueueCopy.clockTime(deadline, zone)} 前签到",
                 unsignedTurnText(registration) + OnlineCheckInCopy.how(registration.onlineCheckIn),
-                progress = ((nowMillis - (deadline - limit)).toDouble() / limit).coerceIn(0.0, 1.0),
-                progressEnd = "$clock 签到截止"
+                progress = ((nowMillis - (deadline - limit)).toDouble() / limit).coerceIn(0.0, 1.0)
             )
         }
         if (registration.temporarilyAway) {
             val skipped = registration.temporaryAwaySkippedTurns
             return OngoingNotification(if (skipped > 0) "暂时离开·已轮空 $skipped 次" else "暂时离开", AWAY_TEXT)
         }
-        if (registration.deferredOnce) return OngoingNotification("$place·将暂缓一次", DEFERRED_TEXT)
+        if (registration.deferredOnce) return OngoingNotification("将暂缓一次·$place", DEFERRED_TEXT)
         if (registration.skipsOneTurn) {
             return OngoingNotification(
-                "$place·将轮空一次",
+                "将轮空一次·$place",
                 listOf(QueueActions.SKIP_ONE_TURN_EXPLANATION, QueueActions.skipOneTurnLimitNotice(registration.temporaryAwaySkippedTurns))
                     .filter(String::isNotEmpty).joinToString("")
             )
         }
+        if (!registration.machineOperational) return OngoingNotification("机台已停止使用·$place", "机台恢复使用后重新估算")
         val minutes = registration.estimatedWaitMinutes
-        val status = when {
-            registration.nextGroup -> "即将轮到这份登记"
-            !registration.machineOperational -> "机台恢复使用后重新估算"
-            minutes == null -> "暂时无法估算"
-            registration.estimatedWaitUncertain -> PairedQueueCopy.uncertainEstimateText(minutes)
-            minutes <= 0 -> "预计很快可以游玩"
-            else -> "${WaitEstimateCopy.formatWaitAmount(minutes)}后游玩"
-        }
         val createdAt = QueueSnapshot.parseDate(registration.createdAt)
-        if (minutes == null || createdAt == null || !registration.machineOperational) {
-            return OngoingNotification("$place·$status", where)
+        val playsAt = minutes?.let { nowMillis + it * 60_000L }
+        val progress = if (playsAt == null || createdAt == null) null else {
+            ((nowMillis - createdAt).toDouble() / (playsAt - createdAt).coerceAtLeast(1L)).coerceIn(0.0, 1.0)
         }
-        val playsAt = nowMillis + minutes * 60_000L
-        val span = (playsAt - createdAt).coerceAtLeast(1L)
+        if (registration.nextGroup) return OngoingNotification("即将轮到·$place", "请回到 $machine 附近。", progress = progress)
+        // The clock time of a wait written as 2 小时以上 would promise what the wait does not.
+        val clock = if (minutes == null || minutes <= 0 || minutes > WaitEstimateCopy.LONG_WAIT_MINUTES || playsAt == null) null else {
+            (if (registration.estimatedWaitUncertain) "最快约 " else "约 ") + PairedQueueCopy.clockTime(playsAt, zone) + " 游玩"
+        }
         return OngoingNotification(
-            "$place·$status",
-            where,
-            progress = ((nowMillis - createdAt).toDouble() / span).coerceIn(0.0, 1.0),
-            progressStart = "${PairedQueueCopy.clockTime(createdAt, zone)} 创建",
-            progressEnd = "约 ${PairedQueueCopy.clockTime(playsAt, zone)} 游玩"
+            "${waitText(registration) ?: "暂时无法估算"}·$place",
+            listOfNotNull(machine, clock).joinToString("·"),
+            progress = progress
         )
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.abcccc.maimaiqueue.DisabledBackground
 import com.abcccc.maimaiqueue.SuccessText
 import com.abcccc.maimaiqueue.SystemBlue
+import com.abcccc.maimaiqueue.player.NotificationSettings
 import com.abcccc.maimaiqueue.player.PlayerProfile
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import com.abcccc.maimaiqueue.player.app.update.AppUpdater
@@ -53,7 +54,7 @@ class ProfileEditState(val page: ProfilePage, profile: PlayerProfile?) {
 class ProfilePageCallbacks(
     val onBack: () -> Unit,
     val onSave: () -> Unit,
-    val onNotification: (field: String, value: Boolean) -> Unit,
+    val onNotification: (fields: Map<String, Boolean>) -> Unit,
     val onReminders: (Boolean) -> Unit,
     val onSystemSettings: () -> Unit,
     val onBackgroundExplanation: () -> Unit,
@@ -157,31 +158,22 @@ fun ProfilePageScreen(
         // P4: each switch saves when tapped and springs back with the reason when it cannot.
         ProfilePage.NOTIFICATIONS -> FullPage(
             title = "设置排队通知",
-            subtitle = "排队通知由 QQ Bot 以私信发送，也会显示在开启了提醒的移动端上。",
+            subtitle = NOTIFICATIONS_SUBTITLE,
             onBack = callbacks.onBack
         ) {
-            val enabled = profile?.notificationEnabled == true
+            val settings = profile?.notifications ?: NotificationSettings(enabled = false)
             RowGroup(top = 14.dp) {
-                SwitchRow("接收排队通知", "关闭后，不会向这名玩家发送下列通知。", enabled) { callbacks.onNotification("notification_enabled", it) }
+                SwitchRow("接收排队通知", NOTIFICATIONS_OFF_LINE, settings.enabled) { callbacks.onNotification(mapOf("notification_enabled" to it)) }
             }
             RowGroup {
-                listOf(
-                    Triple("队列状态变化", "加入、退出排队、转至其他机台、等待顺序和本次游玩偏好变化。", "notify_queue_changes" to profile?.notifyQueueChanges),
-                    Triple("线上登记与签到", "线上登记创建、签到，以及未签到时轮空和自动移除的结果。", "notify_online_check_in" to profile?.notifyOnlineCheckIn),
-                    Triple("暂缓一次、暂时离开和未到场", "相关个人状态及系统处理结果。", "notify_absence" to profile?.notifyAbsence),
-                    Triple("游玩位置变化", "即将轮到、进入、离开游玩位置及正常轮换。", "notify_playing_position" to profile?.notifyPlayingPosition),
-                    Triple("机台及营业状态", "所在机台停止使用、恢复正常使用，以及登记排队开启和关闭。", "notify_machine_status" to profile?.notifyMachineStatus)
-                ).forEachIndexed { index, (title, line, field) ->
-                    if (index > 0) RowDivider()
-                    SwitchRow(title, line, field.second == true, enabled = enabled) { callbacks.onNotification(field.first, it) }
-                }
+                NotificationKindRows(settings) { kind, on -> callbacks.onNotification(settings.fieldsOf(kind).associateWith { on }) }
             }
             if (notificationsError.isNotEmpty()) FieldHelp(notificationsError, error = true)
         }
         // P5
         ProfilePage.REMINDERS -> FullPage(
             title = "排队期间在这台手机上提醒",
-            subtitle = "有本人的有效登记时，通知栏常驻显示位置和预计时间，并在轮到前、进入游玩位置和登记状态变化时提醒。",
+            subtitle = "有本人的有效登记时，通知栏常驻显示位置和预计时间，并按“排队通知”中的选择提醒。",
             onBack = callbacks.onBack,
             bottom = if (notificationsAllowed) null else ({ BarButton("前往系统设置", onClick = callbacks.onSystemSettings) })
         ) {

@@ -61,8 +61,10 @@ class PlayerApiTest {
         assertEquals("北川", session.account.profile.nickname)
         assertNull("a JSON null is no avatar, not the text null", session.account.profile.avatarUrl)
         assertEquals("示例机厅", session.account.venue.name)
-        assertTrue(session.account.profile.notifyPlayingPosition)
-        assertFalse(session.account.profile.notifyAbsence)
+        assertEquals(
+            setOf(NotificationKind.TURN, NotificationKind.CHECK_IN, NotificationKind.REGISTRATION),
+            session.account.profile.notifications.kinds
+        )
     }
 
     @Test

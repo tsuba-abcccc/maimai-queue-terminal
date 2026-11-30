@@ -80,14 +80,7 @@ data class ScanProfile(
                 qqNumber = source.string("qq_number")?.takeIf(String::isNotEmpty),
                 qqPresent = source.flag("qq_present"),
                 qqPublic = source.flag("qq_public"),
-                notifications = NotificationSettings(
-                    enabled = source.notFalse("notification_enabled"),
-                    queueChanges = source.notFalse("notify_queue_changes"),
-                    playingPosition = source.flag("notify_playing_position"),
-                    onlineCheckIn = source.notFalse("notify_online_check_in"),
-                    absence = source.notFalse("notify_absence"),
-                    machineStatus = source.flag("notify_machine_status")
-                ),
+                notifications = NotificationSettings.fromJson(source),
                 setupComplete = source.flag("setup_complete"),
                 pairedQueueExplanationShown = source.flag("paired_machine_queueing_introduced"),
                 passingExplanationShown = source.flag("passing_introduced"),
@@ -98,22 +91,70 @@ data class ScanProfile(
     }
 }
 
-/** The six notification settings of a profile, under the names of the terminal's step. */
+/**
+ * The four kinds of 排队通知 (docs/plans/notifications-plan-2026-11.md), with the names and lines
+ * the terminal and the website show, in their order. [field] is the server's; [olderFields] are
+ * the switches of servers up to 1.1.0 that say the same.
+ */
+enum class NotificationKind(val title: String, val line: String, val field: String, val olderFields: List<String>) {
+    TURN("轮到游玩", "即将轮到、进入游玩位置和撤回至等待顺序。", "notify_turn", listOf("notify_playing_position")),
+    CHECK_IN("线上登记签到", "签到时限将到，以及未签到时轮空和自动移除。", "notify_check_in", listOf("notify_online_check_in")),
+    REGISTRATION(
+        "登记变动",
+        "未到场、移除、转至其他机台、延后的结果，以及现场对这份登记的其他更改。",
+        "notify_registration",
+        listOf("notify_queue_changes", "notify_absence")
+    ),
+    VENUE("机台和登记排队", "所在机台停止、恢复使用，以及登记排队关闭。", "notify_venue", listOf("notify_machine_status"));
+
+    companion object {
+        /** The kind the server names in a notice; null for one this app does not know. */
+        fun fromWire(value: String?): NotificationKind? = entries.firstOrNull { it.name == value }
+    }
+}
+
+/** The notification settings of a profile. */
 data class NotificationSettings(
     val enabled: Boolean = true,
-    val queueChanges: Boolean = true,
-    val playingPosition: Boolean = false,
-    val onlineCheckIn: Boolean = true,
-    val absence: Boolean = true,
-    val machineStatus: Boolean = false
+    val kinds: Set<NotificationKind> = NotificationKind.entries.toSet(),
+    /** The server knows the four kinds; those up to 1.1.0 have five older switches instead. */
+    val fourKinds: Boolean = true
 ) {
-    fun putInto(target: JSONObject): JSONObject = target
-        .put("notification_enabled", enabled)
-        .put("notify_queue_changes", queueChanges)
-        .put("notify_playing_position", playingPosition)
-        .put("notify_online_check_in", onlineCheckIn)
-        .put("notify_absence", absence)
-        .put("notify_machine_status", machineStatus)
+    /** Whether a reminder of [kind] is wanted. */
+    fun wants(kind: NotificationKind): Boolean = enabled && kind in kinds
+
+    fun with(kind: NotificationKind, on: Boolean): NotificationSettings = copy(kinds = if (on) kinds + kind else kinds - kind)
+
+    fun putInto(target: JSONObject): JSONObject = target.put("notification_enabled", enabled).also {
+        NotificationKind.entries.forEach { kind -> fieldsOf(kind).forEach { field -> target.put(field, kind in kinds) } }
+    }
+
+    /** The fields that set [kind] on the server these settings came from. */
+    fun fieldsOf(kind: NotificationKind): List<String> = if (fourKinds) listOf(kind.field) else kind.olderFields
+
+    companion object {
+        fun fromJson(source: JSONObject): NotificationSettings {
+            val enabled = source.notFalse("notification_enabled")
+            if (source.has(NotificationKind.TURN.field)) {
+                return NotificationSettings(enabled, NotificationKind.entries.filter { source.notFalse(it.field) }.toSet())
+            }
+            // A server up to 1.1.0, whose switches are read as the newer ones read them: all four
+            // kinds where nobody ever changed them, otherwise as they were chosen.
+            val queueChanges = source.notFalse("notify_queue_changes")
+            val playingPosition = source.flag("notify_playing_position")
+            val onlineCheckIn = source.notFalse("notify_online_check_in")
+            val absence = source.notFalse("notify_absence")
+            val machineStatus = source.flag("notify_machine_status")
+            val unchanged = queueChanges && !playingPosition && onlineCheckIn && absence && !machineStatus
+            val kinds = if (unchanged) NotificationKind.entries.toSet() else buildSet {
+                if (playingPosition) add(NotificationKind.TURN)
+                if (onlineCheckIn) add(NotificationKind.CHECK_IN)
+                if (queueChanges || absence) add(NotificationKind.REGISTRATION)
+                if (machineStatus) add(NotificationKind.VENUE)
+            }
+            return NotificationSettings(enabled, kinds, fourKinds = false)
+        }
+    }
 }
 
 /** A machine of the venue with the wait of a new registration, as the session lists it. */

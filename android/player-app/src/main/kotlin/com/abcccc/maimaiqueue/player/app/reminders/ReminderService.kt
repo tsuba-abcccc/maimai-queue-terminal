@@ -13,11 +13,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.abcccc.maimaiqueue.player.AccountRegistration
-import com.abcccc.maimaiqueue.player.NotificationSettings
 import com.abcccc.maimaiqueue.player.OngoingNotification
 import com.abcccc.maimaiqueue.player.PlayerApiException
 import com.abcccc.maimaiqueue.player.PlayerProfile
 import com.abcccc.maimaiqueue.player.RegistrationPlace
+import com.abcccc.maimaiqueue.player.ReminderButton
+import com.abcccc.maimaiqueue.player.QueueActionMode
 import com.abcccc.maimaiqueue.player.Reminder
 import com.abcccc.maimaiqueue.player.Reminders
 import com.abcccc.maimaiqueue.player.app.R
@@ -67,7 +68,6 @@ class ReminderService : Service() {
         var registrations: List<AccountRegistration> = emptyList()
         var terminalOnline = true
         var profile: PlayerProfile? = null
-        var venueName = ""
         var profileReadAt = 0L
         var since: String? = null
         while (scope.isActive) {
@@ -83,7 +83,6 @@ class ReminderService : Service() {
                 if (profile == null || now - profileReadAt > PROFILE_REFRESH_MS) {
                     val account = api.readAccount()
                     profile = account.profile
-                    venueName = account.venue.name?.takeIf(String::isNotEmpty) ?: venue.name
                     profileReadAt = now
                 }
                 val memory = graph.preferences.reminderMemory(venue.origin)
@@ -91,24 +90,26 @@ class ReminderService : Service() {
                 since = status.version
                 terminalOnline = status.terminalOnline
                 status.registrations?.let { registrations = it }
-                val (reminders, nextMemory) = Reminders.decide(
+                val decision = Reminders.decide(
                     memory = memory,
                     registrations = registrations,
                     events = status.events,
                     latestEventCursor = status.latestEventCursor,
-                    settings = settingsOf(profile!!),
-                    nickname = profile!!.nickname,
-                    nowMillis = System.currentTimeMillis()
+                    settings = profile!!.notifications,
+                    nowMillis = System.currentTimeMillis(),
+                    notices = status.notices,
+                    noticesSupported = status.noticesSupported
                 )
-                graph.preferences.saveReminderMemory(venue.origin, nextMemory)
-                reminders.forEach(::post)
+                graph.preferences.saveReminderMemory(venue.origin, decision.memory)
+                decision.cancelled.forEach { tag -> NotificationManagerCompat.from(this).cancel(tag, REMINDER_ID) }
+                decision.reminders.forEach(::post)
                 val shown = registrations.firstOrNull()
                 if (shown == null) {
                     stopReminding(removeNotification = true)
                     return
                 }
                 startInForeground(
-                    Reminders.ongoing(shown, profile!!.nickname, venueName, terminalOnline, System.currentTimeMillis())
+                    Reminders.ongoing(shown, terminalOnline, System.currentTimeMillis())
                 )
                 if (registrations.any { it.nextGroup || it.position == RegistrationPlace.PLAYING }) wait = CLOSE_INTERVAL_MS
             } catch (error: PlayerApiException) {
@@ -128,22 +129,12 @@ class ReminderService : Service() {
         }
     }
 
-    private fun settingsOf(profile: PlayerProfile) = NotificationSettings(
-        enabled = profile.notificationEnabled,
-        queueChanges = profile.notifyQueueChanges,
-        playingPosition = profile.notifyPlayingPosition,
-        onlineCheckIn = profile.notifyOnlineCheckIn,
-        absence = profile.notifyAbsence,
-        machineStatus = profile.notifyMachineStatus
-    )
-
     private fun build(ongoing: OngoingNotification): Notification =
         NotificationCompat.Builder(this, NotificationChannels.QUEUEING)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(ongoing.title)
             .setContentText(ongoing.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(ongoing.text))
-            .setSubText(ongoing.progressEnd)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -170,7 +161,7 @@ class ReminderService : Service() {
 
     private fun post(reminder: Reminder) {
         if (!canNotify(this)) return
-        val notification = NotificationCompat.Builder(this, NotificationChannels.REMINDERS)
+        val notification = NotificationCompat.Builder(this, NotificationChannels.of(reminder.kind))
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(reminder.title)
             .setContentText(reminder.text)
@@ -178,10 +169,24 @@ class ReminderService : Service() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
+            .setSilent(reminder.quiet)
             .setContentIntent(NotificationTaps.queue(this))
+            .apply {
+                when (reminder.button) {
+                    ReminderButton.SCAN_TO_CHECK_IN ->
+                        addAction(0, Reminders.SCAN_CHECK_IN, NotificationTaps.scan(this@ReminderService))
+                    ReminderButton.CANCEL_TEMPORARY_LEAVE -> addAction(
+                        0,
+                        "取消暂时离开",
+                        NotificationTaps.ownAction(this@ReminderService, QueueActionMode.CANCEL_TEMPORARY_LEAVE)
+                    )
+                    null -> Unit
+                }
+            }
             .build()
         try {
-            NotificationManagerCompat.from(this).notify(reminder.key.hashCode(), notification)
+            // A later one of the same tag takes the place of the earlier one.
+            NotificationManagerCompat.from(this).notify(reminder.tag, REMINDER_ID, notification)
         } catch (_: SecurityException) {
             // The permission was withdrawn meanwhile.
         }
@@ -194,6 +199,7 @@ class ReminderService : Service() {
 
     companion object {
         private const val ONGOING_ID = 1
+        private const val REMINDER_ID = 2
         private const val PROGRESS_MAX = 1000
         private const val NORMAL_INTERVAL_MS = 15_000L
         private const val CLOSE_INTERVAL_MS = 5_000L
