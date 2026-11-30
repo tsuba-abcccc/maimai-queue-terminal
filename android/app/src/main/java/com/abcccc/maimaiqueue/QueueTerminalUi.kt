@@ -10183,75 +10183,120 @@ private fun AuditLogScreen(
     }
 }
 
-private enum class QueueSettingsSection(
-    val title: String,
-    val summary: String
-) {
-    VENUE_AND_TERMINAL("机厅与终端", "机厅名称、终端名称与机厅 ID"),
-    SERVER_AND_LINKS("服务端与联动", "服务器连接、同步、线上登记与 QQ Bot"),
-    BUSINESS_HOURS("营业时间", "机厅共用的开闭店时间与每周安排"),
-    QUEUE_RULES("排队规则", "暂缓一次、暂时离开、共同游玩预览与一对机台"),
-    MACHINES_AND_GROUPS("机台与分组", "首页分组、机台管理与详细配置")
+private enum class QueueSettingsSection(val title: String) {
+    VENUE_AND_TERMINAL("机厅与终端"),
+    SERVER_AND_LINKS("服务端与联动"),
+    BUSINESS_HOURS("营业时间"),
+    QUEUE_RULES("排队规则"),
+    MACHINES_AND_GROUPS("机台与分组")
+}
+
+/** The line under a section of 应用设置: what it is set to now, with the changes not saved yet. */
+private fun queueSettingsSectionValue(
+    section: QueueSettingsSection,
+    settings: QueueRuleSettings,
+    venueName: String,
+    terminalName: String
+): String = when (section) {
+    QueueSettingsSection.VENUE_AND_TERMINAL ->
+        listOf(venueName, terminalName).filter(String::isNotBlank).joinToString("·").ifEmpty { "尚未填写" }
+    QueueSettingsSection.SERVER_AND_LINKS ->
+        if (settings.websiteSyncEnabled) "与服务端同步·已开启" else "与服务端同步·未开启"
+    QueueSettingsSection.BUSINESS_HOURS -> when {
+        !settings.businessHours.enabled -> "未设置"
+        settings.businessHours.useWeeklySchedule -> "按星期分别设置"
+        else -> with(settings.businessHours.defaultHours) {
+            "${formatBusinessTime(openingMinutes)}–${formatBusinessTime(closingMinutes)}"
+        }
+    }
+    QueueSettingsSection.QUEUE_RULES -> "已开启 ${
+        listOf(
+            settings.allowDeferOneRound,
+            settings.allowTemporaryLeave,
+            settings.showCommonPlayPreview,
+            settings.pairedMachineQueueEnabled
+        ).count { it }
+    } 项"
+    QueueSettingsSection.MACHINES_AND_GROUPS ->
+        "${settings.configuredMachineCount} 台机台·${settings.machineGroups.size} 个分组"
 }
 
 @Composable
 private fun QueueSettingsNavigation(
     sections: List<QueueSettingsSection>,
     selected: QueueSettingsSection,
+    valueOf: (QueueSettingsSection) -> String,
     onSelect: (QueueSettingsSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier.clip(RoundedCornerShape(CardRadius)).background(CardBackground)
-            .border(1.dp, Separator.copy(alpha = .82f), RoundedCornerShape(CardRadius))
-            .verticalScroll(rememberScrollState())
-            .padding(7.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(QueueSpacing.XS)
     ) {
         sections.forEach { section ->
             val isSelected = section == selected
             val backgroundColor by animateColorAsState(
-                if (isSelected) SoftBlue.copy(alpha = .72f) else Color.Transparent,
+                if (isSelected) CardBackground else CardBackground.copy(alpha = 0f),
                 tween(160),
                 label = "设置导航背景"
             )
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 62.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(backgroundColor)
-                    .clickable(enabled = !isSelected) { onSelect(section) }
-                    .padding(horizontal = 13.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            val borderColor by animateColorAsState(
+                Separator.copy(alpha = if (isSelected) .82f else 0f),
+                tween(160),
+                label = "设置导航描边"
+            )
+            val shape = RoundedCornerShape(14.dp)
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape)
+                    .background(backgroundColor).border(1.dp, borderColor, shape)
+                    .selectable(
+                        selected = isSelected,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onSelect(section) }
+                    )
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.Center
             ) {
-                Box(
-                    Modifier.width(3.dp).height(34.dp).clip(CircleShape)
-                        .background(if (isSelected) SystemBlue else Color.Transparent)
+                Text(
+                    section.title,
+                    color = if (isSelected) SystemBlue else PrimaryText,
+                    fontSize = QueueTextSize.CardTitle,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        section.title,
-                        color = if (isSelected) SystemBlue else PrimaryText,
-                        fontSize = 15.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        section.summary,
-                        color = SecondaryText,
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(Modifier.width(5.dp))
-                Text("›", color = if (isSelected) SystemBlue else TertiaryText, fontSize = 15.sp)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    valueOf(section),
+                    color = SecondaryText,
+                    fontSize = QueueTextSize.Caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
+}
 
+/** A card of 应用设置, with its name above it where a section has several. */
+@Composable
+private fun SettingsCard(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    if (title != null) {
+        Text(
+            title,
+            color = SecondaryText,
+            fontSize = QueueTextSize.Body,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+        )
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(CardBackground)
+            .border(1.dp, Separator.copy(alpha = .82f), RoundedCornerShape(CardRadius)),
+        content = content
+    )
+    Spacer(Modifier.height(18.dp))
 }
 
 @Composable
@@ -10411,46 +10456,31 @@ private fun QueueRuleSettingsScreen(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             AppBackButton(requestBack)
             Spacer(Modifier.width(14.dp))
-            Column {
-                Text(
-                    "应用设置",
-                    color = PrimaryText,
-                    fontSize = QueueTextSize.PageTitle,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "修改内容会在点击“保存设置”后统一生效。",
-                    color = SecondaryText,
-                    fontSize = 11.sp
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            if (settingsChanged) {
-                Text(
-                    "有未保存的修改",
-                    color = WarningText,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            } else {
-                Text("所有设置均已保存", color = TertiaryText, fontSize = 11.sp)
-            }
+            Text(
+                "应用设置",
+                color = PrimaryText,
+                fontSize = QueueTextSize.PageTitle,
+                fontWeight = FontWeight.SemiBold
+            )
         }
         Spacer(Modifier.height(16.dp))
         Row(
             Modifier.fillMaxWidth().weight(1f)
                 .widthIn(max = terminalContentMaxWidth(1160.dp, horizontalPadding = 64.dp))
                 .align(Alignment.CenterHorizontally),
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
+            horizontalArrangement = Arrangement.spacedBy(22.dp)
         ) {
             QueueSettingsNavigation(
                 sections = availableSections,
                 selected = selectedSection,
+                valueOf = { section ->
+                    queueSettingsSectionValue(section, settings, normalizedVenueNameDraft, normalizedTerminalNameDraft)
+                },
                 onSelect = {
                     selectedSection = it
                     hostActivity?.recordUserInteraction()
                 },
-                modifier = Modifier.width(224.dp).fillMaxHeight()
+                modifier = Modifier.width(248.dp).fillMaxHeight()
             )
             AnimatedContent(
                 targetState = selectedSection,
@@ -10472,33 +10502,9 @@ private fun QueueRuleSettingsScreen(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                         .padding(end = 8.dp, bottom = 18.dp)
                 ) {
-                    // Below the page title 应用设置 (30): one level down, as a dialog title.
-                    Text(
-                        visibleSection.title,
-                        color = PrimaryText,
-                        fontSize = QueueTextSize.DialogTitle,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        visibleSection.summary,
-                        color = SecondaryText,
-                        fontSize = 12.sp
-                    )
-                    Spacer(Modifier.height(18.dp))
             if (visibleSection == QueueSettingsSection.VENUE_AND_TERMINAL) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(CardBackground)
-                    .border(1.dp, Separator.copy(alpha = .82f), RoundedCornerShape(CardRadius))
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Text(
-                    "当前排队数据所属的机厅",
-                    color = PrimaryText,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(4.dp))
+            SettingsCard {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
                 Text(
                     if (BuildConfig.CLOUD_SYNC_AVAILABLE) {
                         "名称会显示在现场终端、网页端和 QQ Bot。修改名称不会改变机厅 ID、队列、玩家资料或历史记录，也不要求关闭登记排队。"
@@ -10506,15 +10512,15 @@ private fun QueueRuleSettingsScreen(
                         "名称会显示在现场终端。修改名称不会改变机厅 ID、队列、玩家资料或历史记录，也不要求关闭登记排队。"
                     },
                     color = SecondaryText,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp
+                    fontSize = QueueTextSize.Caption,
+                    lineHeight = 17.sp
                 )
                 terminalInstallation.venueCode?.let { code ->
                     Spacer(Modifier.height(10.dp))
                     Text(
                         "机厅 ID：$code",
                         color = TertiaryText,
-                        fontSize = 11.sp,
+                        fontSize = QueueTextSize.Caption,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -10555,8 +10561,8 @@ private fun QueueRuleSettingsScreen(
                     Text(
                         "名称已保存在本机，正在等待同步到服务端；现场排队不受影响。",
                         color = WarningText,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp
                     )
                 }
                 terminalInstallation.lastError?.let { detail ->
@@ -10567,8 +10573,8 @@ private fun QueueRuleSettingsScreen(
                             terminalInstallation.registrationState ==
                                 TerminalInstallationRegistrationState.VENUE_MISMATCH
                         ) Destructive else SecondaryText,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp
                     )
                 }
                 if (
@@ -10591,19 +10597,10 @@ private fun QueueRuleSettingsScreen(
                 }
             }
             }
+            }
             if (visibleSection == QueueSettingsSection.SERVER_AND_LINKS && cloudSyncAvailable) {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(CardBackground)
-                        .border(1.dp, Separator.copy(alpha = .82f), RoundedCornerShape(CardRadius))
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text(
-                            "服务器连接",
-                            color = PrimaryText,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(Modifier.height(4.dp))
+                SettingsCard("服务器连接") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
                         Text(
                             if (queueConnectionEditable) {
                                 "终端版可以连接自建服务器。连接设置仅保存在本机，令牌不会写入日志。"
@@ -10621,8 +10618,8 @@ private fun QueueRuleSettingsScreen(
                                 "如需更换服务器，请先关闭与服务端同步。"
                             },
                             color = SecondaryText,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp
+                            fontSize = QueueTextSize.Caption,
+                            lineHeight = 17.sp
                         )
                         Spacer(Modifier.height(12.dp))
                         SettingsTextField(
@@ -10669,14 +10666,9 @@ private fun QueueRuleSettingsScreen(
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardType = KeyboardType.Password
                         )
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            "服务器连接与本页其他设置会在页面底部一并保存。",
-                            color = TertiaryText,
-                            fontSize = 11.sp
-                        )
                     }
-                    HorizontalDivider(color = Separator.copy(alpha = .72f))
+                }
+                SettingsCard("同步") {
                     QueueRuleSettingRow(
                         title = "与服务端同步",
                         description = when {
@@ -10711,7 +10703,8 @@ private fun QueueRuleSettingsScreen(
                             }
                         }
                     )
-                    HorizontalDivider(color = Separator.copy(alpha = .72f))
+                }
+                SettingsCard("线上登记与 QQ Bot") {
                     QueueRuleSettingRow(
                         title = "允许线上登记",
                         description = when {
@@ -10752,17 +10745,14 @@ private fun QueueRuleSettingsScreen(
                 }
             }
             if (visibleSection == QueueSettingsSection.BUSINESS_HOURS) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(CardBackground)
-                    .border(1.dp, Separator.copy(alpha = .82f), RoundedCornerShape(CardRadius))
-            ) {
+            SettingsCard {
                 if (managementSensitiveControlsLocked) {
                     Text(
                         managementSensitiveSettingsLockReason,
                         color = WarningText,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
                     )
                     HorizontalDivider(color = Separator.copy(alpha = .72f))
                 }
@@ -10794,8 +10784,8 @@ private fun QueueRuleSettingsScreen(
                 )
                 if (settings.businessHours.enabled) {
                     HorizontalDivider(color = Separator.copy(alpha = .72f))
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text("默认营业时间", color = PrimaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)) {
+                        Text("默认营业时间", color = PrimaryText, fontSize = QueueTextSize.Control, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(8.dp))
                         BusinessHoursTimeRow(
                             hours = settings.businessHours.defaultHours,
@@ -10832,8 +10822,8 @@ private fun QueueRuleSettingsScreen(
                         Text(
                             "闭店时间早于开店时间时，按次日闭店计算；两者相同时按全天营业计算。",
                             color = TertiaryText,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp
+                            fontSize = QueueTextSize.Caption,
+                            lineHeight = 17.sp
                         )
                     }
                     HorizontalDivider(color = Separator.copy(alpha = .72f))
@@ -10856,7 +10846,7 @@ private fun QueueRuleSettingsScreen(
                     )
                     if (settings.businessHours.useWeeklySchedule) {
                         Column(
-                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             DayOfWeek.entries.forEach { day ->
@@ -10916,17 +10906,14 @@ private fun QueueRuleSettingsScreen(
             }
             }
             if (visibleSection == QueueSettingsSection.QUEUE_RULES) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(CardBackground)
-                    .border(1.dp, Separator.copy(alpha = .82f), RoundedCornerShape(CardRadius))
-            ) {
+            SettingsCard {
                 if (managementSensitiveControlsLocked) {
                     Text(
                         "暂缓一次、暂时离开等设置已由管理端接管，只能从管理端修改；终端仍可拖动调整等待顺序。",
                         color = WarningText,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
                     )
                     HorizontalDivider(color = Separator.copy(alpha = .72f))
                 }
@@ -10973,7 +10960,8 @@ private fun QueueRuleSettingsScreen(
                         updateDraft(settings.copy(showCommonPlayPreview = it))
                     }
                 )
-                HorizontalDivider(color = Separator.copy(alpha = .72f))
+            }
+            SettingsCard("一对机台") {
                 PairedMachineQueueSettings(
                     settings = settings,
                     locked = managementSensitiveControlsLocked,
@@ -10989,36 +10977,33 @@ private fun QueueRuleSettingsScreen(
                 disabledReason = managementSensitiveSettingsLockReason,
                 onSettingsChange = ::updateDraft
             )
-            Spacer(Modifier.height(QueueSpacing.M))
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(CardBackground)
-                    .border(1.dp, Separator.copy(alpha = .82f), RoundedCornerShape(CardRadius))
-            ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Spacer(Modifier.height(18.dp))
+            SettingsCard {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
                 Text("机台", color = PrimaryText, fontSize = QueueTextSize.CardTitle, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 if (managementSensitiveControlsLocked) {
                     Text(
                         managementSensitiveSettingsLockReason,
                         color = WarningText,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp
                     )
                     Spacer(Modifier.height(8.dp))
                 }
                 Text(
                     "按现场实际情况添加或删除机台。机台编号始终从 A 开始连续排列，最多支持到 J。",
                     color = SecondaryText,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp
+                    fontSize = QueueTextSize.Caption,
+                    lineHeight = 17.sp
                 )
                 if (registrationOpen) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "关闭登记排队后才能添加、删除机台、修改游玩容量或计划游玩时间。分组、备注与机台详情仍可直接更新。",
                         color = WarningText,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
+                        fontSize = QueueTextSize.Caption,
+                        lineHeight = 17.sp
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -11088,22 +11073,21 @@ private fun QueueRuleSettingsScreen(
                 !settings.websiteSyncEnabled || queueConnectionConfigured -> null
                 else -> "开启与服务端同步前，请先填写有效的服务器连接。"
             }
-            if (validationMessage != null && settingsChanged) {
-                Text(
-                    validationMessage,
-                    color = Destructive,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier.weight(1f).padding(end = 16.dp)
-                )
-            } else {
-                Text(
-                    if (settingsChanged) "切换分类不会丢失本次修改。" else "切换分类不会立即修改运行中的设置。",
-                    color = TertiaryText,
-                    fontSize = 11.sp,
-                    modifier = Modifier.weight(1f).padding(end = 16.dp)
-                )
-            }
+            Text(
+                when {
+                    validationMessage != null && settingsChanged -> validationMessage
+                    settingsChanged -> "有未保存的修改，点击“保存设置”后统一生效。"
+                    else -> "所有设置均已保存"
+                },
+                color = when {
+                    validationMessage != null && settingsChanged -> Destructive
+                    settingsChanged -> WarningText
+                    else -> TertiaryText
+                },
+                fontSize = QueueTextSize.Body,
+                lineHeight = 20.sp,
+                modifier = Modifier.weight(1f).padding(end = 16.dp)
+            )
             fun saveNow() {
                     val queueSettingsSaved = !queueSettingsChanged ||
                         onSettingsChange(settingsToSave)
@@ -11611,19 +11595,19 @@ private fun QueueSyncModeSetting(
         QueueSyncMode.TAKEOVER ->
             "网页端和 QQ Bot 将本机队列作为正式数据；仅适合确实更换现场同步终端时使用。"
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp)) {
         Text(
             "同步方式",
             color = if (enabled) PrimaryText else TertiaryText,
-            fontSize = 14.sp,
+            fontSize = QueueTextSize.Control,
             fontWeight = FontWeight.Medium
         )
         Spacer(Modifier.height(4.dp))
         Text(
             description,
             color = if (enabled) SecondaryText else TertiaryText,
-            fontSize = 11.sp,
-            lineHeight = 16.sp
+            fontSize = QueueTextSize.Caption,
+            lineHeight = 17.sp
         )
         Spacer(Modifier.height(10.dp))
         Row(
@@ -11637,7 +11621,7 @@ private fun QueueSyncModeSetting(
             ).forEach { (candidate, label) ->
                 val selected = mode == candidate
                 Box(
-                    Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(10.dp))
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp))
                         .background(if (selected) CardBackground else Color.Transparent)
                         .border(
                             1.dp,
@@ -11654,7 +11638,7 @@ private fun QueueSyncModeSetting(
                             selected -> SystemBlue
                             else -> SecondaryText
                         },
-                        fontSize = 12.sp,
+                        fontSize = QueueTextSize.Body,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                     )
                 }
@@ -11685,7 +11669,7 @@ private fun MachineRosterSelector(
         Text(
             "当前配置 ${machineIds.size} 台机台",
             color = PrimaryText,
-            fontSize = 14.sp,
+            fontSize = QueueTextSize.Control,
             fontWeight = FontWeight.Medium
         )
         Spacer(Modifier.weight(1f))
@@ -11709,7 +11693,7 @@ private fun MachineRosterSelector(
     }
     Spacer(Modifier.height(9.dp))
     Row(
-        Modifier.fillMaxWidth().height(46.dp)
+        Modifier.fillMaxWidth().height(50.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(PageBackground)
             .border(1.dp, Separator.copy(alpha = .82f), RoundedCornerShape(12.dp))
@@ -11734,7 +11718,7 @@ private fun MachineRosterSelector(
                 Text(
                     "机台 ${machineId.name}",
                     color = if (selected) SystemBlue else SecondaryText,
-                    fontSize = 12.sp,
+                    fontSize = QueueTextSize.Body,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                 )
             }
@@ -11764,7 +11748,7 @@ private fun MachineRosterSelector(
                     Text(
                         "添加",
                         color = if (canAdd) SystemBlue else TertiaryText,
-                        fontSize = 12.sp,
+                        fontSize = QueueTextSize.Body,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -12111,6 +12095,7 @@ private fun MachineConfigurationEditor(
     Spacer(Modifier.height(6.dp))
     QueueRuleSettingRow(
         title = "在机台详情中显示游戏版本",
+        horizontalPadding = 0.dp,
         description = if (!editable) {
             disabledReason
         } else if (configuration.gameVersion.isBlank()) {
@@ -12174,7 +12159,7 @@ private fun MachineConfigurationEditor(
 
 @Composable
 private fun MachineConfigurationFieldLabel(label: String) {
-    Text(label, color = PrimaryText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    Text(label, color = PrimaryText, fontSize = QueueTextSize.Body, fontWeight = FontWeight.Medium)
 }
 
 @Composable
@@ -12260,8 +12245,8 @@ private fun SettingsTextField(
             onValueChange = onValueChange,
             placeholder = placeholder,
             isError = isError,
-            height = 60.dp,
-            fontSize = 17.sp,
+            height = 52.dp,
+            fontSize = QueueTextSize.Control,
             keyboardType = keyboardType,
             enabled = enabled,
             visualTransformation = visualTransformation
@@ -12402,6 +12387,8 @@ private fun QueueRuleSettingRow(
     description: String,
     checked: Boolean,
     enabled: Boolean = true,
+    /** 0 where the row stands inside a padded card. */
+    horizontalPadding: Dp = 18.dp,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -12414,22 +12401,22 @@ private fun QueueRuleSettingRow(
                 else showDisabledActionReason(context, title, description)
             }
         )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = horizontalPadding, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(
                 title,
                 color = if (enabled) PrimaryText else TertiaryText,
-                fontSize = 14.sp,
+                fontSize = QueueTextSize.Control,
                 fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 description,
                 color = if (enabled) SecondaryText else TertiaryText,
-                fontSize = 11.sp,
-                lineHeight = 16.sp
+                fontSize = QueueTextSize.Caption,
+                lineHeight = 17.sp
             )
         }
         Spacer(Modifier.width(16.dp))
@@ -23566,65 +23553,107 @@ private fun AppDetailsDialog(
         val metrics = context.resources.displayMetrics
         "${maxOf(metrics.widthPixels, metrics.heightPixels)} × ${minOf(metrics.widthPixels, metrics.heightPixels)}"
     }
-    val divider = @Composable { HorizontalDivider(color = Separator.copy(alpha = .72f)) }
-    ModalSurface(onDismiss, width = 500.dp) {
-        Text("应用详情", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(5.dp))
-        Text("maimai Q", color = SecondaryText, fontSize = 12.sp)
-        Spacer(Modifier.height(18.dp))
-        AppDetailSectionTitle("版本信息")
-        AppDetailLinkRow(
-            "版本",
-            "${BuildConfig.VERSION_NAME}（构建 ${BuildConfig.VERSION_CODE}）·${if (BuildConfig.DEBUG) "测试版" else "正式版"}",
-            "查看更新记录",
-            onOpenVersionHistory,
-            verticalPadding = 10.dp
+    // Two columns, so that everything fits the 720 high screen without scrolling (2026-11-30): the
+    // version and the other parts on the left, this venue and this device on the right.
+    ModalSurface(onDismiss, width = 900.dp) {
+        Text(
+            "应用详情",
+            color = PrimaryText,
+            fontSize = QueueTextSize.DialogTitle,
+            fontWeight = FontWeight.SemiBold
         )
-        if (BuildConfig.CLOUD_SYNC_AVAILABLE) {
-            divider()
-            key(queueSyncEndpoint) { TerminalUpdateRow(queueSyncEndpoint) }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Column(Modifier.weight(1f)) {
+                AppDetailCardTitle("版本信息", first = true)
+                AppDetailCard {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "maimai Q ${BuildConfig.VERSION_NAME}",
+                                color = PrimaryText,
+                                fontSize = QueueTextSize.DialogTitle,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "构建 ${BuildConfig.VERSION_CODE}·${if (BuildConfig.DEBUG) "测试版" else "正式版"}",
+                                color = SecondaryText,
+                                fontSize = QueueTextSize.Body
+                            )
+                        }
+                        Text(
+                            "查看更新记录",
+                            color = SystemBlue,
+                            fontSize = QueueTextSize.Body,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clip(RoundedCornerShape(ControlRadius))
+                                .clickable(onClick = onOpenVersionHistory)
+                                .padding(horizontal = 10.dp, vertical = 14.dp)
+                        )
+                    }
+                    if (BuildConfig.CLOUD_SYNC_AVAILABLE) {
+                        AppDetailDivider()
+                        key(queueSyncEndpoint) {
+                            TerminalUpdateRow(queueSyncEndpoint) { text, enabled, onClick ->
+                                SmallActionButton(text = text, onClick = onClick, enabled = enabled)
+                            }
+                        }
+                    }
+                    install.updatedAtMillis?.let { updatedAt ->
+                        AppDetailDivider()
+                        AppDetailCardRow(
+                            "安装时间",
+                            SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(updatedAt))
+                        )
+                    }
+                    install.certificateFingerprint?.let { fingerprint ->
+                        AppDetailDivider()
+                        AppDetailCardRow("签名证书", fingerprint)
+                    }
+                }
+                // Every part's version, as the website's and the management app's 版本信息 (user
+                // 2026-11-30, docs/plans/version-api-plan.md): the terminal, the player app, the
+                // server, the website and the QQ Bot, from /api/versions of this venue.
+                terminalUpdateDirectory(queueSyncEndpoint)?.takeIf { BuildConfig.CLOUD_SYNC_AVAILABLE }?.let { directory ->
+                    AppDetailCardTitle("各端版本")
+                    AppDetailCard { AppVersionRows(directory) }
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                AppDetailCardTitle("机厅与终端", first = true)
+                AppDetailCard {
+                    AppDetailCardRow("机厅", terminalInstallation.venueName.ifBlank { "尚未填写" })
+                    terminalInstallation.venueCode?.let { code ->
+                        AppDetailDivider()
+                        AppDetailCardRow("机厅 ID", code)
+                    }
+                    AppDetailDivider()
+                    AppDetailCardRow("终端", terminalInstallation.terminalName)
+                    syncSummary?.let { summary ->
+                        AppDetailDivider()
+                        AppDetailCardRow("与服务端同步", summary)
+                    }
+                }
+                AppDetailCardTitle("设备与数据")
+                AppDetailCard {
+                    AppDetailCardRow("设备", deviceDescription())
+                    AppDetailDivider()
+                    AppDetailCardRow("屏幕", screen)
+                    AppDetailDivider()
+                    AppDetailCardRow("本机数据", "$playerProfileCount 份玩家资料·$auditLogCount 条操作日志")
+                }
+                AppDetailCardTitle("界面大小")
+                AppDetailSizeSelector(
+                    selectedLevel = TerminalSizePreference.level.intValue,
+                    onSelectLevel = { TerminalSizePreference.set(context, it) }
+                )
+            }
         }
-        install.updatedAtMillis?.let { updatedAt ->
-            divider()
-            AppDetailRowCompact("安装时间", SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(updatedAt)))
-        }
-        install.certificateFingerprint?.let { fingerprint ->
-            divider()
-            AppDetailRowCompact("签名证书", fingerprint)
-        }
-        // Every part's version, as the website's and the management app's 版本信息 (user
-        // 2026-11-30, docs/plans/version-api-plan.md): the terminal, the player app, the server,
-        // the website and the QQ Bot, from /api/versions of this venue.
-        terminalUpdateDirectory(queueSyncEndpoint)?.takeIf { BuildConfig.CLOUD_SYNC_AVAILABLE }?.let { directory ->
-            Spacer(Modifier.height(12.dp))
-            AppDetailSectionTitle("各端版本")
-            AppVersionRows(directory, divider)
-        }
-        Spacer(Modifier.height(12.dp))
-        AppDetailSectionTitle("机厅与终端")
-        AppDetailRowCompact("机厅", terminalInstallation.venueName.ifBlank { "尚未填写" })
-        terminalInstallation.venueCode?.let { code ->
-            divider()
-            AppDetailRowCompact("机厅 ID", code)
-        }
-        divider()
-        AppDetailRowCompact("终端", terminalInstallation.terminalName)
-        syncSummary?.let { summary ->
-            divider()
-            AppDetailRowCompact("与服务端同步", summary)
-        }
-        Spacer(Modifier.height(12.dp))
-        AppDetailSectionTitle("设备与数据")
-        AppDetailRowCompact("设备", deviceDescription())
-        divider()
-        AppDetailScreenRow(
-            screen = screen,
-            selectedLevel = TerminalSizePreference.level.intValue,
-            onSelectLevel = { TerminalSizePreference.set(context, it) }
-        )
-        divider()
-        AppDetailRowCompact("本机数据", "$playerProfileCount 份玩家资料·$auditLogCount 条操作日志")
-        Spacer(Modifier.height(13.dp))
+        Spacer(Modifier.height(14.dp))
         Text(
             if (cloudSyncStatus != null) {
                 "队列、玩家资料和日志始终先保存在本机，操作日志保留最近 1,000 条。开启与服务端同步后，只有玩家选择允许网页端显示时，当前登记的 QQ 才会显示在网页端；完整的玩家资料、性别、默认游玩偏好和资料内部编号不会在网页端公开。"
@@ -23632,17 +23661,62 @@ private fun AppDetailsDialog(
                 "这是不连接服务端的纯本地版本。队列、玩家资料和日志只保存在本机，不会上传到服务端；操作日志保留最近 1,000 条。"
             },
             color = SecondaryText,
-            fontSize = 12.sp,
+            fontSize = QueueTextSize.Caption,
             lineHeight = 18.sp
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
         SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun AppDetailCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(PageBackground)
+            .border(1.dp, Separator.copy(alpha = .72f), RoundedCornerShape(14.dp)),
+        content = content
+    )
+}
+
+@Composable
+private fun AppDetailCardTitle(title: String, first: Boolean = false) {
+    Text(
+        title,
+        color = SecondaryText,
+        fontSize = QueueTextSize.Caption,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 4.dp, top = if (first) 0.dp else 14.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun AppDetailDivider() {
+    HorizontalDivider(Modifier.padding(start = 16.dp), color = Separator.copy(alpha = .72f))
+}
+
+@Composable
+private fun AppDetailCardRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = SecondaryText, fontSize = QueueTextSize.Body)
+        Spacer(Modifier.width(16.dp))
+        Text(
+            value,
+            color = PrimaryText,
+            fontSize = QueueTextSize.Body,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 19.sp,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
 /** 各端版本 of 应用详情: one line per part, in the order and with the names the server gives. */
 @Composable
-private fun AppVersionRows(directory: java.net.URL, divider: @Composable () -> Unit) {
+private fun AppVersionRows(directory: java.net.URL) {
     val rows by produceState<List<VersionRow>?>(null, directory) {
         value = withContext(Dispatchers.IO) { readVersionList(directory)?.rows.orEmpty() }
     }
@@ -23651,14 +23725,14 @@ private fun AppVersionRows(directory: java.net.URL, divider: @Composable () -> U
         Text(
             if (list == null) "正在读取" else "暂时无法读取",
             color = TertiaryText,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(vertical = 10.dp)
+            fontSize = QueueTextSize.Body,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
         )
         return
     }
     list.forEachIndexed { index, row ->
-        if (index > 0) divider()
-        AppDetailRowCompact(row.name, row.summary())
+        if (index > 0) AppDetailDivider()
+        AppDetailCardRow(row.name, row.summary())
     }
 }
 
@@ -24239,16 +24313,6 @@ private fun queueCloudSyncStatusColor(phase: QueueCloudSyncPhase): Color = when 
 }
 
 @Composable
-private fun AppDetailSectionTitle(title: String) {
-    Text(
-        title,
-        color = TertiaryText,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold
-    )
-}
-
-@Composable
 private fun AppDetailRow(label: String, value: String, verticalPadding: Dp = 12.dp) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = verticalPadding),
@@ -24266,68 +24330,29 @@ private fun AppDetailRow(label: String, value: String, verticalPadding: Dp = 12.
     }
 }
 
+/** 界面大小 of 应用详情: one step per level, the one in use white. */
 @Composable
-private fun AppDetailScreenRow(screen: String, selectedLevel: Int, onSelectLevel: (Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("屏幕", color = TertiaryText, fontSize = 12.sp, modifier = Modifier.width(92.dp))
-            Text(screen, color = PrimaryText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        }
-        Spacer(Modifier.height(6.dp))
-        Text("界面大小", color = TertiaryText, fontSize = 12.sp)
-        Spacer(Modifier.height(4.dp))
-        Row(
-            Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(10.dp))
-                .background(DisabledBackground).padding(3.dp)
-        ) {
-            TERMINAL_SIZE_LEVELS.forEachIndexed { index, level ->
-                val selected = index == selectedLevel
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) CardBackground else Color.Transparent)
-                        .clickable(enabled = !selected) { onSelectLevel(index) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "${(level * 100).roundToInt()}%",
-                        color = if (selected) PrimaryText else SecondaryText,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                    )
-                }
+private fun AppDetailSizeSelector(selectedLevel: Int, onSelectLevel: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(ControlRadius))
+            .background(DisabledBackground).padding(3.dp)
+    ) {
+        TERMINAL_SIZE_LEVELS.forEachIndexed { index, level ->
+            val selected = index == selectedLevel
+            Box(
+                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) CardBackground else Color.Transparent)
+                    .clickable(enabled = !selected) { onSelectLevel(index) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "${(level * 100).roundToInt()}%",
+                    color = if (selected) PrimaryText else SecondaryText,
+                    fontSize = QueueTextSize.Body,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                )
             }
         }
-    }
-}
-
-/** A row of 应用详情, which holds more rows and must still fit a 720p screen. */
-@Composable
-private fun AppDetailRowCompact(label: String, value: String) = AppDetailRow(label, value, verticalPadding = 10.dp)
-
-@Composable
-private fun AppDetailLinkRow(
-    label: String,
-    value: String,
-    actionLabel: String,
-    onClick: () -> Unit,
-    verticalPadding: Dp = 12.dp
-) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
-            .padding(vertical = verticalPadding),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = TertiaryText, fontSize = 12.sp, modifier = Modifier.width(92.dp))
-        Text(
-            value,
-            color = PrimaryText,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(actionLabel, color = SystemBlue, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -26351,26 +26376,19 @@ private fun PairedMachineQueueSettings(
         enabled = !locked,
         onCheckedChange = { onSettingsChange(settings.copy(pairedMachineQueueEnabled = it)) }
     )
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-        Text(
-            "一对机台",
-            color = PrimaryText,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium
-        )
-        Spacer(Modifier.height(6.dp))
+    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp)) {
         if (pairs.isEmpty()) {
-            Text("尚未添加一对机台。", color = SecondaryText, fontSize = 11.sp, lineHeight = 16.sp)
+            Text("尚未添加一对机台。", color = SecondaryText, fontSize = QueueTextSize.Body, lineHeight = 20.sp)
         }
         pairs.forEach { (first, second) ->
             Row(
-                Modifier.fillMaxWidth().height(40.dp),
+                Modifier.fillMaxWidth().height(48.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     "${label(first)} 与 ${label(second)}",
                     color = PrimaryText,
-                    fontSize = 12.sp,
+                    fontSize = QueueTextSize.Body,
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )
@@ -26378,7 +26396,7 @@ private fun PairedMachineQueueSettings(
                     Text(
                         "移除",
                         color = SystemBlue,
-                        fontSize = 12.sp,
+                        fontSize = QueueTextSize.Body,
                         modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
                             val removed = setOf(
                                 settings.machineStableId(first),

@@ -4,12 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -320,14 +320,18 @@ internal object TerminalUpdater {
 }
 
 @Composable
-internal fun TerminalUpdateRow(endpoint: String) {
+internal fun TerminalUpdateRow(
+    endpoint: String,
+    /** The button of the dialog it stands in: what it says, whether it can be used, what it does. */
+    button: @Composable (text: String, enabled: Boolean, onClick: () -> Unit) -> Unit
+) {
     val directory = remember(endpoint) { terminalUpdateDirectory(endpoint) }
     if (directory == null) {
         Text(
             "请先在设置中填写有效的 HTTPS 服务器地址。",
             color = SecondaryText,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(vertical = 10.dp)
+            fontSize = QueueTextSize.Body,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
         )
         return
     }
@@ -335,12 +339,17 @@ internal fun TerminalUpdateRow(endpoint: String) {
     LaunchedEffect(directory) { TerminalUpdater.bind(directory) }
     val updater = TerminalUpdater
     val shownStatus = updater.progress?.let { "正在下载安装包，已完成 $it%。" } ?: updater.status
-    Column(Modifier.fillMaxWidth()) {
-        TextButton(enabled = !updater.busy, onClick = { updater.act(context) }) {
-            Text(updater.action)
-        }
-        if (shownStatus.isNotEmpty()) {
-            Text(shownStatus, color = SecondaryText, fontSize = 12.sp)
-        }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            shownStatus.ifEmpty { "在线更新" },
+            color = SecondaryText,
+            fontSize = QueueTextSize.Body,
+            lineHeight = 19.sp,
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
+        button(updater.action, !updater.busy) { updater.act(context) }
     }
 }
