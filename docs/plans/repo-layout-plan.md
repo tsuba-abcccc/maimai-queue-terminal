@@ -70,7 +70,7 @@
 | `tmp/claude-work/ui-review` 中示意图以外的过程截图 | 约 84 MB | 示意图复制进 `docs/mockups/` 之后不再需要 |
 | `tmp/claude-work/perf-2026-11-28` | 127 MB | 卡顿排查的模拟器备份、截图和脚本；结论在 `terminal-performance-2026-11.md` |
 | `tmp/claude-work/review-2026-11-27`、`copy-review`、`queue-logic-audit`、`snapshots`、`round-end-button-mock.*` | 约 12 MB | 已完成的审查和过程文件 |
-| `tmp/claude-work/deploy/server-1.1.0-c5442f3` | — | 机厅先行更新时的旧服务端部署包；之后已部署 `c91a69f`，旧包不再需要 |
+| `tmp/claude-work/deploy/server-1.1.0-21fb72a` | — | 机厅先行更新时的旧服务端部署包；之后已部署 `1b5ed74`，旧包不再需要 |
 | `output/apk/maimai-Q-1.0.1-terminal.apk` | 42 MB | 来历不明，与 1.0.1 发布包里的安装包不同 |
 | `output/player-app-design/` | 24 KB | 移动端设计初稿的预览页，已由定稿文档取代 |
 | `output/test-packages/` 的构建 77 和移动端构建 1 | 约 7 MB | 已由构建 78、移动端构建 2 取代 |
