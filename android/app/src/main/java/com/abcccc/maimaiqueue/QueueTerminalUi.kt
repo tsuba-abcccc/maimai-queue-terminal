@@ -20270,7 +20270,7 @@ private fun RegistrationActions(
                     // out (docs/ui-guide.md, 菜单的分组).
                     QueueAbsenceStatus.NONE -> listOfNotNull(
                         MenuAction(
-                            "延后这份登记",
+                            "延后游玩",
                             when {
                                 !machineOperational -> stoppedActionReason
                                 onlineRegistrationNotPlayed -> ONLINE_REGISTRATION_POSTPONE_REASON
@@ -20379,7 +20379,7 @@ private fun RegistrationActions(
         // 更改游玩偏好 saves each choice as it is made and stays open, so there is nothing to
         // cancel (maintainer, 2026-11-26).
         when (mode) {
-            // Back to the menu, as the confirmation pages of 延后这份登记 go back to the cards.
+            // Back to the menu, as the confirmation pages of 延后游玩 go back to the cards.
             RegistrationActionMode.LOG -> CancelAction("返回", onBackFromLog)
             RegistrationActionMode.PREFERENCE -> CancelAction("关闭", onDismiss)
             else -> CancelAction("取消", onDismiss)
@@ -21957,7 +21957,7 @@ private fun NoShowDialog(
     var selectedResolution by remember(registration.key, occurrence) {
         mutableStateOf<NoShowResolution?>(null)
     }
-    // The choice is three cards side by side, like 延后这份登记; the confirmation is narrower.
+    // The choice is three cards side by side, like 延后游玩; the confirmation is narrower.
     ModalSurface(onDismiss, width = if (selectedResolution == null) 900.dp else 540.dp) {
         AnimatedContent(targetState = selectedResolution, label = "未到场处理确认") { resolution ->
             if (resolution == null) {
@@ -22159,7 +22159,7 @@ private fun GroupNoShowDialog(
 }
 
 /**
- * The three ways to settle a no-show, as cards side by side like the choice under 延后这份登记:
+ * The three ways to settle a no-show, as cards side by side like the choice under 延后游玩:
  * each says when it fits, what happens now and what follows. A card that does not apply is grey
  * and shows why in place of its summary.
  */
@@ -22351,7 +22351,7 @@ private fun QueueAbsenceDialog(
                 when (selectedChoice) {
                     null -> {
                         OperationDialogTitle(
-                            if (fixedPartnerDisplayId == null) "延后这份登记" else "延后这组登记",
+                            "延后游玩",
                             OperationIcon.POSTPONE
                         )
                         Spacer(Modifier.height(8.dp))
@@ -25592,7 +25592,7 @@ private fun SeparateMenuSection(
 }
 
 /**
- * One of the two ways to step back from a turn (延后这份登记): a card that says when it fits, what
+ * One of the two ways to step back from a turn (延后游玩): a card that says when it fits, what
  * happens when the registration is reached, and how it ends, so the two can be compared at a glance.
  */
 @Composable

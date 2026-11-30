@@ -224,7 +224,7 @@ export function queueActionUnavailableReason({
   return ''
 }
 
-// 延后这份登记, as on the terminal (maintainer, 2026-11-25: “网页版的原则就是尽量和终端保持UX一致”).
+// 延后游玩, as on the terminal (maintainer, 2026-11-25: “网页版的原则就是尽量和终端保持UX一致”).
 // One entry opens the three methods as comparison cards; a card opens its confirmation, whose
 // 返回 goes back to the cards. The texts are the terminal's, word for word; where the terminal
 // names both players of a fixed pair, the website, which knows only its own registration, says
@@ -233,11 +233,11 @@ export function queueActionUnavailableReason({
 export function postponeChooserHeading(registration) {
   return registration?.fixed_pair
     ? {
-        title: '延后这组登记',
+        title: '延后游玩',
         intro: '这组登记是固定组合，所选方式会同时作用于两份登记。'
       }
     : {
-        title: '延后这份登记',
+        title: '延后游玩',
         intro: '暂不能游玩时，请选择一种方式。三种方式的区别如下。'
       }
 }

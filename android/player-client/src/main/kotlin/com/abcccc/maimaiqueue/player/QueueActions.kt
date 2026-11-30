@@ -14,7 +14,7 @@ enum class QueueActionMode(val wire: String) {
     RENAME("rename"),
     LEAVE("leave"),
 
-    /** The entry 延后这份登记 itself, before one of its three methods is chosen. */
+    /** The entry 延后游玩 itself, before one of its three methods is chosen. */
     POSTPONE("postpone");
 
     companion object {
@@ -40,7 +40,7 @@ enum class QueueActionMode(val wire: String) {
 
 data class ChooserHeading(val title: String, val intro: String)
 
-/** One of the three comparison cards of 延后这份登记; [reason] greys it. */
+/** One of the three comparison cards of 延后游玩; [reason] greys it. */
 data class PostponeCard(
     val mode: QueueActionMode,
     val title: String,
@@ -253,9 +253,9 @@ object QueueActions {
 
     fun postponeChooserHeading(registration: AccountRegistration?): ChooserHeading =
         if (registration?.fixedPair == true) {
-            ChooserHeading("延后这组登记", "这组登记是固定组合，所选方式会同时作用于两份登记。")
+            ChooserHeading("延后游玩", "这组登记是固定组合，所选方式会同时作用于两份登记。")
         } else {
-            ChooserHeading("延后这份登记", "暂不能游玩时，请选择一种方式。三种方式的区别如下。")
+            ChooserHeading("延后游玩", "暂不能游玩时，请选择一种方式。三种方式的区别如下。")
         }
 
     /**
@@ -344,14 +344,14 @@ object QueueActions {
     /** The label of the entry for moving machines: the machine's name when there is only one other. */
     /**
      * The third round button of 我的排队 (design 4.1), which is also the second button of the
-     * ongoing notification (design 4.4): 延后这份登记, or the cancelling of the postponement chosen.
+     * ongoing notification (design 4.4): 延后游玩, or the cancelling of the postponement chosen.
      */
     fun postponeEntry(deferredOnce: Boolean, skipsOneTurn: Boolean, temporarilyAway: Boolean): Pair<QueueActionMode, String> =
         when {
             deferredOnce -> QueueActionMode.CANCEL_DEFER to "取消暂缓一次"
             skipsOneTurn -> QueueActionMode.CANCEL_SKIP_ONE_TURN to "取消轮空一次"
             temporarilyAway -> QueueActionMode.CANCEL_TEMPORARY_LEAVE to "取消暂时离开"
-            else -> QueueActionMode.POSTPONE to "延后这份登记"
+            else -> QueueActionMode.POSTPONE to "延后游玩"
         }
 
     fun transferEntryLabel(otherMachines: List<RemoteMachine>?): String =

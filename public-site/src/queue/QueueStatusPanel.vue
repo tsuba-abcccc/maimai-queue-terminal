@@ -207,7 +207,7 @@ import {
   toNonNegativeInteger,
   uncertainEstimateNote
 } from './queueSnapshot.js'
-// The confirmations reached from the cards under 延后这份登记; their 返回 goes back to the cards.
+// The confirmations reached from the cards under 延后游玩; their 返回 goes back to the cards.
 const POSTPONE_CONFIRMATION_MODES = ['defer', 'skip_one_turn', 'temporary_leave']
 
 // What each play preference means, in the words of 更改游玩偏好; the join step says the same.
@@ -4450,7 +4450,7 @@ onBeforeUnmount(() => {
                         :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_temporary_leave'))"
                         @click="cancelDetailPostponement('cancel_temporary_leave')" />
                       <OperationCircleButton v-else-if="accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING'"
-                        icon="postpone" label="延后这份登记" :disabled="detailActionSubmitting"
+                        icon="postpone" label="延后游玩" :disabled="detailActionSubmitting"
                         :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'postpone'))"
                         @click="requestDetailAction('postpone')" />
                     </template>

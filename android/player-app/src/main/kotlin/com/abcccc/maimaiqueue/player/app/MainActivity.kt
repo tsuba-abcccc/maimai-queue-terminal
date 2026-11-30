@@ -555,7 +555,7 @@ private fun MainTabs(state: AppState) {
                                 QueueView(data, nowMillis, state.signedIn, state.venue?.name.orEmpty(), data.newRegistrationWaits)
                             }
                             val own = state.ownActions
-                            // The notification's second button (design 4.4): 延后这份登记 opens its
+                            // The notification's second button (design 4.4): 延后游玩 opens its
                             // choices as the round button does; for the cancels, which the round
                             // button sends at once, the registration's menu opens instead, so that
                             // nothing is sent before the player taps it in the app.
@@ -573,7 +573,7 @@ private fun MainTabs(state: AppState) {
                                 detailSheet = null
                                 if (action == QueueActionMode.POSTPONE) {
                                     val why = ownActionUnavailableReason(view, action)
-                                    if (why.isEmpty()) own.open(action, view) else own.explain("延后这份登记", why, OperationIcon.POSTPONE)
+                                    if (why.isEmpty()) own.open(action, view) else own.explain("延后游玩", why, OperationIcon.POSTPONE)
                                 } else {
                                     own.sheet = OwnSheet.Menu
                                 }

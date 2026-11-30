@@ -257,7 +257,7 @@ class RemindersTest {
     fun theOngoingNotificationsSecondButtonIsTheCardsThirdOne() {
         fun ongoing(online: Boolean = true, fields: JSONObject.() -> Unit = {}) =
             Reminders.ongoing(registration(fields), online, now, zone)
-        assertEquals(QueueActionMode.POSTPONE to "延后这份登记", ongoing().let { it.action to it.actionLabel })
+        assertEquals(QueueActionMode.POSTPONE to "延后游玩", ongoing().let { it.action to it.actionLabel })
         assertEquals(QueueActionMode.CANCEL_SKIP_ONE_TURN, ongoing { put("skips_one_turn", true) }.action)
         // Only 查看排队状态 while playing and while the terminal is offline.
         assertNull(ongoing { put("position", "PLAYING") }.action)

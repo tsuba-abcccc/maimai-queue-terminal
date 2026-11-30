@@ -636,7 +636,7 @@ private fun MachineChoiceRow(name: String, description: String, wait: String, en
     }
 }
 
-/** A4 延后这份登记: the three cards one above the other (design 2.3). */
+/** A4 延后游玩: the three cards one above the other (design 2.3). */
 @Composable
 private fun PostponeChoicesContent(actions: OwnActions, view: QueueView, registration: AccountRegistration?, close: () -> Unit) {
     registration ?: return

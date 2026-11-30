@@ -2,7 +2,7 @@
 // The three ways to postpone a registration as comparison cards, as on the terminal: each says
 // when it fits, what happens when the registration is reached and how it ends. A card that does
 // not apply is grey and shows why in place of its summary. The host renders the 取消 button.
-// The title carries the icon of 延后这份登记; the cards stay text only (maintainer, 2026-11-28).
+// The title carries the icon of 延后游玩; the cards stay text only (maintainer, 2026-11-28).
 import OperationTitle from './OperationTitle.vue'
 
 defineProps({

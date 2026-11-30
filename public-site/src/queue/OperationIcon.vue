@@ -19,7 +19,7 @@ const ICONS = {
     rects: [[16.5, 11, 6, 10, 1.6]],
     paths: ['M4.5 8.2C6.2 4.8 8.8 3.2 12 3.2s5.6 1.4 7 4.4M16.4 6.6l2.8 1.6 1-3']
   },
-  // 延后这份登记 (and its 取消……): a clock with a clockwise arrow.
+  // 延后游玩 (and its 取消……): a clock with a clockwise arrow.
   postpone: { paths: ['M20.5 12a8.5 8.5 0 1 1-2.5-6M20.5 3.5v4.4h-4.4M12 8v4.2l2.8 1.7'] },
   // 退出排队: walking out of a door.
   'leave-queue': { paths: ['M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9'] },

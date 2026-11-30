@@ -95,7 +95,7 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
         )
     ),
 
-    /** 延后这份登记 (and its 取消……): a clock with a clockwise arrow. */
+    /** 延后游玩 (and its 取消……): a clock with a clockwise arrow. */
     POSTPONE(
         listOf(
             OperationIconPath("M20.5 12 a8.5 8.5 0 1 1 -2.5 -6 M20.5 3.5 v4.4 h-4.4 M12 8 v4.2 l2.8 1.7")

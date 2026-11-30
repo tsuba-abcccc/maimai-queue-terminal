@@ -1012,7 +1012,7 @@ Vary: Origin
 
 `registration_type` 为 `TEMPORARY` 或 `PLAYER_PROFILE`。`online_check_in_started_at` 是待签到计时的起点，终端没有上传时等于 `created_at`。
 
-终端菜单“延后这份登记”提供三种方式，分别对应登记的三个字段：`deferred_once` 为 `true` 表示将暂缓一次，下一次轮到时跳过一次并保留位置；`skips_one_turn` 为 `true` 表示将轮空一次，下一次轮到时移至队尾，计一次轮空，随后自动解除；`temporarily_away` 为 `true` 表示暂时离开，每次轮到时都移至队尾，直到取消。`temporary_away_skipped_turns`（`0` 至 `3`）是轮空次数，轮空一次和暂时离开合计；已轮空 3 次后再轮到时，登记会被自动移除。服务端的校验：三项中最多一项为 `true`（`登记最多只能处于将暂缓一次、将轮空一次和暂时离开中的一种状态。`）；`online_registration_pending_check_in` 为 `true` 时三项都必须为 `false`（`待签到的线上登记不能处于将暂缓一次、将轮空一次或暂时离开状态。`）；`temporary_away_skipped_turns` 只有在 `temporarily_away` 或 `skips_one_turn` 为 `true` 时可以不为 `0`（`只有暂时离开或将轮空一次的登记才能包含轮空次数。`）；固定组合的两份登记这三项、轮空次数和待签到状态必须相同。将暂缓一次、将轮空一次或暂时离开的登记不在另一机台持有位置。
+终端菜单“延后游玩”提供三种方式，分别对应登记的三个字段：`deferred_once` 为 `true` 表示将暂缓一次，下一次轮到时跳过一次并保留位置；`skips_one_turn` 为 `true` 表示将轮空一次，下一次轮到时移至队尾，计一次轮空，随后自动解除；`temporarily_away` 为 `true` 表示暂时离开，每次轮到时都移至队尾，直到取消。`temporary_away_skipped_turns`（`0` 至 `3`）是轮空次数，轮空一次和暂时离开合计；已轮空 3 次后再轮到时，登记会被自动移除。服务端的校验：三项中最多一项为 `true`（`登记最多只能处于将暂缓一次、将轮空一次和暂时离开中的一种状态。`）；`online_registration_pending_check_in` 为 `true` 时三项都必须为 `false`（`待签到的线上登记不能处于将暂缓一次、将轮空一次或暂时离开状态。`）；`temporary_away_skipped_turns` 只有在 `temporarily_away` 或 `skips_one_turn` 为 `true` 时可以不为 `0`（`只有暂时离开或将轮空一次的登记才能包含轮空次数。`）；固定组合的两份登记这三项、轮空次数和待签到状态必须相同。将暂缓一次、将轮空一次或暂时离开的登记不在另一机台持有位置。
 
 `defer_one_round_used` 为 `true` 表示这份登记已经暂缓过一次（跳过已经发生），此后还没有游玩一轮，在此之前不能再次暂缓一次。`online_registration_not_played` 为 `true` 表示这是一份线上登记，已经在现场签到、还没有游玩一轮；在此之前暂缓一次、轮空一次和暂时离开都不能使用。这两项限制网站、QQ Bot 和现场终端上的操作，只有管理端不受限制，见“远程操作边界”。它们由终端维护，不由任何命令直接设置，也不参与操作的确认。
 

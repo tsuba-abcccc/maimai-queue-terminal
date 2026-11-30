@@ -75,7 +75,7 @@ import {
   runQueueCommands
 } from './queueCommandChain.js'
 
-// The confirmations reached from the cards under 延后这份登记; their 返回 goes back to the cards.
+// The confirmations reached from the cards under 延后游玩; their 返回 goes back to the cards.
 const POSTPONE_CONFIRMATION_MODES = ['defer', 'skip_one_turn', 'temporary_leave']
 
 const props = defineProps({
@@ -1413,7 +1413,7 @@ onBeforeUnmount(() => {
                     :unavailable="Boolean(queueActionUnavailableReason(registration, 'cancel_temporary_leave'))"
                     @click="cancelPostponement(registration, 'cancel_temporary_leave')" />
                   <OperationCircleButton v-else-if="registration.position !== 'PLAYING'"
-                    icon="postpone" label="延后这份登记" :disabled="queueActionSubmitting"
+                    icon="postpone" label="延后游玩" :disabled="queueActionSubmitting"
                     :unavailable="Boolean(queueActionUnavailableReason(registration, 'postpone'))"
                     @click="requestQueueAction(registration, 'postpone')" />
                 </template>
