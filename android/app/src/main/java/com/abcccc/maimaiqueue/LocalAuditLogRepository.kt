@@ -156,7 +156,8 @@ private fun deserializeAuditLogsWithCanonicalSerialization(
                         machineStableId = item.optionalPersistedString("machineStableId")
                             ?.lowercase()
                             ?.takeIf { MACHINE_STABLE_ID_PATTERN.matches(it) },
-                        machineName = item.optionalPersistedString("machineName")
+                        machineName = item.optionalPersistedString("machineName"),
+                        playerNotices = item.optJSONArray("playerNotices")?.let(::deserializePlayerNotices).orEmpty()
                     ).withMachineIdentity(null)
                 )
             }
@@ -208,10 +209,48 @@ internal fun serializeAuditLogs(logs: List<AuditLogEntry>): String = JSONArray()
                         }
                     }
                 )
+                if (normalizedEntry.playerNotices.isNotEmpty()) {
+                    put("playerNotices", serializePlayerNotices(normalizedEntry.playerNotices))
+                }
             }
         )
     }
 }.toString()
+
+private fun serializePlayerNotices(notices: List<PlayerNotice>): JSONArray = JSONArray().apply {
+    notices.forEach { notice ->
+        put(
+            JSONObject().apply {
+                put("registrationKey", notice.registrationKey ?: JSONObject.NULL)
+                put("kind", notice.kind.name)
+                put("title", notice.title)
+                put("text", notice.text)
+                put("laterText", notice.laterText ?: JSONObject.NULL)
+                put("quiet", notice.quiet)
+            }
+        )
+    }
+}
+
+private fun deserializePlayerNotices(source: JSONArray): List<PlayerNotice> = buildList {
+    repeat(source.length()) { index ->
+        val item = source.optJSONObject(index) ?: return@repeat
+        val kind = enumValues<PlayerNoticeKind>().firstOrNull { it.name == item.optString("kind") } ?: return@repeat
+        val title = item.optString("title").takeIf(String::isNotBlank) ?: return@repeat
+        val registrationKey = item.optInt("registrationKey").takeIf { it > 0 }
+        if (registrationKey == null && kind != PlayerNoticeKind.NEW_QUEUE) return@repeat
+        add(
+            PlayerNotice(
+                registrationKey = registrationKey,
+                kind = kind,
+                title = title,
+                text = item.optString("text"),
+                laterText = item.optionalPersistedString("laterText"),
+                quiet = item.optBoolean("quiet")
+            )
+        )
+    }
+}
 
 private fun JSONObject.optionalPersistedString(key: String): String? {
     if (!has(key) || isNull(key)) return null

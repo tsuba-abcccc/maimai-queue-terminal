@@ -2648,6 +2648,8 @@ internal fun buildPublicQueueSnapshot(
     // 1.1.0: this terminal shows the on-site codes and checks in an online registration whose
     // player read one (S7, design T1, T2).
     put("on_site_code_supported", true)
+    // The events say what the players concerned are told (player_notices), in four kinds.
+    put("player_notices_supported", true)
     // How long an online registration may wait for its check-in, and how many turns it may miss
     // before it is removed. Terminals without this remove it after 30 minutes or at its first turn.
     put(
@@ -2912,6 +2914,45 @@ private fun buildPublicQueueEvent(
                 }
             }
         )
+        if (event.playerNotices.isNotEmpty()) {
+            put(
+                "player_notices",
+                JSONArray().apply {
+                    event.playerNotices.take(MAX_PLAYER_NOTICES_PER_EVENT).forEach { notice ->
+                        put(
+                            JSONObject().apply {
+                                put(
+                                    "registration_id",
+                                    notice.registrationKey?.let { publicRegistrationId(queueId, it) }
+                                        ?: JSONObject.NULL
+                                )
+                                put("kind", notice.kind.name)
+                                put("category", notice.kind.category.name)
+                                put("topic", notice.kind.topic)
+                                put(
+                                    "title",
+                                    compactAppMiddleDotSpacing(notice.title)
+                                        .takeCodePointsForSync(MAX_PUBLIC_EVENT_TITLE_LENGTH)
+                                )
+                                put(
+                                    "text",
+                                    compactAppMiddleDotSpacing(notice.text)
+                                        .takeCodePointsForSync(MAX_PUBLIC_EVENT_DETAIL_LENGTH)
+                                )
+                                notice.laterText?.let { laterText ->
+                                    put(
+                                        "later_text",
+                                        compactAppMiddleDotSpacing(laterText)
+                                            .takeCodePointsForSync(MAX_PUBLIC_EVENT_DETAIL_LENGTH)
+                                    )
+                                }
+                                put("quiet", notice.quiet)
+                            }
+                        )
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -3508,6 +3549,7 @@ private val UNSUPPORTED_SCHEMA_MESSAGES = setOf(
     "不支持的队列协议版本"
 )
 private const val MAX_PUBLIC_EVENTS_PER_SNAPSHOT = 200
+private const val MAX_PLAYER_NOTICES_PER_EVENT = 200
 private const val MAX_PRIVATE_CONTACTS_PER_SNAPSHOT = 600
 private const val MAX_PUBLIC_EVENT_TITLE_LENGTH = 120
 private const val MAX_PUBLIC_EVENT_DETAIL_LENGTH = 2_000

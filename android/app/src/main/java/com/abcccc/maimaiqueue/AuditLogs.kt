@@ -84,7 +84,9 @@ data class AuditLogEntry(
     val affectedRegistrationKeys: List<Int> = emptyList(),
     val affectedPlayerContacts: List<AuditPlayerContact> = emptyList(),
     val machineStableId: String? = null,
-    val machineName: String? = null
+    val machineName: String? = null,
+    /** What the players concerned are told about this, in words of their own (PlayerNotices). */
+    val playerNotices: List<PlayerNotice> = emptyList()
 )
 
 internal fun AuditLogEntry.withMachineIdentity(identity: AuditMachineIdentity?): AuditLogEntry {
@@ -112,10 +114,11 @@ internal fun AuditLogEntry.withAffectedPlayerContacts(
     registrations: Collection<Registration>,
     playerProfiles: Collection<PlayerProfile>
 ): AuditLogEntry {
-    if (affectedRegistrationKeys.isEmpty()) return this
+    val concernedKeys = (affectedRegistrationKeys + playerNotices.mapNotNull(PlayerNotice::registrationKey)).distinct()
+    if (concernedKeys.isEmpty()) return this
     val registrationsByKey = registrations.associateBy(Registration::key)
     val profilesById = playerProfiles.associateBy(PlayerProfile::id)
-    val discovered = affectedRegistrationKeys.mapNotNull { registrationKey ->
+    val discovered = concernedKeys.mapNotNull { registrationKey ->
         val registration = registrationsByKey[registrationKey] ?: return@mapNotNull null
         val profileId = registration.playerProfileId ?: return@mapNotNull null
         val qqNumber = profilesById[profileId]
@@ -925,7 +928,9 @@ fun createMachineTransferAuditLog(
     releasedPartnerRegistrations: List<Registration> = emptyList(),
     destinationMachineCapacity: Int = DEFAULT_MACHINE_CAPACITY,
     source: AuditLogSource = AuditLogSource.ON_SITE_TERMINAL,
-    timestampMillis: Long = System.currentTimeMillis()
+    timestampMillis: Long = System.currentTimeMillis(),
+    /** The registration whose own player asked for the transfer; that player is not told of it. */
+    actorKey: Int? = null
 ): AuditLogEntry? {
     if (registrations.isEmpty()) return null
     val affectedRegistrationKeys = (registrations + releasedPartnerRegistrations)
@@ -994,6 +999,16 @@ fun createMachineTransferAuditLog(
         timestampMillis = timestampMillis,
         publicEventType = PublicQueueEventType.REGISTRATION_UPDATED,
         affectedRegistrationKeys = affectedRegistrationKeys
+    ).copy(
+        playerNotices = transferNotices(
+            sourceMachineLabel = sourceMachineLabel,
+            destinationMachineLabel = destinationMachineLabel,
+            registrations = registrations,
+            releasedPartnerRegistrations = releasedPartnerRegistrations,
+            destinationMachineCapacity = destinationMachineCapacity,
+            source = source,
+            actorKey = actorKey
+        )
     )
 }
 
@@ -1007,7 +1022,9 @@ fun createPairedPlaceArrivalAuditLog(
     destinationMachineLabel: String,
     registrations: List<Registration>,
     source: AuditLogSource = AuditLogSource.ON_SITE_TERMINAL,
-    timestampMillis: Long = System.currentTimeMillis()
+    timestampMillis: Long = System.currentTimeMillis(),
+    /** Everybody in the playing position they arrived in. */
+    playing: List<Registration> = registrations
 ): AuditLogEntry? {
     if (registrations.isEmpty()) return null
     return createAuditLogEntry(
@@ -1025,6 +1042,13 @@ fun createPairedPlaceArrivalAuditLog(
             PublicQueueNotificationCategory.PLAYING_POSITION
         ),
         affectedRegistrationKeys = registrations.map { it.key }
+    ).copy(
+        playerNotices = pairedArrivalNotices(
+            destinationMachineId = category.name.removePrefix("MACHINE_"),
+            destinationMachineLabel = destinationMachineLabel,
+            registrations = registrations,
+            playing = playing
+        )
     )
 }
 
@@ -1092,6 +1116,10 @@ fun createPairedArrangementNoticeAuditLog(
     timestampMillis = timestampMillis,
     publicEventType = PublicQueueEventType.REGISTRATION_UPDATED,
     affectedRegistrationKeys = listOf(registration.key)
+).copy(
+    playerNotices = listOf(
+        pairedArrangementNotice(registration, pairedMachineLabel, earliestArrangementClockTime)
+    )
 )
 
 /**
@@ -1123,7 +1151,7 @@ fun createPairedArrivalReturnedAuditLog(
             PublicQueueNotificationCategory.ABSENCE
         ),
         affectedRegistrationKeys = registrations.map { it.key }
-    )
+    ).copy(playerNotices = pairedReturnNotices(originMachineLabel, arrangedMachineLabel, registrations))
 }
 
 internal fun pairedArrivalReturnedDetail(

@@ -2076,6 +2076,30 @@ internal fun RegistrationApp() {
 
     fun auditCategoryFor(machineId: MachineId): AuditLogCategory = auditLogCategory(machineId)
 
+    /**
+     * The waiting position, as the home screen numbers it (previews of the other machine of a
+     * pair included), that holds [registrationKeys] on [machineId] in [state], such as B3; null
+     * when they are not in exactly one waiting position.
+     */
+    fun waitingPositionLabel(state: QueueEngineState, machineId: MachineId, registrationKeys: Set<Int>): String? {
+        val queue = state.queue(machineId.name) ?: return null
+        val policy = currentQueueEnginePolicy()
+        val shown = if (queueRuleSettings.pairedMachine(machineId) != null) {
+            PairedMachineForecast.displayQueue(
+                state = state,
+                policy = policy,
+                machineId = machineId.name,
+                forecast = PairedMachineForecast.displayForecast(state, policy, pairedForecastDurations(), System.currentTimeMillis())
+            ).first
+        } else {
+            queue
+        }
+        val indices = shown.waitingProjection().positions.mapIndexedNotNull { index, position ->
+            index.takeIf { position.registrations.any { it.key in registrationKeys } }
+        }
+        return indices.singleOrNull()?.let { "${machineId.name}${it + 1}" }
+    }
+
     fun appendQueueAuditLog(
         machineId: MachineId,
         beforeQueue: MachineQueue,
@@ -2086,8 +2110,36 @@ internal fun RegistrationApp() {
         source: AuditLogSource = AuditLogSource.ON_SITE_TERMINAL,
         classifyAvailabilityOutcomes: Boolean = false,
         semanticAction: QueueAction? = null,
-        detailNote: String? = null
+        detailNote: String? = null,
+        /** The registration whose own player asked for this from a phone or a computer. */
+        actorKey: Int? = null
     ): List<AuditLogEntry> {
+        val notices = queueChangeNotices(
+            before = beforeQueue,
+            after = afterQueue,
+            context = PlayerNoticeContext(
+                machineId = machineId.name,
+                machineLabel = configuredMachineName(machineId),
+                source = source,
+                action = semanticAction,
+                eventType = publicEventTypeOverride,
+                actorKey = actorKey,
+                positionBefore = { key ->
+                    waitingPositionLabel(
+                        currentQueueEngineState().replace(machineId.name, beforeQueue),
+                        machineId,
+                        setOf(key)
+                    )
+                },
+                positionAfter = { key ->
+                    waitingPositionLabel(
+                        currentQueueEngineState().replace(machineId.name, afterQueue),
+                        machineId,
+                        setOf(key)
+                    )
+                }
+            )
+        )
         val entries = createQueueAuditLogs(
             category = auditCategoryFor(machineId),
             machineLabel = configuredMachineName(machineId),
@@ -2101,7 +2153,7 @@ internal fun RegistrationApp() {
             semanticAction = semanticAction
         ).map { entry ->
             if (detailNote == null) entry else entry.copy(detail = entry.detail.trimEnd() + detailNote)
-        }
+        }.withPlayerNotices(notices)
         val contactRegistrations = beforeQueue.allRegistrations + afterQueue.allRegistrations
         entries.asReversed().forEach { entry ->
             appendAuditLog(
@@ -2168,7 +2220,8 @@ internal fun RegistrationApp() {
                 sourceMachineLabel = configuredMachineName(partnerId),
                 destinationMachineLabel = configuredMachineName(destinationId),
                 registrations = arrived,
-                source = source
+                source = source,
+                playing = afterQueues[destinationId.name]?.playing.orEmpty()
             )?.let(::appendAuditLog)
         }
         // Registrations that did not show up after the system arranged them to the other
@@ -2721,6 +2774,12 @@ internal fun RegistrationApp() {
                 source = source,
                 publicEventType = PublicQueueEventType.MACHINE_STOPPED,
                 affectedRegistrationKeys = registrations.map { it.key }
+            ).copy(
+                playerNotices = machineStoppedNotices(
+                    machineLabel = configuredMachineName(machineId),
+                    reason = machineStopReasonLabel(stoppedStatus.stopReason, stoppedStatus.stopReasonDetail),
+                    registrations = registrations
+                )
             )
         )
         if (queueUndoAction?.machineId == machineId) queueUndoAction = null
@@ -2799,6 +2858,11 @@ internal fun RegistrationApp() {
                 source = source,
                 publicEventType = PublicQueueEventType.MACHINE_RESTORED,
                 affectedRegistrationKeys = restoredQueue.allRegistrations.map { it.key }
+            ).copy(
+                playerNotices = machineRestoredNotices(
+                    configuredMachineName(machineId),
+                    restoredQueue.allRegistrations
+                )
             )
         )
         showHomeOperationFeedback(
@@ -2807,30 +2871,6 @@ internal fun RegistrationApp() {
             contextLabel = configuredMachineName(machineId),
             machineId = machineId
         )
-    }
-
-    /**
-     * The waiting position, as the home screen numbers it (previews of the other machine of a
-     * pair included), that holds [registrationKeys] on [machineId] in [state], such as B3; null
-     * when they are not in exactly one waiting position.
-     */
-    fun waitingPositionLabel(state: QueueEngineState, machineId: MachineId, registrationKeys: Set<Int>): String? {
-        val queue = state.queue(machineId.name) ?: return null
-        val policy = currentQueueEnginePolicy()
-        val shown = if (queueRuleSettings.pairedMachine(machineId) != null) {
-            PairedMachineForecast.displayQueue(
-                state = state,
-                policy = policy,
-                machineId = machineId.name,
-                forecast = PairedMachineForecast.displayForecast(state, policy, pairedForecastDurations(), System.currentTimeMillis())
-            ).first
-        } else {
-            queue
-        }
-        val indices = shown.waitingProjection().positions.mapIndexedNotNull { index, position ->
-            index.takeIf { position.registrations.any { it.key in registrationKeys } }
-        }
-        return indices.singleOrNull()?.let { "${machineId.name}${it + 1}" }
     }
 
     fun transferRegistrations(request: MachineTransferRequest): Boolean {
@@ -3224,6 +3264,8 @@ internal fun RegistrationApp() {
                 },
                 publicEventType = PublicQueueEventType.REGISTRATION_CLOSED,
                 affectedRegistrationKeys = removedRegistrationKeys
+            ).copy(
+                playerNotices = registrationClosedNotices(removedRegistrations, automaticBusinessHours)
             ).withAffectedPlayerContacts(removedRegistrations, playerProfiles)
         )
         showHomeOperationFeedback(
@@ -3360,7 +3402,7 @@ internal fun RegistrationApp() {
                 },
                 source = if (automatic) AuditLogSource.SYSTEM_AUTOMATIC else AuditLogSource.ON_SITE_TERMINAL,
                 publicEventType = PublicQueueEventType.QUEUE_RESET
-            )
+            ).copy(playerNotices = listOf(newQueueNotice()))
         )
         showHomeOperationFeedback(
             title = "已开始新的队列",
@@ -5627,6 +5669,15 @@ internal fun RegistrationApp() {
                                             }
                                         }
                                         commitPairedCommandEffects(beforeQueues, result.state, result.changedMachineIds, command.auditLogSource)
+                                        // Its player asked for this and is told by the client it was asked on.
+                                        val actorKey = command.registrationId?.takeIf {
+                                            command.source != RemoteQueueOperationSource.MANAGEMENT_APP
+                                        }?.let { registrationId ->
+                                            beforeQueues.values.asSequence()
+                                                .flatMap { it.allRegistrations.asSequence() }
+                                                .firstOrNull { publicRegistrationId(queueId, it.key) == registrationId }
+                                                ?.key
+                                        }
                                         nextKey = maxOf(
                                             nextKey,
                                             result.state.nextRegistrationKey
@@ -5666,7 +5717,8 @@ internal fun RegistrationApp() {
                                                     destinationMachineCapacity = queueRuleSettings
                                                         .machineConfiguration(destinationMachineId)
                                                         .capacity,
-                                                    source = command.auditLogSource
+                                                    source = command.auditLogSource,
+                                                    actorKey = actorKey
                                                 )?.let(::appendAuditLog)
                                             }
                                         } else {
@@ -5690,7 +5742,8 @@ internal fun RegistrationApp() {
                                                          RemoteQueueOperation.DEFER_ONE_ROUND,
                                                          RemoteQueueOperation.TEMPORARILY_LEAVE
                                                      ),
-                                                     semanticAction = result.action
+                                                     semanticAction = result.action,
+                                                     actorKey = actorKey
                                                  )
                                             }
                                         }
