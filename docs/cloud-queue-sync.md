@@ -377,7 +377,13 @@ Content-Type: application/json; charset=utf-8
 
 `settings` 的字段：`format`（`1`）、`queue_rules`（`allow_defer_one_round`、`allow_temporary_leave`、`allow_online_registration`）、`show_common_play_preview`、`onebot_sync_enabled`、`machine_groups`、`default_machine_group_id`、`machines`、`paired_machine_queue_settings` 和 `size_level`（`0` 至 `50`）。机台、分组和一对机台的格式和校验与管理端的 `terminal-settings` 命令相同；字段必须正好是这些。`format` 不同时返回 `400` `UNSUPPORTED_SETTINGS`。
 
-`PUT` 的请求体是 `expected_revision`（要替换的那一份的编号，还没有时为 `0`）和 `settings`。内容与已保存的相同时不产生新编号；编号不符时不保存，返回 `409` `SETTINGS_CHANGED` 和当前的 `kept`。
+`PUT` 的请求体是 `expected_revision`（要替换的那一份的编号，还没有时为 `0`）、`settings` 和 `confirmed`（布尔值：现场的人确认过丢弃服务端的设置）。内容与已保存的相同时不产生新编号。以下情况不保存，返回 `409` 和当前的 `kept`：
+
+- `NOT_SYNCING_TERMINAL`：`X-Device-ID` 不是当前正式队列所属的终端，或当前是测试数据。
+- `SETTINGS_CHANGED`：编号不符，别处改过。
+- `SETTINGS_UNREADABLE`：已保存的设置无法读取，而 `confirmed` 不是 `true`。
+
+每次替换之前，被替换的那一份原样写入 `venue_synced_settings_history`（无法读取的也一样），在同一事务里，保留最近 50 份。
 
 ### 终端核对流程
 
