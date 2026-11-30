@@ -231,6 +231,8 @@ onBeforeUnmount(() => {})
 
 <style scoped>
 .profile-creation-shell { position: fixed; z-index: 10000; inset: 0; overflow-y: auto; overscroll-behavior: contain; background: #f5f5f7; color: #1d1d1f; }
+/* The colours MobileProfileSettings takes from its page, as in MobileRegistrationFlow.vue. */
+.profile-creation-shell { --mobile-card: #fff; --mobile-text: #1d1d1f; --mobile-secondary: #6e6e73; --mobile-separator: #d2d2d7; --mobile-blue: #007aff; --mobile-soft-blue: #eaf3ff; }
 .profile-creation-page { width: min(680px, 100%); min-height: 100%; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom)); }
 .profile-creation-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .profile-creation-brand { display: flex; align-items: center; gap: 11px; min-width: 0; }

@@ -55,6 +55,7 @@ legend { margin-bottom: 8px; padding: 0; color: var(--mobile-secondary); font-si
 .mobile-toggle:last-child { border-bottom: 0; }
 .mobile-toggle > span { color: var(--mobile-text); font-size: 13px; font-weight: 580; }
 .mobile-toggle > span strong, .mobile-toggle > span small { display: block; }
+.mobile-toggle > span strong { font-weight: 620; }
 .mobile-toggle > span small { max-width: 50em; margin-top: 2px; color: var(--mobile-secondary); font-size: 11px; font-weight: 400; line-height: 1.5; }
 .mobile-toggle input { width: 18px; height: 18px; flex: 0 0 auto; accent-color: var(--mobile-blue); }
 .mobile-toggle input:disabled { opacity: .45; }
