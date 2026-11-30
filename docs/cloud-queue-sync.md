@@ -1393,7 +1393,7 @@ Vary: Origin
 
 ### 创建绑定会话
 
-`POST /api/queue-terminal/player-bindings`，JSON 请求体为 `{"profile_id":"<资料 UUID>"}`
+`POST /api/queue-terminal/player-bindings`，JSON 请求体为 `{"profile_id":"<资料 UUID>"}`，可另带 `"check_in": true`（1.1.0，默认 `false`，不是布尔值时返回 `400`）：由待签到线上登记的“扫码签到”打开，完成绑定后同时为这份登记签到。
 
 现场终端为一份已有玩家资料创建一次性绑定会话，并把返回的 `binding_url` 显示为二维码。请求使用终端同步令牌和终端运行实例请求头，请求体中的其他字段被忽略。成功返回 `201`：
 
@@ -1450,7 +1450,7 @@ Vary: Origin
 }
 ```
 
-响应包含完整 QQ 和资料 UUID，持有令牌即可读取。
+响应包含完整 QQ 和资料 UUID，持有令牌即可读取。1.1.0 起另有 `check_in`，表示完成绑定后会同时签到。
 
 状态按以下顺序判断：
 
@@ -1474,7 +1474,9 @@ Vary: Origin
 - 把资料标记为已绑定，同时把 `terminal_editing_allowed` 设为 `false`、`visited_venues_public` 设为 `true`、`qq_visibility` 设为 `PUBLIC_WEBSITE`，不保留原值；`profile_revision` 和 `web_profile_revision` 各加 `1`。
 - 把绑定会话标记为已使用。再次提交返回 `409` 和 `PLAYER_BINDING_USED`。
 
-完成绑定不读取队列快照，不检查终端是否在线、与服务端同步是否开启或当前是否为测试数据；终端运行实例和测试数据只在创建绑定会话时检查。资料变更在终端下一次同步云端资料时到达现场终端。
+会话带 `check_in`（1.1.0）时，服务端在同一事务中为这份资料的待签到线上登记创建一条 `CHECK_IN` 命令，与 `POST /api/queue-mobile/on-site` 相同，响应另有 `check_in`，内容与该接口签到时的响应相同；不能创建时 `check_in` 中是 `error`，绑定仍然完成。这份资料没有待签到的线上登记时，响应不带 `check_in`。命令的结果只有这名玩家能读取。
+
+除此之外，完成绑定不读取队列快照，不检查终端是否在线、与服务端同步是否开启或当前是否为测试数据；终端运行实例和测试数据只在创建绑定会话时检查。资料变更在终端下一次同步云端资料时到达现场终端。
 
 ### 创建建档会话
 
@@ -3447,7 +3449,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 快照顶层字段 `on_site_code_supported: true` 表示终端会执行由二维码证明的签到（见下）；1.1.0 起的终端总是上传它。
 
-快照顶层字段 `online_check_in: {"minutes": 45, "skipped_turns": 1}` 说明终端执行的签到规则：`minutes`（`1`–`1440`）是签到时限，`skipped_turns`（`0`–`3`）是未签到的登记轮到时可以轮空几次，之后再轮到就移除。1.1.0 起的终端总是上传它；没有时服务端按 1.1.0 以前的终端补为 `{"minutes": 30, "skipped_turns": 0}`。公开快照和玩家账户的每份登记（`online_check_in`）都带有它，网页端和移动端的说明、提醒和截止时刻据此显示，因此连接旧版终端时仍显示 30 分钟。查询线上登记的 `existing_registration` 另带 `temporary_away_skipped_turns`。
+快照顶层字段 `online_check_in: {"minutes": 45, "skipped_turns": 1, "scan": true}` 说明终端执行的签到规则：`minutes`（`1`–`1440`）是签到时限，`skipped_turns`（`0`–`3`）是未签到的登记轮到时可以轮空几次，之后再轮到就移除；`scan` 表示由玩家扫码签到，终端只在连不上服务端时保留“已到场”（默认 `false`，各端的签到说明据此只写扫码）。1.1.0 起的终端总是上传它；没有时服务端按 1.1.0 以前的终端补为 `{"minutes": 30, "skipped_turns": 0, "scan": false}`。公开快照和玩家账户的每份登记（`online_check_in`）都带有它，网页端和移动端的说明、提醒和截止时刻据此显示，因此连接旧版终端时仍显示 30 分钟。查询线上登记的 `existing_registration` 另带 `temporary_away_skipped_turns`。
 
 `POST /api/queue-mobile/on-site`
 
