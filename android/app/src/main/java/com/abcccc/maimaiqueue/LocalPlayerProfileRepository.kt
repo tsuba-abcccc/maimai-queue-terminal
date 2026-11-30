@@ -176,14 +176,24 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                     item.optString("qqVisibility"),
                     QqVisibility.TERMINAL_ONLY
                 ),
-                notificationPreferences = QueueNotificationPreferences(
-                    enabled = item.optBoolean("notificationEnabled", true),
-                    queueChanges = item.optBoolean("notifyQueueChanges", true),
-                    playingPosition = item.optBoolean("notifyPlayingPosition", false),
-                    onlineCheckIn = item.optBoolean("notifyOnlineCheckIn", true),
-                    absence = item.optBoolean("notifyAbsence", true),
-                    machineStatus = item.optBoolean("notifyMachineStatus", false)
-                ),
+                notificationPreferences = if (item.has("notifyTurn")) {
+                    QueueNotificationPreferences(
+                        enabled = item.optBoolean("notificationEnabled", true),
+                        turn = item.optBoolean("notifyTurn", true),
+                        checkIn = item.optBoolean("notifyCheckIn", true),
+                        registration = item.optBoolean("notifyRegistration", true),
+                        venue = item.optBoolean("notifyVenue", true)
+                    )
+                } else {
+                    QueueNotificationPreferences.fromOlder(
+                        enabled = item.optBoolean("notificationEnabled", true),
+                        queueChanges = item.optBoolean("notifyQueueChanges", true),
+                        playingPosition = item.optBoolean("notifyPlayingPosition", false),
+                        onlineCheckIn = item.optBoolean("notifyOnlineCheckIn", true),
+                        absence = item.optBoolean("notifyAbsence", true),
+                        machineStatus = item.optBoolean("notifyMachineStatus", false)
+                    )
+                },
                 webAccountBound = item.optBoolean("webAccountBound", false),
                 terminalEditingAllowed = item.optBoolean("terminalEditingAllowed", true),
                 visitedVenuesPublic = item.optBoolean("visitedVenuesPublic", true),
@@ -233,11 +243,16 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                     )
                     put("qqVisibility", profile.qqVisibility.name)
                     put("notificationEnabled", profile.notificationPreferences.enabled)
-                    put("notifyQueueChanges", profile.notificationPreferences.queueChanges)
-                    put("notifyPlayingPosition", profile.notificationPreferences.playingPosition)
-                    put("notifyOnlineCheckIn", profile.notificationPreferences.onlineCheckIn)
-                    put("notifyAbsence", profile.notificationPreferences.absence)
-                    put("notifyMachineStatus", profile.notificationPreferences.machineStatus)
+                    put("notifyTurn", profile.notificationPreferences.turn)
+                    put("notifyCheckIn", profile.notificationPreferences.checkIn)
+                    put("notifyRegistration", profile.notificationPreferences.registration)
+                    put("notifyVenue", profile.notificationPreferences.venue)
+                    // The same in the switches of 1.1.0 and before, for going back to one.
+                    put("notifyQueueChanges", profile.notificationPreferences.registration)
+                    put("notifyPlayingPosition", profile.notificationPreferences.turn)
+                    put("notifyOnlineCheckIn", profile.notificationPreferences.checkIn)
+                    put("notifyAbsence", profile.notificationPreferences.registration)
+                    put("notifyMachineStatus", profile.notificationPreferences.venue)
                     put("webAccountBound", profile.webAccountBound)
                     put("terminalEditingAllowed", profile.terminalEditingAllowed)
                     put("visitedVenuesPublic", profile.visitedVenuesPublic)

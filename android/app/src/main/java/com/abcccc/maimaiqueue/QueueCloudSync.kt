@@ -1228,14 +1228,7 @@ private fun parseSyncedPlayerProfile(source: JSONObject?): PlayerProfile? {
             qqVisibility = QqVisibility.valueOf(
                 source.optString("qq_visibility", QqVisibility.TERMINAL_ONLY.name)
             ),
-            notificationPreferences = QueueNotificationPreferences(
-                enabled = source.optBoolean("notification_enabled", true),
-                queueChanges = source.optBoolean("notify_queue_changes", true),
-                playingPosition = source.optBoolean("notify_playing_position", false),
-                onlineCheckIn = source.optBoolean("notify_online_check_in", true),
-                absence = source.optBoolean("notify_absence", true),
-                machineStatus = source.optBoolean("notify_machine_status", false)
-            ),
+            notificationPreferences = readNotificationPreferences(source),
             webAccountBound = source.optBoolean("web_account_bound", false),
             terminalEditingAllowed = source.optBoolean("terminal_editing_allowed", true),
             visitedVenuesPublic = source.optBoolean("visited_venues_public", true),
@@ -1353,14 +1346,7 @@ private fun parsePlayerProfileUpdate(command: JSONObject?): PlayerProfileUpdateC
             qqVisibility = QqVisibility.valueOf(
                 payload.optString("qq_visibility", QqVisibility.TERMINAL_ONLY.name)
             ),
-            notificationPreferences = QueueNotificationPreferences(
-                enabled = payload.optBoolean("notification_enabled", true),
-                queueChanges = payload.optBoolean("notify_queue_changes", true),
-                playingPosition = payload.optBoolean("notify_playing_position", false),
-                onlineCheckIn = payload.optBoolean("notify_online_check_in", true),
-                absence = payload.optBoolean("notify_absence", true),
-                machineStatus = payload.optBoolean("notify_machine_status", false)
-            ),
+            notificationPreferences = readNotificationPreferences(payload),
             terminalEditingAllowed = if (payload.has("terminal_editing_allowed")) {
                 payload.getBoolean("terminal_editing_allowed")
             } else {
@@ -2013,14 +1999,46 @@ private fun parseMobileDeviceRegistration(
 }
 
 private fun parseNotificationPreferences(source: JSONObject): QueueNotificationPreferences =
-    QueueNotificationPreferences(
-        enabled = source.getBoolean("notification_enabled"),
-        queueChanges = source.getBoolean("notify_queue_changes"),
-        playingPosition = source.getBoolean("notify_playing_position"),
-        onlineCheckIn = source.getBoolean("notify_online_check_in"),
-        absence = source.getBoolean("notify_absence"),
-        machineStatus = source.getBoolean("notify_machine_status")
-    )
+    if (source.has("notify_turn")) {
+        QueueNotificationPreferences(
+            enabled = source.getBoolean("notification_enabled"),
+            turn = source.getBoolean("notify_turn"),
+            checkIn = source.getBoolean("notify_check_in"),
+            registration = source.getBoolean("notify_registration"),
+            venue = source.getBoolean("notify_venue")
+        )
+    } else {
+        // Servers up to 1.1.0.
+        QueueNotificationPreferences.fromOlder(
+            enabled = source.getBoolean("notification_enabled"),
+            queueChanges = source.getBoolean("notify_queue_changes"),
+            playingPosition = source.getBoolean("notify_playing_position"),
+            onlineCheckIn = source.getBoolean("notify_online_check_in"),
+            absence = source.getBoolean("notify_absence"),
+            machineStatus = source.getBoolean("notify_machine_status")
+        )
+    }
+
+/** The same where a field may be missing: what was never said is as it was by default. */
+private fun readNotificationPreferences(source: JSONObject): QueueNotificationPreferences =
+    if (source.has("notify_turn")) {
+        QueueNotificationPreferences(
+            enabled = source.optBoolean("notification_enabled", true),
+            turn = source.optBoolean("notify_turn", true),
+            checkIn = source.optBoolean("notify_check_in", true),
+            registration = source.optBoolean("notify_registration", true),
+            venue = source.optBoolean("notify_venue", true)
+        )
+    } else {
+        QueueNotificationPreferences.fromOlder(
+            enabled = source.optBoolean("notification_enabled", true),
+            queueChanges = source.optBoolean("notify_queue_changes", true),
+            playingPosition = source.optBoolean("notify_playing_position", false),
+            onlineCheckIn = source.optBoolean("notify_online_check_in", true),
+            absence = source.optBoolean("notify_absence", true),
+            machineStatus = source.optBoolean("notify_machine_status", false)
+        )
+    }
 
 private fun JSONObject.optionalNonBlankString(name: String): String? =
     if (!has(name) || isNull(name)) null else optString(name).trim().takeIf { it.isNotEmpty() }
@@ -2464,23 +2482,16 @@ internal fun buildQueueSyncSnapshot(
                         }
                         put("qq_visibility", profile.qqVisibility.name)
                         put("notification_enabled", profile.notificationPreferences.enabled)
-                        put(
-                            "notify_queue_changes",
-                            profile.notificationPreferences.queueChanges
-                        )
-                        put(
-                            "notify_playing_position",
-                            profile.notificationPreferences.playingPosition
-                        )
-                        put(
-                            "notify_online_check_in",
-                            profile.notificationPreferences.onlineCheckIn
-                        )
-                        put("notify_absence", profile.notificationPreferences.absence)
-                        put(
-                            "notify_machine_status",
-                            profile.notificationPreferences.machineStatus
-                        )
+                        put("notify_turn", profile.notificationPreferences.turn)
+                        put("notify_check_in", profile.notificationPreferences.checkIn)
+                        put("notify_registration", profile.notificationPreferences.registration)
+                        put("notify_venue", profile.notificationPreferences.venue)
+                        // The same in the five switches servers up to 1.1.0 and the Bot know.
+                        put("notify_queue_changes", profile.notificationPreferences.registration)
+                        put("notify_playing_position", profile.notificationPreferences.turn)
+                        put("notify_online_check_in", profile.notificationPreferences.checkIn)
+                        put("notify_absence", profile.notificationPreferences.registration)
+                        put("notify_machine_status", profile.notificationPreferences.venue)
                         if (schemaVersion >= 8) {
                             put("web_account_bound", profile.webAccountBound)
                             put("terminal_editing_allowed", profile.terminalEditingAllowed)

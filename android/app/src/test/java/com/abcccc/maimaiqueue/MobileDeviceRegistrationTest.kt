@@ -202,7 +202,7 @@ class MobileDeviceRegistrationTest {
                     qqNumber = "12345678",
                     qqVisibility = QqVisibility.PUBLIC_WEBSITE,
                     notificationPreferences = QueueNotificationPreferences(
-                        playingPosition = true
+                        turn = false
                     ),
                     setupVersion = CURRENT_PLAYER_PROFILE_SETUP_VERSION
                 )
@@ -216,7 +216,7 @@ class MobileDeviceRegistrationTest {
             .profileToPersist!!
         assertTrue(updated.hasCompleteRequiredDetails)
         assertEquals(QqVisibility.PUBLIC_WEBSITE, updated.qqVisibility)
-        assertTrue(updated.notificationPreferences.playingPosition)
+        assertFalse(updated.notificationPreferences.turn)
     }
 
     @Test
@@ -277,7 +277,7 @@ class MobileDeviceRegistrationTest {
                 qqNumber = "12345678",
                 qqVisibility = QqVisibility.PUBLIC_WEBSITE,
                 notificationPreferences = QueueNotificationPreferences(
-                    playingPosition = true
+                    turn = false
                 ),
                 setupVersion = CURRENT_PLAYER_PROFILE_SETUP_VERSION
             )

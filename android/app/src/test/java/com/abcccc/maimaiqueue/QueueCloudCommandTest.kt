@@ -82,6 +82,35 @@ class QueueCloudCommandTest {
     }
 
     @Test
+    fun theFourKindsOfNotificationComeFromTheServerOrOutOfTheOlderSwitches() {
+        fun preferences(fields: String) = parsePlayerProfileSyncPayload(
+            """
+            {"profiles": [{
+              "profile_id": "00000000-0000-0000-0000-000000000902", "nickname": "北川",
+              "gender": "UNDISCLOSED", "default_preference": "OPEN_TO_JOIN", "qq_number": null,
+              "usage_count": 0, "last_used_at": null, "qq_visibility": "TERMINAL_ONLY",
+              "notification_enabled": true, "notify_queue_changes": true, "notify_playing_position": false,
+              "notify_online_check_in": true, "notify_absence": false, "notify_machine_status": false,
+              $fields
+              "setup_version": 1, "profile_revision": 1, "created_at": 100, "updated_at": 100
+            }], "profile_aliases": {}, "bot_qq": null}
+            """.trimIndent()
+        ).profiles.single().notificationPreferences
+
+        assertEquals(
+            QueueNotificationPreferences(turn = false, registration = true, venue = false),
+            preferences("")
+        )
+        assertEquals(
+            QueueNotificationPreferences(turn = true, checkIn = false, registration = false, venue = true),
+            preferences(
+                "\"notify_turn\": true, \"notify_check_in\": false, " +
+                    "\"notify_registration\": false, \"notify_venue\": true,"
+            )
+        )
+    }
+
+    @Test
     fun terminalCommandResponseParsesProfileAndQueueOperations() {
         val parsed = parseRemoteTerminalCommands(
             """

@@ -26,14 +26,43 @@ enum class QqVisibility {
     PUBLIC_WEBSITE
 }
 
+/** Which of the four kinds of 排队通知 a player is told of (PlayerNoticeCategory). */
 data class QueueNotificationPreferences(
     val enabled: Boolean = true,
-    val queueChanges: Boolean = true,
-    val playingPosition: Boolean = false,
-    val onlineCheckIn: Boolean = true,
-    val absence: Boolean = true,
-    val machineStatus: Boolean = false
-)
+    val turn: Boolean = true,
+    val checkIn: Boolean = true,
+    val registration: Boolean = true,
+    val venue: Boolean = true
+) {
+    companion object {
+        /**
+         * Out of the five switches of 1.1.0 and before, as the server reads them too
+         * (notice_settings): all four kinds where nobody ever changed them, otherwise what the
+         * player chose; 登记变动 is on when either of the two it took the place of was.
+         */
+        fun fromOlder(
+            enabled: Boolean,
+            queueChanges: Boolean,
+            playingPosition: Boolean,
+            onlineCheckIn: Boolean,
+            absence: Boolean,
+            machineStatus: Boolean
+        ): QueueNotificationPreferences {
+            val unchanged = queueChanges && !playingPosition && onlineCheckIn && absence && !machineStatus
+            return if (unchanged) {
+                QueueNotificationPreferences(enabled = enabled)
+            } else {
+                QueueNotificationPreferences(
+                    enabled = enabled,
+                    turn = playingPosition,
+                    checkIn = onlineCheckIn,
+                    registration = queueChanges || absence,
+                    venue = machineStatus
+                )
+            }
+        }
+    }
+}
 
 const val CURRENT_PLAYER_PROFILE_SETUP_VERSION = 1
 

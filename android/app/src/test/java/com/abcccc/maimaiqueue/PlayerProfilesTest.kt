@@ -60,15 +60,32 @@ class PlayerProfilesTest {
     }
 
     @Test
-    fun notificationDefaultsEnableOnlyTheRequestedCategories() {
+    fun allFourKindsOfNotificationAreOnByDefault() {
         val preferences = QueueNotificationPreferences()
 
         assertTrue(preferences.enabled)
-        assertTrue(preferences.queueChanges)
-        assertFalse(preferences.playingPosition)
-        assertTrue(preferences.onlineCheckIn)
-        assertTrue(preferences.absence)
-        assertFalse(preferences.machineStatus)
+        assertTrue(preferences.turn)
+        assertTrue(preferences.checkIn)
+        assertTrue(preferences.registration)
+        assertTrue(preferences.venue)
+    }
+
+    @Test
+    fun theOlderSwitchesAreReadAsThePlayerChoseThem() {
+        fun older(queue: Boolean, playing: Boolean, checkIn: Boolean, absence: Boolean, machine: Boolean) =
+            QueueNotificationPreferences.fromOlder(true, queue, playing, checkIn, absence, machine)
+
+        assertEquals("nobody ever changed them", QueueNotificationPreferences(), older(true, false, true, true, false))
+        assertEquals(
+            "one of the two that became one",
+            QueueNotificationPreferences(turn = false, registration = true, venue = false),
+            older(false, false, true, true, false)
+        )
+        assertEquals(
+            QueueNotificationPreferences(checkIn = false, registration = false, venue = false),
+            older(false, true, false, false, false)
+        )
+        assertFalse(QueueNotificationPreferences.fromOlder(false, true, false, true, true, false).enabled)
     }
 
     @Test

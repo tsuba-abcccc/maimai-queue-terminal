@@ -7127,7 +7127,6 @@ internal fun RegistrationApp() {
                             }?.webAccountBound != true,
                             qqVisibility = profileQqVisibilityDraft,
                             notificationPreferences = profileNotificationDraft,
-                            botQqNumber = botQqNumber,
                             editingExisting = editingPlayerProfileId != null,
                             saving = playerProfileWriteInProgress,
                             onNicknameChange = {
@@ -18030,7 +18029,6 @@ private fun PlayerProfileEditorScreen(
     qqEditable: Boolean,
     qqVisibility: QqVisibility,
     notificationPreferences: QueueNotificationPreferences,
-    botQqNumber: String?,
     editingExisting: Boolean,
     saving: Boolean,
     onNicknameChange: (String) -> Unit,
@@ -18178,11 +18176,7 @@ private fun PlayerProfileEditorScreen(
         } else {
             "使用这份资料创建登记时，默认采用这里的选择。"
         }
-        ProfileSetupStep.NOTIFICATIONS -> if (botQqNumber != null) {
-            "排队通知由 QQ Bot 以私信发送。需要添加 QQ Bot（$botQqNumber）为好友，才能接收主动私信通知。"
-        } else {
-            "排队通知由 QQ Bot 以私信发送。需要添加现场 QQ Bot 为好友，才能接收主动私信通知；QQ Bot 的 QQ 号会在与服务端同步后显示。"
-        }
+        ProfileSetupStep.NOTIFICATIONS -> "排队通知显示在移动端上；QQ Bot 恢复后，也会以私信发送。"
         ProfileSetupStep.SUMMARY -> if (editingExisting) {
             "点击左侧各项的“修改”进行更改。已经创建的登记不会因此改变游玩偏好。"
         } else {
@@ -18393,7 +18387,7 @@ private fun FlowFieldHelp(text: String, isError: Boolean) {
     )
 }
 
-/** The master switch, then the five kinds of queue notification, one per row. */
+/** The master switch, then the four kinds of queue notification, one per row. */
 @Composable
 private fun ProfileNotificationSettings(
     notificationPreferences: QueueNotificationPreferences,
@@ -18402,7 +18396,7 @@ private fun ProfileNotificationSettings(
     FlowListGroup {
         ProfileNotificationToggle(
             title = "接收排队通知",
-            description = "关闭后，QQ Bot 不会向这名玩家发送下列通知。",
+            description = "关闭后，不会向这名玩家发送下列通知。",
             checked = notificationPreferences.enabled,
             onCheckedChange = { enabled ->
                 onNotificationPreferencesChange(notificationPreferences.copy(enabled = enabled))
@@ -18412,45 +18406,38 @@ private fun ProfileNotificationSettings(
     Spacer(Modifier.height(QueueSpacing.M))
     val enabled = notificationPreferences.enabled
     FlowListGroup {
-        ProfileNotificationToggle(
-            title = "队列状态变化",
-            description = "加入、退出排队、转至其他机台、等待顺序和本次游玩偏好变化。",
-            checked = notificationPreferences.queueChanges,
-            enabled = enabled,
-            onCheckedChange = { onNotificationPreferencesChange(notificationPreferences.copy(queueChanges = it)) }
-        )
-        ProfileNotificationToggle(
-            title = "线上登记与签到",
-            description = "线上登记创建、签到，以及未签到时轮空和自动移除的结果。",
-            checked = notificationPreferences.onlineCheckIn,
-            enabled = enabled,
-            divider = true,
-            onCheckedChange = { onNotificationPreferencesChange(notificationPreferences.copy(onlineCheckIn = it)) }
-        )
-        ProfileNotificationToggle(
-            title = "暂缓一次、暂时离开和未到场",
-            description = "相关个人状态及系统处理结果。",
-            checked = notificationPreferences.absence,
-            enabled = enabled,
-            divider = true,
-            onCheckedChange = { onNotificationPreferencesChange(notificationPreferences.copy(absence = it)) }
-        )
-        ProfileNotificationToggle(
-            title = "游玩位置变化",
-            description = "进入、离开游玩位置及正常轮换。",
-            checked = notificationPreferences.playingPosition,
-            enabled = enabled,
-            divider = true,
-            onCheckedChange = { onNotificationPreferencesChange(notificationPreferences.copy(playingPosition = it)) }
-        )
-        ProfileNotificationToggle(
-            title = "机台及营业状态",
-            description = "所在机台停止使用、恢复正常使用，以及登记排队开启和关闭。",
-            checked = notificationPreferences.machineStatus,
-            enabled = enabled,
-            divider = true,
-            onCheckedChange = { onNotificationPreferencesChange(notificationPreferences.copy(machineStatus = it)) }
-        )
+        QueueNotificationKind.entries.forEachIndexed { index, kind ->
+            ProfileNotificationToggle(
+                title = kind.title,
+                description = kind.description,
+                checked = kind.isOn(notificationPreferences),
+                enabled = enabled,
+                divider = index > 0,
+                onCheckedChange = { onNotificationPreferencesChange(kind.set(notificationPreferences, it)) }
+            )
+        }
+    }
+}
+
+/** The four kinds, in the order of the switches on every client. */
+internal enum class QueueNotificationKind(val title: String, val description: String) {
+    TURN("轮到游玩", "即将轮到、进入游玩位置和撤回至等待顺序。"),
+    CHECK_IN("线上登记签到", "签到时限将到，以及未签到时轮空和自动移除。"),
+    REGISTRATION("登记变动", "未到场、移除、转至其他机台、延后的结果，以及现场对这份登记的其他更改。"),
+    VENUE("机台和登记排队", "所在机台停止、恢复使用，以及登记排队关闭。");
+
+    fun isOn(preferences: QueueNotificationPreferences): Boolean = when (this) {
+        TURN -> preferences.turn
+        CHECK_IN -> preferences.checkIn
+        REGISTRATION -> preferences.registration
+        VENUE -> preferences.venue
+    }
+
+    fun set(preferences: QueueNotificationPreferences, on: Boolean): QueueNotificationPreferences = when (this) {
+        TURN -> preferences.copy(turn = on)
+        CHECK_IN -> preferences.copy(checkIn = on)
+        REGISTRATION -> preferences.copy(registration = on)
+        VENUE -> preferences.copy(venue = on)
     }
 }
 
@@ -18468,13 +18455,7 @@ private fun qqVisibilityLabel(visibility: QqVisibility): String = when (visibili
 /** The notification line on the profile summary, in the order of the switches. */
 internal fun queueNotificationSummary(preferences: QueueNotificationPreferences): String {
     if (!preferences.enabled) return "已关闭"
-    val kinds = listOfNotNull(
-        "队列状态变化".takeIf { preferences.queueChanges },
-        "线上登记与签到".takeIf { preferences.onlineCheckIn },
-        "暂缓一次、暂时离开和未到场".takeIf { preferences.absence },
-        "游玩位置变化".takeIf { preferences.playingPosition },
-        "机台及营业状态".takeIf { preferences.machineStatus }
-    )
+    val kinds = QueueNotificationKind.entries.filter { it.isOn(preferences) }.map { it.title }
     return if (kinds.isEmpty()) "已开启，未选择任何通知内容" else "已开启：${kinds.joinToString("；")}"
 }
 

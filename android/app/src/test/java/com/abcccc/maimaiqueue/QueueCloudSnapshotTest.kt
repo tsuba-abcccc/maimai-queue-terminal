@@ -837,6 +837,44 @@ class QueueCloudSnapshotTest {
     }
 
     @Test
+    fun whatAPlayerIsToldTravelsWithTheEventForTheirRegistration() {
+        val state = state(machineA = MachineQueue(waiting = listOf(
+            Registration(key = 8, displayId = "北川", preference = PlayPreference.SOLO, createdAtMillis = 100L)
+        )))
+        val log = createAuditLogEntry(
+            category = AuditLogCategory.MACHINE_A,
+            title = "机台 A 已停止使用",
+            detail = "原因：机台断网。",
+            timestampMillis = 900L,
+            publicEventType = PublicQueueEventType.MACHINE_STOPPED,
+            affectedRegistrationKeys = setOf(8)
+        ).copy(
+            queueId = queueId,
+            playerNotices = listOf(
+                PlayerNotice(8, PlayerNoticeKind.ORDER_CHANGED, "等待顺序已调整", "由位置 A1 移至位置 A2。", "已后移。"),
+                newQueueNotice()
+            )
+        )
+        val snapshot = buildPublicQueueSnapshot(
+            state, terminalId = "terminal-1", capturedAtMillis = 1_000L, auditLogs = listOf(log)
+        )
+        assertTrue(snapshot.getBoolean("player_notices_supported"))
+        val notices = snapshot.getJSONArray("recent_events").getJSONObject(0).getJSONArray("player_notices")
+        val first = notices.getJSONObject(0)
+        assertEquals(publicRegistrationId(queueId, 8), first.getString("registration_id"))
+        assertEquals("ORDER_CHANGED", first.getString("kind"))
+        assertEquals("REGISTRATION", first.getString("category"))
+        assertEquals("order", first.getString("topic"))
+        assertEquals("由位置 A1 移至位置 A2。", first.getString("text"))
+        assertEquals("已后移。", first.getString("later_text"))
+        assertFalse(first.getBoolean("quiet"))
+        val second = notices.getJSONObject(1)
+        assertTrue(second.isNull("registration_id"))
+        assertEquals("VENUE", second.getString("category"))
+        assertFalse(second.has("later_text"))
+    }
+
+    @Test
     fun syncSnapshotIncludesFullLibraryAndOnlyValidActiveQqBindings() {
         val qqProfileId = "00000000-0000-0000-0000-000000000910"
         val invalidQqProfileId = "00000000-0000-0000-0000-000000000911"
