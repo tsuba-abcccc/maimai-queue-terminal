@@ -125,6 +125,25 @@ NOTIFICATION_FIELDS = (
     "notify_absence",
     "notify_machine_status",
 )
+# The four kinds of 排队通知 from the version after 1.1.0 on (docs/plans/notifications-plan-2026-11.md)
+# and where a profile keeps them. The five older switches above stay for older clients; a profile
+# that has only those is read as notice_settings says.
+NOTICE_SETTING_FIELDS = {
+    "TURN": "notify_turn",
+    "CHECK_IN": "notify_check_in",
+    "REGISTRATION": "notify_registration",
+    "VENUE": "notify_venue",
+}
+OLDER_NOTICE_FIELDS = NOTIFICATION_FIELDS[1:]
+PLAYER_NOTICE_WORD_PATTERN = re.compile(r"[A-Za-z][A-Za-z_]*")
+# What a profile had when nobody had ever changed its notifications.
+OLDER_NOTICE_DEFAULTS = {
+    "notify_queue_changes": True,
+    "notify_playing_position": False,
+    "notify_online_check_in": True,
+    "notify_absence": True,
+    "notify_machine_status": False,
+}
 BOT_PROFILE_UPDATE_FIELDS = (
     "nickname",
     "gender",
@@ -406,6 +425,10 @@ REQUIRED_DATABASE_COLUMNS = {
         "paired_machine_queueing_introduced",
         "last_allows_passing",
         "passing_introduced",
+        "notify_turn",
+        "notify_check_in",
+        "notify_registration",
+        "notify_venue",
     },
     "player_account": {
         "account_id",
@@ -491,7 +514,8 @@ REQUIRED_DATABASE_COLUMNS = {
         "machine_stable_id",
         "machine_name",
     },
-    "queue_event_recipient": {"stored_at", "for_bot"},
+    "queue_event_recipient": {"stored_at", "for_bot", "for_app"},
+    "queue_event_notice": {"stored_at"},
     "mobile_registration_session": {"machine_stable_id"},
     "service_identity": {
         "bot_version",
@@ -1174,6 +1198,10 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
                 notify_online_check_in INTEGER NOT NULL DEFAULT 1,
                 notify_absence INTEGER NOT NULL DEFAULT 1,
                 notify_machine_status INTEGER NOT NULL DEFAULT 0,
+                notify_turn INTEGER,
+                notify_check_in INTEGER,
+                notify_registration INTEGER,
+                notify_venue INTEGER,
                 setup_version INTEGER NOT NULL DEFAULT 0,
                 profile_revision INTEGER NOT NULL DEFAULT 1,
                 created_at INTEGER NOT NULL,
@@ -1203,6 +1231,10 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             ("notify_online_check_in", "INTEGER NOT NULL DEFAULT 1"),
             ("notify_absence", "INTEGER NOT NULL DEFAULT 1"),
             ("notify_machine_status", "INTEGER NOT NULL DEFAULT 0"),
+            ("notify_turn", "INTEGER"),
+            ("notify_check_in", "INTEGER"),
+            ("notify_registration", "INTEGER"),
+            ("notify_venue", "INTEGER"),
             ("setup_version", "INTEGER NOT NULL DEFAULT 0"),
             ("profile_revision", "INTEGER NOT NULL DEFAULT 1"),
             ("public_player_id", "TEXT"),
@@ -1576,6 +1608,7 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
                 qq_number TEXT NOT NULL,
                 stored_at INTEGER NOT NULL,
                 for_bot INTEGER NOT NULL DEFAULT 1,
+                for_app INTEGER NOT NULL DEFAULT 1,
                 PRIMARY KEY(queue_id, event_id, registration_id)
             )
             """
@@ -1587,11 +1620,12 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             connection.execute(
                 "ALTER TABLE queue_event_recipient ADD COLUMN stored_at INTEGER"
             )
-        if "for_bot" not in event_recipient_columns:
-            connection.execute(
-                "ALTER TABLE queue_event_recipient "
-                "ADD COLUMN for_bot INTEGER NOT NULL DEFAULT 1"
-            )
+        for column_name in ("for_bot", "for_app"):
+            if column_name not in event_recipient_columns:
+                connection.execute(
+                    "ALTER TABLE queue_event_recipient "
+                    f"ADD COLUMN {column_name} INTEGER NOT NULL DEFAULT 1"
+                )
         connection.execute(
             "UPDATE queue_event_recipient SET stored_at = ? WHERE stored_at IS NULL",
             (int(time.time()),),
@@ -1606,6 +1640,41 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             """
             CREATE INDEX IF NOT EXISTS queue_event_recipient_retention
             ON queue_event_recipient(stored_at)
+            """
+        )
+        # What one player is told about one registration, in words of its own (player_notices
+        # of the events, terminals after 1.1.0).
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS queue_event_notice (
+                queue_id TEXT NOT NULL,
+                event_id TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                registration_id TEXT NOT NULL,
+                profile_id TEXT NOT NULL,
+                qq_number TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                category TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                title TEXT NOT NULL,
+                text TEXT NOT NULL,
+                later_text TEXT,
+                quiet INTEGER NOT NULL,
+                stored_at INTEGER NOT NULL,
+                PRIMARY KEY(queue_id, event_id, position, registration_id)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS queue_event_notice_profile
+            ON queue_event_notice(profile_id, queue_id, event_id)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS queue_event_notice_retention
+            ON queue_event_notice(stored_at)
             """
         )
         connection.execute(
@@ -2524,6 +2593,7 @@ def current_player_account_session(
                profile.notification_enabled, profile.notify_queue_changes,
                profile.notify_playing_position, profile.notify_online_check_in,
                profile.notify_absence, profile.notify_machine_status,
+               profile.notify_turn, profile.notify_check_in, profile.notify_registration, profile.notify_venue,
                profile.setup_version, profile.profile_revision,
                profile.web_account_bound, profile.terminal_editing_allowed,
                profile.visited_venues_public, profile.web_profile_revision,
@@ -2586,6 +2656,104 @@ def require_player_account_csrf(session: sqlite3.Row):
     return None
 
 
+def notice_settings_from_older(values: dict[str, bool]) -> dict[str, bool]:
+    """The four kinds out of the five older switches a player chose.
+
+    Two of the older ones became one kind: it is on when either was, so that nothing a player
+    asked for is lost.
+    """
+    return {
+        "notify_turn": bool(values["notify_playing_position"]),
+        "notify_check_in": bool(values["notify_online_check_in"]),
+        "notify_registration": bool(
+            values["notify_queue_changes"] or values["notify_absence"]
+        ),
+        "notify_venue": bool(values["notify_machine_status"]),
+    }
+
+
+def older_notice_settings(settings: dict[str, bool]) -> dict[str, bool]:
+    """The five older switches that say the same as the four kinds, for older clients."""
+    return {
+        "notify_queue_changes": settings["notify_registration"],
+        "notify_playing_position": settings["notify_turn"],
+        "notify_online_check_in": settings["notify_check_in"],
+        "notify_absence": settings["notify_registration"],
+        "notify_machine_status": settings["notify_venue"],
+    }
+
+
+def notice_settings(profile) -> dict[str, bool]:
+    """Which of the four kinds a profile is told of.
+
+    One that has only the older switches and never changed them is told of all four; otherwise
+    they are read as the player chose them (maintainer, 2026-11-30).
+    """
+    stored = {field: profile[field] for field in NOTICE_SETTING_FIELDS.values()}
+    if all(value is not None for value in stored.values()):
+        return {field: bool(value) for field, value in stored.items()}
+    older = {field: bool(profile[field]) for field in OLDER_NOTICE_FIELDS}
+    if older == OLDER_NOTICE_DEFAULTS:
+        return {field: True for field in NOTICE_SETTING_FIELDS.values()}
+    return notice_settings_from_older(older)
+
+
+def notice_settings_payload(profile) -> dict[str, bool]:
+    """The settings a client shows: the four kinds, and the older switches saying the same."""
+    settings = notice_settings(profile)
+    return {
+        "notification_enabled": bool(profile["notification_enabled"]),
+        **older_notice_settings(settings),
+        **settings,
+    }
+
+
+def changed_notice_settings(profile, requested: dict[str, Any]) -> dict[str, bool]:
+    """A profile's settings after [requested], from a client that knows the four kinds or not."""
+    settings = notice_settings(profile)
+    newer = {
+        field: requested[field]
+        for field in NOTICE_SETTING_FIELDS.values()
+        if field in requested
+    }
+    older = {field: requested[field] for field in OLDER_NOTICE_FIELDS if field in requested}
+    if newer:
+        settings = {**settings, **newer}
+    elif older:
+        settings = notice_settings_from_older({**older_notice_settings(settings), **older})
+    return {
+        "notification_enabled": bool(
+            requested.get("notification_enabled", profile["notification_enabled"])
+        ),
+        **older_notice_settings(settings),
+        **settings,
+    }
+
+
+def read_all_notice_settings(source: dict[str, Any]) -> dict[str, bool]:
+    """The settings of a profile being created: the four kinds, or an older client's five."""
+    enabled = read_boolean(source, "notification_enabled")
+    if any(field in source for field in NOTICE_SETTING_FIELDS.values()):
+        settings = {
+            field: read_boolean(source, field) for field in NOTICE_SETTING_FIELDS.values()
+        }
+    else:
+        older = {field: read_boolean(source, field) for field in OLDER_NOTICE_FIELDS}
+        settings = (
+            {field: True for field in NOTICE_SETTING_FIELDS.values()}
+            if older == OLDER_NOTICE_DEFAULTS
+            else notice_settings_from_older(older)
+        )
+    return {"notification_enabled": enabled, **older_notice_settings(settings), **settings}
+
+
+def notice_setting_fields_of(source: dict[str, Any]) -> set[str]:
+    """The fields read_all_notice_settings expects, as far as [source] knows the four kinds."""
+    if any(field in source for field in NOTICE_SETTING_FIELDS.values()):
+        return {"notification_enabled", *NOTICE_SETTING_FIELDS.values()}
+    return set(NOTIFICATION_FIELDS)
+
+
 def serialize_player_account(account: sqlite3.Row) -> dict[str, Any]:
     return {
         "account_id": account["account_id"],
@@ -2598,12 +2766,7 @@ def serialize_player_account(account: sqlite3.Row) -> dict[str, Any]:
             "gender": account["gender"],
             "default_preference": account["default_preference"],
             "qq_visibility": account["qq_visibility"],
-            "notification_enabled": bool(account["notification_enabled"]),
-            "notify_queue_changes": bool(account["notify_queue_changes"]),
-            "notify_playing_position": bool(account["notify_playing_position"]),
-            "notify_online_check_in": bool(account["notify_online_check_in"]),
-            "notify_absence": bool(account["notify_absence"]),
-            "notify_machine_status": bool(account["notify_machine_status"]),
+            **notice_settings_payload(account),
             "setup_complete": account["setup_version"] > 0,
             "profile_revision": account["profile_revision"],
             "web_account_bound": bool(account["web_account_bound"]),
@@ -3298,7 +3461,7 @@ def complete_player_profile_creation_session(session_token: str):
         "qq_number",
         "password",
         "password_confirmation",
-        *NOTIFICATION_FIELDS,
+        *notice_setting_fields_of(source if isinstance(source, dict) else {}),
     }
     # The player app also says which client the new session is for ("client").
     if not isinstance(source, dict) or set(source) - {"client"} != required_fields:
@@ -3319,9 +3482,7 @@ def complete_player_profile_creation_session(session_token: str):
         )
         if password != password_confirmation:
             raise ValidationError("两次输入的密码不一致。", code="PASSWORD_MISMATCH")
-        notifications = {
-            key: read_boolean(source, key) for key in NOTIFICATION_FIELDS
-        }
+        notifications = read_all_notice_settings(source)
     except ValidationError as error:
         return jsonify(validation_error_payload(error)), 400
 
@@ -3453,12 +3614,15 @@ def complete_player_profile_creation_session(session_token: str):
                  qq_number, usage_count, last_used_at, qq_visibility,
                  notification_enabled, notify_queue_changes,
                  notify_playing_position, notify_online_check_in,
-                 notify_absence, notify_machine_status, setup_version,
+                 notify_absence, notify_machine_status,
+                 notify_turn, notify_check_in, notify_registration, notify_venue,
+                 setup_version,
                  profile_revision, created_at, profile_updated_at,
                  public_player_id, avatar_reference, web_account_bound,
                  terminal_editing_allowed, visited_venues_public,
                  web_profile_revision, received_at)
             VALUES (?, ?, ?, ?, ?, ?, 0, NULL, 'PUBLIC_WEBSITE', ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?,
                     1, 1, ?, ?, ?, NULL, 1, 0, 1, 1, ?)
             """,
             (
@@ -3474,6 +3638,10 @@ def complete_player_profile_creation_session(session_token: str):
                 int(notifications["notify_online_check_in"]),
                 int(notifications["notify_absence"]),
                 int(notifications["notify_machine_status"]),
+                int(notifications["notify_turn"]),
+                int(notifications["notify_check_in"]),
+                int(notifications["notify_registration"]),
+                int(notifications["notify_venue"]),
                 created_at_millis,
                 created_at_millis,
                 public_player_id,
@@ -3557,6 +3725,7 @@ def current_player_account_session_for_id(
                profile.notification_enabled, profile.notify_queue_changes,
                profile.notify_playing_position, profile.notify_online_check_in,
                profile.notify_absence, profile.notify_machine_status,
+               profile.notify_turn, profile.notify_check_in, profile.notify_registration, profile.notify_venue,
                profile.setup_version, profile.profile_revision,
                profile.web_account_bound, profile.terminal_editing_allowed,
                profile.visited_venues_public, profile.web_profile_revision,
@@ -3788,6 +3957,7 @@ def update_current_player_account_profile():
         "qq_number",
         "qq_visibility",
         *NOTIFICATION_FIELDS,
+        *NOTICE_SETTING_FIELDS.values(),
         "terminal_editing_allowed",
         "visited_venues_public",
         "current_password",
@@ -3818,7 +3988,7 @@ def update_current_player_account_profile():
             requested["qq_visibility"] = read_choice(
                 source, "qq_visibility", QQ_VISIBILITIES
             )
-        for field in NOTIFICATION_FIELDS:
+        for field in (*NOTIFICATION_FIELDS, *NOTICE_SETTING_FIELDS.values()):
             if field in source:
                 requested[field] = read_boolean(source, field)
         for field in ("terminal_editing_allowed", "visited_venues_public"):
@@ -3970,16 +4140,28 @@ def update_current_player_account_profile():
             "default_preference": account["default_preference"],
             "qq_number": account["qq_number"],
             "qq_visibility": account["qq_visibility"],
-            "notification_enabled": bool(account["notification_enabled"]),
-            "notify_queue_changes": bool(account["notify_queue_changes"]),
-            "notify_playing_position": bool(account["notify_playing_position"]),
-            "notify_online_check_in": bool(account["notify_online_check_in"]),
-            "notify_absence": bool(account["notify_absence"]),
-            "notify_machine_status": bool(account["notify_machine_status"]),
             "terminal_editing_allowed": bool(account["terminal_editing_allowed"]),
             "visited_venues_public": bool(account["visited_venues_public"]),
             **requested,
         }
+        # As they stand, unless this save is about them: a profile nobody has asked about its
+        # notifications keeps only the older switches.
+        update_values.update(
+            changed_notice_settings(account, requested)
+            if any(
+                field in requested
+                for field in (*OLDER_NOTICE_FIELDS, *NOTICE_SETTING_FIELDS.values())
+            )
+            else {
+                **{
+                    field: account[field]
+                    for field in (*OLDER_NOTICE_FIELDS, *NOTICE_SETTING_FIELDS.values())
+                },
+                "notification_enabled": bool(
+                    requested.get("notification_enabled", account["notification_enabled"])
+                ),
+            }
+        )
         changed = any(update_values[field] != account[field] for field in update_values)
         if changed:
             updated_at = max(now * 1000, account["profile_updated_at"] + 1)
@@ -3991,6 +4173,8 @@ def update_current_player_account_profile():
                     notification_enabled = ?, notify_queue_changes = ?,
                     notify_playing_position = ?, notify_online_check_in = ?,
                     notify_absence = ?, notify_machine_status = ?,
+                    notify_turn = ?, notify_check_in = ?,
+                    notify_registration = ?, notify_venue = ?,
                     terminal_editing_allowed = ?, visited_venues_public = ?,
                     web_profile_revision = web_profile_revision + 1,
                     profile_revision = profile_revision + 1,
@@ -4009,6 +4193,10 @@ def update_current_player_account_profile():
                     int(update_values["notify_online_check_in"]),
                     int(update_values["notify_absence"]),
                     int(update_values["notify_machine_status"]),
+                    *(
+                        None if update_values[field] is None else int(update_values[field])
+                        for field in NOTICE_SETTING_FIELDS.values()
+                    ),
                     int(update_values["terminal_editing_allowed"]),
                     int(update_values["visited_venues_public"]),
                     updated_at,
@@ -4550,7 +4738,7 @@ def read_current_player_account_status():
                 JOIN queue_event_recipient AS recipient
                   ON recipient.queue_id = event.queue_id
                  AND recipient.event_id = event.event_id
-                WHERE recipient.profile_id = ? AND event.id > ?
+                WHERE recipient.profile_id = ? AND recipient.for_app = 1 AND event.id > ?
                 ORDER BY event.id ASC
                 LIMIT ?
                 """,
@@ -4580,6 +4768,11 @@ def read_current_player_account_status():
             if len(rows) == MAX_LOG_PAGE_SIZE:
                 # More are waiting: the app asks again from the last one it got.
                 latest_cursor = rows[-1]["id"]
+        notices = (
+            read_player_notices(connection, account["profile_id"], after, latest_cursor)
+            if after is not None and after < latest_cursor
+            else []
+        )
         snapshot_row = connection.execute(
             "SELECT queue_id, revision, device_id, received_at FROM queue_snapshot WHERE id = 1"
         ).fetchone()
@@ -4594,6 +4787,7 @@ def read_current_player_account_status():
                     "queue": None,
                     "registrations": [],
                     "events": events,
+                    "notices": notices,
                     "latest_event_cursor": latest_cursor,
                 }
             )
@@ -4608,6 +4802,7 @@ def read_current_player_account_status():
                     "changed": False,
                     "terminal_online": terminal_online,
                     "events": events,
+                    "notices": notices,
                     "latest_event_cursor": latest_cursor,
                 }
             )
@@ -4631,7 +4826,11 @@ def read_current_player_account_status():
             "terminal_online": player_terminal_online(full_row, now),
             "queue": serialize_account_queue_context(full_row, snapshot, now),
             "registrations": serialize_account_registrations(snapshot, contexts),
+            # Whether the terminal says what each player is told; the app then goes by the
+            # notices and leaves the events alone.
+            "notices_supported": bool(snapshot.get("player_notices_supported", False)),
             "events": events,
+            "notices": notices,
             "latest_event_cursor": latest_cursor,
         }
     )
@@ -5308,11 +5507,18 @@ def publish_snapshot():
                 """
                 SELECT profile_id, notification_enabled, notify_queue_changes,
                        notify_playing_position, notify_online_check_in,
-                       notify_absence, notify_machine_status, setup_version
+                       notify_absence, notify_machine_status,
+                       notify_turn, notify_check_in, notify_registration, notify_venue, setup_version
                 FROM player_profile WHERE device_id = ?
                 """,
                 (profile_scope_id,),
             ).fetchall()
+        }
+        arrived_registration_ids = {
+            notice["registration_id"]
+            for event in events
+            for notice in event["player_notices"]
+            if notice["kind"] == "ARRIVED"
         }
         for event in sorted(events, key=lambda value: value["occurred_at"]):
             event_registration_ids = (
@@ -5372,21 +5578,30 @@ def publish_snapshot():
                         for registration_id in event_registration_ids
                         if registration_id in event_contacts
                     )
-                recipient_contacts = [
-                    contact
-                    for contact in recipient_contacts
-                    if profile_allows_event_notification(
-                        notification_settings.get(contact["player_id"]),
-                        event["type"],
-                        event["notification_categories"],
+                recipients = [
+                    (
+                        contact,
+                        # The Bot goes by the older switches until it is rebuilt.
+                        onebot_sync_enabled
+                        and profile_allows_event_notification(
+                            notification_settings.get(contact["player_id"]),
+                            event["type"],
+                            event["notification_categories"],
+                        ),
+                        profile_allows_event_in_app(
+                            notification_settings.get(contact["player_id"]),
+                            event["type"],
+                            event["notification_categories"],
+                        ),
                     )
+                    for contact in recipient_contacts
                 ]
                 connection.executemany(
                     """
                     INSERT INTO queue_event_recipient
                         (queue_id, event_id, registration_id, profile_id, qq_number,
-                         stored_at, for_bot)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                         stored_at, for_bot, for_app)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -5396,10 +5611,22 @@ def publish_snapshot():
                             contact["player_id"],
                             contact["qq_number"],
                             now,
-                            int(onebot_sync_enabled),
+                            int(for_bot),
+                            int(for_app),
                         )
-                        for contact in recipient_contacts
+                        for contact, for_bot, for_app in recipients
+                        if for_bot or for_app
                     ],
+                )
+                store_event_notices(
+                    connection,
+                    queue_storage_id=queue_storage_id,
+                    event=event,
+                    event_contacts=event_contacts,
+                    previous_queue_contacts=previous_queue_contacts,
+                    notification_settings=notification_settings,
+                    arrived_registration_ids=arrived_registration_ids,
+                    now=now,
                 )
         connection.execute(
             """
@@ -5416,6 +5643,15 @@ def publish_snapshot():
         connection.execute(
             """
             DELETE FROM queue_event_recipient
+            WHERE queue_id = ? AND event_id NOT IN (
+                SELECT event_id FROM queue_event WHERE queue_id = ?
+            )
+            """,
+            (queue_storage_id, queue_storage_id),
+        )
+        connection.execute(
+            """
+            DELETE FROM queue_event_notice
             WHERE queue_id = ? AND event_id NOT IN (
                 SELECT event_id FROM queue_event WHERE queue_id = ?
             )
@@ -5507,7 +5743,17 @@ def applied_bot_profile_update_matches(
     ).fetchall()
     for row in rows:
         payload = json.loads(row["payload"])
-        if all(incoming.get(field) == payload.get(field) for field in BOT_PROFILE_UPDATE_FIELDS):
+        # A terminal that knows the four kinds keeps only those; the older switches it sends
+        # along are worked out of them.
+        fields = (
+            [
+                *(field for field in BOT_PROFILE_UPDATE_FIELDS if field not in OLDER_NOTICE_FIELDS),
+                *NOTICE_SETTING_FIELDS.values(),
+            ]
+            if incoming.get("notify_turn") is not None and "notify_turn" in payload
+            else BOT_PROFILE_UPDATE_FIELDS
+        )
+        if all(incoming.get(field) == payload.get(field) for field in fields):
             return True
     return False
 
@@ -5558,7 +5804,8 @@ def upsert_player_profiles(
                    usage_count, last_used_at, recent_usage_at, qq_visibility,
                    notification_enabled, notify_queue_changes,
                    notify_playing_position, notify_online_check_in,
-                   notify_absence, notify_machine_status, setup_version,
+                   notify_absence, notify_machine_status,
+                   notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                    web_account_bound, terminal_editing_allowed,
                    visited_venues_public, web_profile_revision
             FROM player_profile
@@ -5599,6 +5846,17 @@ def upsert_player_profiles(
                     current["last_used_at"],
                 ),
             }
+            if profile["notify_turn"] is None:
+                # An older terminal. What the four kinds were chosen as stays until the older
+                # switches are changed there; then they follow them.
+                stored = {field: current[field] for field in NOTICE_SETTING_FIELDS.values()}
+                if stored["notify_turn"] is not None and any(
+                    profile[field] != bool(current[field]) for field in OLDER_NOTICE_FIELDS
+                ):
+                    stored = notice_settings_from_older(
+                        {field: profile[field] for field in OLDER_NOTICE_FIELDS}
+                    )
+                profile = {**profile, **stored}
             protected_values_changed = False
             if current["web_account_bound"]:
                 incoming_web_revision = profile.get("web_profile_revision", 0)
@@ -5658,6 +5916,10 @@ def upsert_player_profiles(
                         "notify_machine_status",
                         "setup_version",
                     )
+                    profile = {
+                        **profile,
+                        **{field: current[field] for field in NOTICE_SETTING_FIELDS.values()},
+                    }
                     protected_values_changed = protected_values_changed or any(
                         profile.get(field) != current[field]
                         for field in protected_fields
@@ -5866,14 +6128,16 @@ def upsert_player_profiles(
                  qq_number, usage_count, last_used_at, recent_usage_at, qq_visibility,
                  notification_enabled, notify_queue_changes,
                  notify_playing_position, notify_online_check_in,
-                 notify_absence, notify_machine_status, setup_version,
+                 notify_absence, notify_machine_status,
+                 notify_turn, notify_check_in, notify_registration, notify_venue,
+                 setup_version,
                  profile_revision, created_at, profile_updated_at,
                  public_player_id, avatar_reference, web_account_bound,
                  terminal_editing_allowed,
                  visited_venues_public, web_profile_revision,
                  paired_machine_queueing_introduced, last_allows_passing,
                  passing_introduced, received_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device_id, profile_id) DO UPDATE SET
                 nickname = excluded.nickname,
                 gender = excluded.gender,
@@ -5889,6 +6153,10 @@ def upsert_player_profiles(
                 notify_online_check_in = excluded.notify_online_check_in,
                 notify_absence = excluded.notify_absence,
                 notify_machine_status = excluded.notify_machine_status,
+                notify_turn = excluded.notify_turn,
+                notify_check_in = excluded.notify_check_in,
+                notify_registration = excluded.notify_registration,
+                notify_venue = excluded.notify_venue,
                 setup_version = excluded.setup_version,
                 profile_revision = excluded.profile_revision,
                 created_at = excluded.created_at,
@@ -5940,6 +6208,10 @@ def upsert_player_profiles(
                 int(profile["notify_online_check_in"]),
                 int(profile["notify_absence"]),
                 int(profile["notify_machine_status"]),
+                *(
+                    None if profile[field] is None else int(profile[field])
+                    for field in NOTICE_SETTING_FIELDS.values()
+                ),
                 profile["setup_version"],
                 profile["profile_revision"],
                 profile["created_at"],
@@ -7635,7 +7907,8 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                    usage_count, last_used_at, recent_usage_at, qq_visibility,
                    notification_enabled, notify_queue_changes,
                    notify_playing_position, notify_online_check_in,
-                   notify_absence, notify_machine_status, setup_version,
+                   notify_absence, notify_machine_status,
+                   notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                    profile_revision, created_at, profile_updated_at,
                    public_player_id, avatar_reference, web_account_bound,
                    terminal_editing_allowed, visited_venues_public,
@@ -7707,6 +7980,8 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                     "notify_online_check_in": bool(row["notify_online_check_in"]),
                     "notify_absence": bool(row["notify_absence"]),
                     "notify_machine_status": bool(row["notify_machine_status"]),
+                    # The six above as they are stored, for older terminals and the Bot.
+                    **notice_settings(row),
                     "web_account_bound": bool(row["web_account_bound"]),
                     "terminal_editing_allowed": bool(row["terminal_editing_allowed"]),
                     "visited_venues_public": bool(row["visited_venues_public"]),
@@ -11574,7 +11849,8 @@ def read_mobile_registration_session(session_token: str):
                    usage_count, last_used_at, qq_visibility,
                    notification_enabled, notify_queue_changes,
                    notify_playing_position, notify_online_check_in,
-                   notify_absence, notify_machine_status, setup_version,
+                   notify_absence, notify_machine_status,
+                   notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                    profile_revision, public_player_id,
                    paired_machine_queueing_introduced, last_allows_passing,
                    passing_introduced, received_at
@@ -11812,12 +12088,7 @@ def serialize_mobile_profile(
         "qq_number": profile["qq_number"] if qq_is_public else None,
         "qq_present": bool(profile["qq_number"]),
         "qq_public": qq_is_public,
-        "notification_enabled": bool(profile["notification_enabled"]),
-        "notify_queue_changes": bool(profile["notify_queue_changes"]),
-        "notify_playing_position": bool(profile["notify_playing_position"]),
-        "notify_online_check_in": bool(profile["notify_online_check_in"]),
-        "notify_absence": bool(profile["notify_absence"]),
-        "notify_machine_status": bool(profile["notify_machine_status"]),
+        **notice_settings_payload(profile),
         "usage_count": profile["usage_count"],
         "last_used_at": profile["last_used_at"],
         "setup_complete": bool(profile["setup_version"] >= 1 and profile["qq_number"]),
@@ -11901,7 +12172,7 @@ def normalize_mobile_profile_settings(
 ) -> dict[str, Any]:
     if not isinstance(source, dict):
         raise ValidationError("玩家资料设置不完整。")
-    required = {"qq_visibility", *NOTIFICATION_FIELDS}
+    required = {"qq_visibility", *notice_setting_fields_of(source)}
     if require_identity_fields:
         required.update({"nickname", "gender", "default_preference", "qq_number"})
     elif existing_qq is None:
@@ -11912,8 +12183,7 @@ def normalize_mobile_profile_settings(
     settings = {
         "qq_visibility": read_choice(source, "qq_visibility", QQ_VISIBILITIES),
     }
-    for key in NOTIFICATION_FIELDS:
-        settings[key] = read_boolean(source, key)
+    settings.update(read_all_notice_settings(source))
     if require_identity_fields:
         settings.update(
             {
@@ -12098,7 +12368,8 @@ def submit_mobile_registration_session(session_token: str):
                     SELECT profile_id, nickname, gender, default_preference, qq_number,
                            qq_visibility, notification_enabled, notify_queue_changes,
                            notify_playing_position, notify_online_check_in,
-                           notify_absence, notify_machine_status, setup_version,
+                           notify_absence, notify_machine_status,
+                           notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                            profile_revision, received_at
                     FROM player_profile
                     WHERE device_id = ? AND profile_id = ?
@@ -12470,7 +12741,8 @@ def find_player_profile_by_id(
                usage_count, last_used_at, qq_visibility,
                notification_enabled, notify_queue_changes,
                notify_playing_position, notify_online_check_in,
-               notify_absence, notify_machine_status, setup_version,
+               notify_absence, notify_machine_status,
+               notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                profile_revision, created_at, profile_updated_at,
                public_player_id, web_account_bound, terminal_editing_allowed,
                visited_venues_public, web_profile_revision,
@@ -12492,7 +12764,8 @@ def find_player_profile_by_qq(connection: sqlite3.Connection, qq_number: str):
                usage_count, last_used_at, qq_visibility,
                notification_enabled, notify_queue_changes,
                notify_playing_position, notify_online_check_in,
-               notify_absence, notify_machine_status, setup_version,
+               notify_absence, notify_machine_status,
+               notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                profile_revision, created_at, profile_updated_at,
                public_player_id, web_account_bound, terminal_editing_allowed,
                visited_venues_public, web_profile_revision,
@@ -12553,12 +12826,7 @@ def serialize_player_profile(profile: sqlite3.Row) -> dict[str, Any]:
         "usage_count": profile["usage_count"],
         "last_used_at": profile["last_used_at"],
         "qq_visibility": profile["qq_visibility"],
-        "notification_enabled": bool(profile["notification_enabled"]),
-        "notify_queue_changes": bool(profile["notify_queue_changes"]),
-        "notify_playing_position": bool(profile["notify_playing_position"]),
-        "notify_online_check_in": bool(profile["notify_online_check_in"]),
-        "notify_absence": bool(profile["notify_absence"]),
-        "notify_machine_status": bool(profile["notify_machine_status"]),
+        **notice_settings_payload(profile),
         "setup_version": profile["setup_version"],
         "profile_revision": profile["profile_revision"],
         "created_at": profile["created_at"],
@@ -12762,6 +13030,7 @@ def create_profile_update_command(
         "notify_online_check_in",
         "notify_absence",
         "notify_machine_status",
+        *NOTICE_SETTING_FIELDS.values(),
     }
     if management_request:
         allowed_update_fields.update({"terminal_editing_allowed", "visited_venues_public"})
@@ -12794,6 +13063,7 @@ def create_profile_update_command(
             "notify_online_check_in",
             "notify_absence",
             "notify_machine_status",
+            *NOTICE_SETTING_FIELDS.values(),
         ):
             if key in source:
                 requested_update[key] = read_boolean(source, key)
@@ -12851,7 +13121,8 @@ def create_profile_update_command(
             SELECT profile_id, nickname, gender, default_preference, qq_number,
                    qq_visibility, notification_enabled, notify_queue_changes,
                    notify_playing_position, notify_online_check_in,
-                   notify_absence, notify_machine_status, setup_version,
+                   notify_absence, notify_machine_status,
+                   notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                    profile_revision, profile_updated_at,
                    terminal_editing_allowed, visited_venues_public
             FROM player_profile
@@ -12879,23 +13150,16 @@ def create_profile_update_command(
             "qq_visibility": requested_update.get(
                 "qq_visibility", profile["qq_visibility"]
             ),
-            "notification_enabled": requested_update.get(
-                "notification_enabled", bool(profile["notification_enabled"])
-            ),
-            "notify_queue_changes": requested_update.get(
-                "notify_queue_changes", bool(profile["notify_queue_changes"])
-            ),
-            "notify_playing_position": requested_update.get(
-                "notify_playing_position", bool(profile["notify_playing_position"])
-            ),
-            "notify_online_check_in": requested_update.get(
-                "notify_online_check_in", bool(profile["notify_online_check_in"])
-            ),
-            "notify_absence": requested_update.get(
-                "notify_absence", bool(profile["notify_absence"])
-            ),
-            "notify_machine_status": requested_update.get(
-                "notify_machine_status", bool(profile["notify_machine_status"])
+            **changed_notice_settings(profile, requested_update),
+            # The Bot goes by the older switches until it is rebuilt: unless the four kinds
+            # were set, those it did not ask about stay as they are.
+            **(
+                {}
+                if any(field in requested_update for field in NOTICE_SETTING_FIELDS.values())
+                else {
+                    field: requested_update.get(field, bool(profile[field]))
+                    for field in OLDER_NOTICE_FIELDS
+                }
             ),
             "terminal_editing_allowed": (
                 requested_update.get(
@@ -13561,6 +13825,7 @@ def finalize_player_profile_deletion(
         """,
         (profile_id,),
     )
+    connection.execute("DELETE FROM queue_event_notice WHERE profile_id = ?", (profile_id,))
     connection.execute(
         """
         DELETE FROM player_public_id_alias
@@ -13759,6 +14024,92 @@ def profile_allows_event_notification(
     return any(bool(settings[notification_field_for_category(category)]) for category in categories)
 
 
+def profile_allows_event_in_app(
+    settings: sqlite3.Row | None,
+    event_type: str,
+    notification_categories: list[str] | None = None,
+) -> bool:
+    """Whether the player app is given an event of a terminal that sends no notices of its own.
+
+    The four kinds decide. 游玩位置变化 alone is the round moving on, which no longer notifies
+    anybody: the app works out 即将轮到 and 现在轮到本人游玩 by itself.
+    """
+    if settings is None or not settings["notification_enabled"]:
+        return False
+    kinds = notice_settings(settings)
+    categories = notification_categories or [notification_category_for_event_type(event_type)]
+    return any(
+        kinds[field]
+        for category in categories
+        if (field := {
+            "QUEUE_CHANGES": "notify_registration",
+            "ABSENCE": "notify_registration",
+            "ONLINE_CHECK_IN": "notify_check_in",
+            "MACHINE_STATUS": "notify_venue",
+        }.get(category))
+        is not None
+    )
+
+
+def store_event_notices(
+    connection: sqlite3.Connection,
+    *,
+    queue_storage_id: str,
+    event: dict[str, Any],
+    event_contacts: dict[str, dict[str, Any]],
+    previous_queue_contacts: dict[str, dict[str, Any]],
+    notification_settings: dict[str, sqlite3.Row],
+    arrived_registration_ids: set[str],
+    now: int,
+) -> None:
+    """Keeps what each player is told of an event, as far as their settings ask for it."""
+    rows = []
+    for position, notice in enumerate(event["player_notices"]):
+        if notice["kind"] == "PLAYING" and notice["registration_id"] in arrived_registration_ids:
+            # The system moved it to the other machine of its pair, which says the same and more.
+            continue
+        if notice["registration_id"] is None:
+            contacts = list((previous_queue_contacts or {}).values())
+        else:
+            contact = event_contacts.get(notice["registration_id"])
+            contacts = [contact] if contact is not None else []
+        for contact in contacts:
+            settings = notification_settings.get(contact["player_id"])
+            if (
+                settings is None
+                or not settings["notification_enabled"]
+                or not notice_settings(settings)[NOTICE_SETTING_FIELDS[notice["category"]]]
+            ):
+                continue
+            rows.append(
+                (
+                    queue_storage_id,
+                    event["event_id"],
+                    position,
+                    contact["registration_id"],
+                    contact["player_id"],
+                    contact["qq_number"],
+                    notice["kind"],
+                    notice["category"],
+                    notice["topic"],
+                    notice["title"],
+                    notice["text"],
+                    notice["later_text"],
+                    int(notice["quiet"]),
+                    now,
+                )
+            )
+    connection.executemany(
+        """
+        INSERT OR IGNORE INTO queue_event_notice
+            (queue_id, event_id, position, registration_id, profile_id, qq_number,
+             kind, category, topic, title, text, later_text, quiet, stored_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        rows,
+    )
+
+
 def notification_category_for_event_type(event_type: str) -> str:
     if event_type == "PLAYING_CHANGED":
         return "PLAYING_POSITION"
@@ -13816,10 +14167,11 @@ def cleanup_expired_event_recipients(
     retention_seconds = max(
         1, current_app.config["EVENT_RECIPIENT_RETENTION_SECONDS"]
     )
-    connection.execute(
-        "DELETE FROM queue_event_recipient WHERE stored_at <= ?",
-        (now - retention_seconds,),
-    )
+    for table in ("queue_event_recipient", "queue_event_notice"):
+        connection.execute(
+            f"DELETE FROM {table} WHERE stored_at <= ?",
+            (now - retention_seconds,),
+        )
 
 
 def index_snapshot_registrations(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -14195,6 +14547,9 @@ def normalize_snapshot(payload: dict[str, Any], device_id: str) -> dict[str, Any
     on_site_code_supported = payload.get("on_site_code_supported", False)
     if type(on_site_code_supported) is not bool:
         raise ValidationError("on_site_code_supported 必须是布尔值。")
+    player_notices_supported = payload.get("player_notices_supported", False)
+    if type(player_notices_supported) is not bool:
+        raise ValidationError("player_notices_supported 必须是布尔值。")
     online_check_in = normalize_online_check_in(payload.get("online_check_in"))
     queue_rules = normalize_public_queue_rules(payload.get("queue_rules"))
     terminal_policy = normalize_terminal_policy(
@@ -14308,6 +14663,7 @@ def normalize_snapshot(payload: dict[str, Any], device_id: str) -> dict[str, Any
         "website_remote_enabled": website_remote_enabled,
         "onebot_sync_enabled": onebot_sync_enabled,
         "on_site_code_supported": on_site_code_supported,
+        "player_notices_supported": player_notices_supported,
         "online_check_in": online_check_in,
         "queue_rules": queue_rules,
         "management_policy_supported": terminal_policy["supported"],
@@ -14367,6 +14723,15 @@ def normalize_private_profiles(
             notify_online_check_in = read_boolean(value, "notify_online_check_in")
             notify_absence = read_boolean(value, "notify_absence")
             notify_machine_status = read_boolean(value, "notify_machine_status")
+            # Terminals after 1.1.0 say the four kinds as well.
+            four_kinds = (
+                {
+                    field: read_boolean(value, field)
+                    for field in NOTICE_SETTING_FIELDS.values()
+                }
+                if any(field in value for field in NOTICE_SETTING_FIELDS.values())
+                else {field: None for field in NOTICE_SETTING_FIELDS.values()}
+            )
             setup_version = read_integer(
                 value, "setup_version", minimum=0, maximum=2**31 - 1
             )
@@ -14381,6 +14746,7 @@ def normalize_private_profiles(
             notify_online_check_in = True
             notify_absence = True
             notify_machine_status = False
+            four_kinds = {field: None for field in NOTICE_SETTING_FIELDS.values()}
             setup_version = 0
             profile_revision = 1
         public_player_id = (
@@ -14466,6 +14832,7 @@ def normalize_private_profiles(
                 "notify_online_check_in": notify_online_check_in,
                 "notify_absence": notify_absence,
                 "notify_machine_status": notify_machine_status,
+                **four_kinds,
                 "setup_version": setup_version,
                 "profile_revision": profile_revision,
                 "public_player_id": public_player_id,
@@ -15136,6 +15503,7 @@ def normalize_public_event(source: Any) -> dict[str, Any]:
                 field=f"notification_categories[{duplicate_index}]",
             )
         notification_categories = categories_source
+    player_notices = normalize_player_notices(source.get("player_notices"))
     try:
         event_id = read_uuid(source, "event_id")
     except ValidationError as error:
@@ -15180,7 +15548,96 @@ def normalize_public_event(source: Any) -> dict[str, Any]:
         "operation_source": operation_source,
         "notification_categories": notification_categories,
         "registration_ids": normalized_registration_ids,
+        "player_notices": player_notices,
     }
+
+
+def normalize_player_notices(source: Any) -> list[dict[str, Any]]:
+    """What an event tells the player of one registration each; terminals after 1.1.0."""
+    if source is None:
+        return []
+    if not isinstance(source, list) or len(source) > MAX_EVENT_REGISTRATION_IDS:
+        raise ValidationError(
+            f"玩家通知列表无效：必须是数组且不能超过 {MAX_EVENT_REGISTRATION_IDS} 项。",
+            code="invalid_recent_event_player_notices",
+            field="player_notices",
+        )
+    notices = []
+    for index, value in enumerate(source):
+        try:
+            if not isinstance(value, dict):
+                raise ValidationError("每条玩家通知都必须是对象。")
+            kind = read_string(value, "kind", maximum_length=40)
+            topic = read_string(value, "topic", maximum_length=40)
+            if not all(
+                PLAYER_NOTICE_WORD_PATTERN.fullmatch(word) for word in (kind, topic)
+            ):
+                raise ValidationError("玩家通知的种类无效。")
+            notices.append(
+                {
+                    "registration_id": (
+                        None
+                        if value.get("registration_id") is None
+                        else read_public_id(value, "registration_id")
+                    ),
+                    "kind": kind,
+                    "category": read_choice(
+                        value, "category", set(NOTICE_SETTING_FIELDS)
+                    ),
+                    "topic": topic,
+                    "title": compact_middle_dots(
+                        read_string(value, "title", maximum_length=120)
+                    ),
+                    "text": compact_middle_dots(
+                        read_string(value, "text", maximum_length=2000)
+                    ),
+                    "later_text": compact_middle_dots(
+                        read_optional_string(value, "later_text", 2000)
+                    ),
+                    "quiet": read_boolean(value, "quiet"),
+                }
+            )
+        except ValidationError as error:
+            raise ValidationError(
+                f"玩家通知无效：{str(error).rstrip('。')}。",
+                code="invalid_recent_event_player_notice",
+                field=f"player_notices[{index}]",
+            ) from error
+    return notices
+
+
+def read_player_notices(
+    connection: sqlite3.Connection, profile_id: str, after: int, until: int
+) -> list[dict[str, Any]]:
+    """A player's notices of the events after one cursor up to another, oldest first."""
+    return [
+        {
+            "cursor": row["id"],
+            "notice_id": f"{row['event_id']}:{row['position']}",
+            "occurred_at": row["occurred_at"],
+            "registration_id": row["registration_id"],
+            "kind": row["kind"],
+            "category": row["category"],
+            "topic": row["topic"],
+            "title": row["title"],
+            "text": row["text"],
+            "quiet": bool(row["quiet"]),
+        }
+        for row in connection.execute(
+            """
+            SELECT event.id, event.event_id, event.occurred_at, notice.position,
+                   notice.registration_id, notice.kind, notice.category, notice.topic,
+                   notice.title, notice.text, notice.quiet
+            FROM queue_event AS event
+            JOIN queue_event_notice AS notice
+              ON notice.queue_id = event.queue_id AND notice.event_id = event.event_id
+            WHERE notice.profile_id = ? AND event.id > ? AND event.id <= ?
+            ORDER BY event.id ASC, notice.position ASC
+            LIMIT ?
+            """,
+            (profile_id, after, until, MAX_STORED_EVENTS_PER_QUEUE),
+        ).fetchall()
+    ]
 
 
 def normalize_machine_groups(

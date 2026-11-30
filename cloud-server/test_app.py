@@ -933,6 +933,219 @@ class QueueStatusApiTest(unittest.TestCase):
             ).status_code,
         )
 
+    FOUR_KINDS = ("notify_turn", "notify_check_in", "notify_registration", "notify_venue")
+
+    def player_notice(self, kind="REMOVED", category="REGISTRATION", registration_id="a" * 24, **fields):
+        return {
+            "registration_id": registration_id,
+            "kind": kind,
+            "category": category,
+            "topic": "end",
+            "title": "登记已被移除",
+            "text": "这份登记已由现场终端移除。",
+            "quiet": False,
+            **fields,
+        }
+
+    def noticed_event(self, number, *notices, event_type="REGISTRATION_UPDATED"):
+        event = self.event(f"00000000-0000-0000-0000-00000000e{number:03d}", event_type, 1_000_000 + number)
+        event["player_notices"] = list(notices)
+        return event
+
+    def test_each_player_is_told_the_terminals_notices_by_the_four_kinds(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        snapshot["player_notices_supported"] = True
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+        started = app_client.get("/api/player-account/status", headers=bearer).get_json()
+        self.assertTrue(started["notices_supported"])
+        self.assertEqual([], started["notices"])
+        cursor = started["latest_event_cursor"]
+        account = app_client.get("/api/player-account", headers=bearer).get_json()["account"]["profile"]
+        self.assertEqual([True] * 4, [account[field] for field in self.FOUR_KINDS], "never changed")
+
+        later = self.remote_ready_snapshot(revision=5, with_registration=True)
+        later["player_notices_supported"] = True
+        # The Bot has nothing to do with it.
+        later["onebot_sync_enabled"] = False
+        later["recent_events"] = [
+            self.noticed_event(
+                1,
+                self.player_notice("PLAYING", "TURN", topic="turn", later_text="稍后"),
+                self.player_notice("REMOVED", registration_id="f" * 24),
+            ),
+            self.noticed_event(2, self.player_notice("MACHINE_STOPPED", "VENUE", topic="venue", quiet=True)),
+            self.noticed_event(3, self.player_notice("ARRIVED", "TURN", topic="turn")),
+        ]
+        self.publish(later)
+        answer = app_client.get(
+            "/api/player-account/status", query_string={"after_event": cursor}, headers=bearer
+        ).get_json()
+        self.assertEqual(
+            # Of the two that say the player's turn has come, the one that says more; nothing
+            # of another player's registration.
+            [("MACHINE_STOPPED", "VENUE", True), ("ARRIVED", "TURN", False)],
+            [(notice["kind"], notice["category"], notice["quiet"]) for notice in answer["notices"]],
+        )
+        self.assertEqual("a" * 24, answer["notices"][0]["registration_id"])
+        self.assertEqual(2, len({notice["notice_id"] for notice in answer["notices"]}))
+        # They are the player's own: neither the page nor the log shows them.
+        for public in ("/api/queue-status", "/api/queue-logs"):
+            response = self.client.get(public)
+            self.assertEqual(200, response.status_code, public)
+            self.assertNotIn("这份登记已由现场终端移除。", response.get_data(as_text=True))
+
+        # A kind that is switched off is not told, and the switches of older clients follow.
+        saved = app_client.patch(
+            "/api/player-account/profile",
+            json={"expected_profile_revision": account["profile_revision"], "notify_venue": False},
+            headers=bearer,
+        ).get_json()["account"]["profile"]
+        self.assertEqual([True, True, True, False], [saved[field] for field in self.FOUR_KINDS])
+        self.assertFalse(saved["notify_machine_status"])
+        self.assertTrue(saved["notify_absence"])
+        after = answer["latest_event_cursor"]
+        more = self.remote_ready_snapshot(revision=6, with_registration=True)
+        more["player_notices_supported"] = True
+        more["recent_events"] = later["recent_events"] + [
+            self.noticed_event(4, self.player_notice("MACHINE_RESTORED", "VENUE", topic="venue")),
+            self.noticed_event(5, self.player_notice("REMOVED")),
+        ]
+        self.publish(more)
+        answer = app_client.get(
+            "/api/player-account/status", query_string={"after_event": after}, headers=bearer
+        ).get_json()
+        self.assertEqual(["REMOVED"], [notice["kind"] for notice in answer["notices"]])
+
+    def test_a_new_queue_tells_the_players_of_the_one_before(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+        cursor = app_client.get("/api/player-account/status", headers=bearer).get_json()["latest_event_cursor"]
+        fresh = self.remote_ready_snapshot(revision=1)
+        fresh["queue_id"] = "00000000-0000-0000-0000-000000000077"
+        fresh["recent_events"] = [
+            self.noticed_event(
+                9, self.player_notice("NEW_QUEUE", "VENUE", registration_id=None), event_type="QUEUE_RESET"
+            )
+        ]
+        self.publish(fresh)
+        answer = app_client.get(
+            "/api/player-account/status", query_string={"after_event": cursor}, headers=bearer
+        ).get_json()
+        self.assertEqual(["NEW_QUEUE"], [notice["kind"] for notice in answer["notices"]])
+
+    def test_notices_that_make_no_sense_are_refused(self):
+        for notices in (
+            {}, ["x"], [self.player_notice(category="OTHER")], [self.player_notice(kind="")],
+            [self.player_notice(quiet="no")], [self.player_notice(title="")], [self.player_notice(registration_id="x")],
+        ):
+            snapshot = self.remote_ready_snapshot(revision=5, with_registration=True)
+            event = self.noticed_event(1)
+            event["player_notices"] = notices
+            snapshot["recent_events"] = [event]
+            answer = self.client.post("/api/queue-status", json=snapshot, headers=self.headers)
+            self.assertEqual(400, answer.status_code, notices)
+
+    def test_the_four_kinds_follow_the_older_switches_until_they_are_chosen(self):
+        from app import notice_settings, older_notice_settings
+
+        def kinds(queue, playing, check_in, absence, machine, **four):
+            return list(
+                notice_settings(
+                    {
+                        "notify_queue_changes": queue, "notify_playing_position": playing,
+                        "notify_online_check_in": check_in, "notify_absence": absence,
+                        "notify_machine_status": machine,
+                        **{field: four.get(field) for field in self.FOUR_KINDS},
+                    }
+                ).values()
+            )
+
+        self.assertEqual([True] * 4, kinds(1, 0, 1, 1, 0), "nobody ever changed them")
+        self.assertEqual([True] * 4, kinds(1, 1, 1, 1, 1))
+        self.assertEqual([False, True, True, False], kinds(0, 0, 1, 1, 0), "one of two that became one")
+        self.assertEqual([False, True, True, False], kinds(1, 0, 1, 0, 0))
+        self.assertEqual([True, False, False, False], kinds(0, 1, 0, 0, 0))
+        self.assertEqual(
+            [False, True, False, True],
+            kinds(1, 1, 1, 1, 1, notify_turn=0, notify_check_in=1, notify_registration=0, notify_venue=1),
+        )
+        self.assertEqual(
+            [True, False, True, True, False],
+            list(older_notice_settings(dict(zip(self.FOUR_KINDS, (False, True, True, False)))).values()),
+        )
+
+    def test_an_older_page_and_an_older_terminal_still_save(self):
+        self.publish(self.remote_ready_snapshot(revision=4, with_registration=True))
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+
+        def profile():
+            return app_client.get("/api/player-account", headers=bearer).get_json()["account"]["profile"]
+
+        # An older page shows the older switches as the four kinds have it, and sends them all.
+        shown = profile()
+        self.assertTrue(shown["notify_playing_position"])
+        saved = app_client.patch(
+            "/api/player-account/profile",
+            json={
+                "expected_profile_revision": shown["profile_revision"],
+                "notification_enabled": True,
+                "notify_queue_changes": True,
+                "notify_playing_position": False,
+                "notify_online_check_in": True,
+                "notify_absence": False,
+                "notify_machine_status": True,
+            },
+            headers=bearer,
+        ).get_json()["account"]["profile"]
+        self.assertEqual([False, True, True, True], [saved[field] for field in self.FOUR_KINDS])
+        self.assertTrue(saved["notify_absence"], "shown as it counts")
+        # The main switch alone leaves the kinds as they are.
+        saved = app_client.patch(
+            "/api/player-account/profile",
+            json={"expected_profile_revision": saved["profile_revision"], "notification_enabled": False},
+            headers=bearer,
+        ).get_json()["account"]["profile"]
+        self.assertFalse(saved["notification_enabled"])
+        self.assertEqual([False, True, True, True], [saved[field] for field in self.FOUR_KINDS])
+        # What an older terminal uploads does not undo the choice.
+        stored = self.terminal_profile()
+        upload = self.remote_ready_snapshot(revision=6, with_registration=True)
+        upload["private_player_profiles"][0].update(
+            {field: stored[field] for field in upload["private_player_profiles"][0] if field in stored and field.startswith("notify_")},
+            usage_count=9,
+            profile_revision=stored["profile_revision"] + 1,
+            updated_at=stored["updated_at"] + 1,
+        )
+        self.publish(upload)
+        self.assertEqual([False, True, True, True], [profile()[field] for field in self.FOUR_KINDS])
+
+    def test_the_round_moving_on_notifies_nobody_in_the_app(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        snapshot["private_player_profiles"][0]["notify_playing_position"] = True
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+        cursor = app_client.get("/api/player-account/status", headers=bearer).get_json()["latest_event_cursor"]
+        later = self.remote_ready_snapshot(revision=5, with_registration=True)
+        later["private_player_profiles"][0]["notify_playing_position"] = True
+        later["recent_events"] = [
+            self.event("00000000-0000-0000-0000-00000000d001", "PLAYING_CHANGED", 1_000_001),
+            self.event("00000000-0000-0000-0000-00000000d002", "MACHINE_STOPPED", 1_000_002),
+        ]
+        self.publish(later)
+        answer = app_client.get(
+            "/api/player-account/status", query_string={"after_event": cursor}, headers=bearer
+        ).get_json()
+        self.assertEqual([], [event["type"] for event in answer["events"]], "machine status was off")
+        # The Bot goes on by the older switches.
+        bot = self.client.get("/api/queue-bot/events?after=0", headers=self.bot_headers).get_json()["events"]
+        self.assertEqual([1, 0], [len(event["affected_players"]) for event in bot])
+
     def test_the_apps_notifications_do_not_depend_on_the_bot_link(self):
         snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
         self.publish(snapshot)
@@ -13675,7 +13888,13 @@ class QueueStatusApiTest(unittest.TestCase):
         opened_profile = self.client.get(
             f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id}
         ).get_json()["profiles"][0]
-        self.assertFalse(opened_profile["notify_queue_changes"])
+        # The four kinds as the older switches were chosen: 登记变动 is on because one of the two
+        # it took the place of was, and the older switches say the same.
+        self.assertTrue(opened_profile["notify_turn"])
+        self.assertFalse(opened_profile["notify_check_in"])
+        self.assertTrue(opened_profile["notify_registration"])
+        self.assertTrue(opened_profile["notify_venue"])
+        self.assertTrue(opened_profile["notify_queue_changes"])
         self.assertTrue(opened_profile["notify_playing_position"])
         self.assertFalse(opened_profile["notify_online_check_in"])
         self.assertTrue(opened_profile["notify_absence"])
@@ -13716,10 +13935,20 @@ class QueueStatusApiTest(unittest.TestCase):
             value for value in commands
             if value["command_id"] == "00000000-0000-0000-0000-000000000832"
         )["payload"]["profile"]["completion"]
-        self.assertFalse(completion["notify_queue_changes"])
-        self.assertTrue(completion["notify_playing_position"])
-        self.assertFalse(completion["notify_online_check_in"])
-        self.assertTrue(completion["notify_machine_status"])
+        self.assertEqual(
+            {
+                "notify_turn": True,
+                "notify_check_in": False,
+                "notify_registration": True,
+                "notify_venue": True,
+                "notify_queue_changes": True,
+                "notify_playing_position": True,
+                "notify_online_check_in": False,
+                "notify_absence": True,
+                "notify_machine_status": True,
+            },
+            {key: value for key, value in completion.items() if key.startswith("notify_")},
+        )
 
     def test_mobile_registration_keeps_the_profile_used_by_the_current_terminal(self):
         stale_snapshot = self.remote_ready_snapshot(revision=21)
