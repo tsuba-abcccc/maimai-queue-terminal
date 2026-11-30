@@ -144,6 +144,7 @@ const PARTS = [['入门', ['start', 'home']], ['加入排队', ['join-terminal',
 const files = readdirSync(join(ROOT, 'content/posts')).filter((f) => f.endsWith('.md'))
 const rank = (p) => { const i = order.indexOf(p.slug); return i < 0 ? -1 : i } // a new article goes first until it is placed
 const posts = files.map(readPost).sort((a, b) => rank(a) - rank(b) || b.date.localeCompare(a.date))
+const pinned = posts.filter((p) => p.pinned).sort((x, y) => x.pinned - y.pinned)
 const latest = releases[0]
 const chapters = readdirSync(join(ROOT, 'content/guide')).filter((f) => f.endsWith('.md')).sort().map((file) => {
   const [, head, body] = readFileSync(join(ROOT, 'content/guide', file), 'utf8').match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
@@ -176,7 +177,7 @@ const icon = (name, size = 26) => {
 }
 
 const point = (title, text) => `<div class="card point"><h2>${title}</h2><p>${text}</p></div>`
-const show = (title, text, pictures, flip) => `<section class="show${flip ? ' flip' : ''}"><div class="say"><h2>${title}</h2>${text.map((t) => `<p>${t}</p>`).join('')}</div><div class="pics">${pictures}</div></section>`
+const show = (title, text, pictures, flip, href = '') => `<section class="show${flip ? ' flip' : ''}"><div class="say"><h2>${title}</h2>${text.map((t) => `<p>${t}</p>`).join('')}${href ? `<a class="more" href="${href}">了解详情 ›</a>` : ''}</div><div class="pics">${pictures}</div></section>`
 const pic = (name, alt, up, cls = '') => `<img class="pic ${cls}" src="${image(name, up)}" alt="${alt}" loading="lazy">`
 const local = latest.downloads.find(([n]) => n === '本地版')[1]
 
@@ -189,13 +190,14 @@ page({
     point('只需要一台平板', '安装在 Android 10 以上系统的平板上即可在本地使用，不需要服务器和网络。从家里带一台平板到机厅就可以开始排卡。')}${
     point('模拟实物挪卡', '正常轮换的结果与手动挪卡一致，需要调整时也可以直接拖动。换成电子排卡板不会让排队变得更复杂。')}${
     point('适配各种音游机台', '舞萌 DX、中二节奏、Ongeki、舞立方、太鼓达人等机台都可以使用。一台终端最多管理 10 台机台。')}</div>
+${show('单刷也可以让队列更快一些', ['单人游玩的玩家排在中间时，前方允许他人加入的玩家可能只好独自游玩一轮。经本人同意后，后方的玩家可以越过这份登记，与前方的玩家共同游玩。', '真实的等待顺序不变，任何登记的游玩轮次都不会推迟。'], `<div class="queue">${[['没有允许越过', 'A ; B（单人） ; C'], ['B 允许后方的登记越过', 'A + C ; B（单人）']].map(([t, spec]) => `<section><h4>${t}</h4><div class="line">${positions(spec)}</div></section>`).join('')}</div>`, false, `${up}news/1.0.0-solo-pass/`)}
+${show('自动在两台机台之间安排登记', ['自然排队时可以两台机台都等，灵活却可能让刚玩完一台的人很快又玩上另一台。排卡的先后清楚公平，换机台却要回到队尾重新等。', '玩家勾选后，系统按照开始等待的先后，把登记安排到更早能游玩的机台，转至之前会先显示预览。这项功能默认关闭，由机厅决定是否开启。'], pic('t-preview', '另一机台的预览', up, 'd'), true, `${up}news/1.0.0-paired-machines/`)}
 ${show('结束本轮并自动轮换', ['点击「结束本轮」后，本轮玩家会回到队尾，下一组玩家进入游玩位置。操作后的短时间内可以撤销。', '本轮玩家不再继续游玩时，也可以在这里移除登记。'], pic('t-round', '结束本轮的弹窗', up, 'd'))}
 ${show('符合直觉的拖动调整', ['每份登记和每个等待位置都支持长按拖动，拖到另一台机台上就可以转至那台机台。', '如果调整会延后其他玩家，终端会列出受影响的玩家并要求确认，以避免恶意操作。'], pic('t-drag', '拖动一份登记', up) + pic('t-drag-confirm', '确认调整等待顺序', up, 'd'), true)}
 ${show('按游玩偏好安排拼机', ['选择单人游玩会始终单刷，允许他人加入会按照相邻关系自动拼机，与朋友共同游玩会始终与指定的人拼机。', '默认偏好可以保存在玩家资料中，之后加入排队时直接使用。'], pic('t-preference', '选择本次游玩偏好', up))}
 ${show('三种方式延后登记', ['玩家可以按情况选择暂缓一次、轮空一次或暂时离开，每种方式的适用情况与结果都在选择之前写明。', '玩家轮到时不在现场，其他玩家可以记录未到场并选择处理方式。'], pic('t-postpone', '延后这份登记的三种方式', up), true)}
 ${show('在手机上查看和登记', ['网页端和移动端与现场终端同步，可以查看每台机台的队列与预计等待时间，也可以提前创建线上登记。', '线上登记和普通登记一样排队，到店扫码签到后才会安排上机。移动端还会在通知栏显示位置与预计游玩时间。'], `<div class="phones">${pic('app-queue', '移动端的排队状态', up, 'p')}${pic('app-pending', '移动端的待签到登记', up, 'p')}</div>`)}
-${show('在两台机台之间自动安排', ['机厅开启并由玩家勾选后，系统可以把登记转至能更早游玩的机台。转至之前会先显示预览和最早的转至时间。', '玩家可以随时取消这项安排。'], pic('t-preview', '另一机台的预览', up, 'd'), true)}
-${show('完整的操作日志', ['队列与每份登记的变化都会记录下来，可以查看一份登记的日志，也可以查看整个机厅的操作日志，为排队争议提供解释。'], pic('t-log', '一份登记的日志', up, 'd'))}
+${show('完整的操作日志', ['队列与每份登记的变化都会记录下来，可以查看一份登记的日志，也可以查看整个机厅的操作日志，为排队争议提供解释。'], pic('t-log', '一份登记的日志', up, 'd'), true)}
 <div class="label">其他功能</div><div class="card rows">${[
     ['批量创建登记', '开始使用时已有玩家在等待，可以按人数一次创建再由玩家分别认领。'],
     ['玩家资料库', '保存常来玩家的昵称和默认游玩偏好供下次使用。'],
@@ -210,8 +212,8 @@ ${show('完整的操作日志', ['队列与每份登记的变化都会记录下�
 
 page({
   path: 'news/', active: 'news/', title: '新功能', description: '各版本新功能的介绍。', image: posts[0].cover,
-  body: (up) => `<h1 class="h-page">新功能</h1><p class="lead">各版本的新功能，按版本从新到旧排列。</p>${
-    [...new Set(posts.map(series))].map((v) => `<div class="label">${v}</div><div class="posts">${posts.filter((p) => series(p) === v).map((p) => card(p, up)).join('')}</div>`).join('')}`
+  body: (up) => `<h1 class="h-page">新功能</h1><p class="lead">各版本的新功能，按版本从新到旧排列。</p><div class="label">重点功能</div><div class="posts pin">${pinned.map((p) => card(p, up)).join('')}</div>${
+    [...new Set(posts.map(series))].map((v) => `<div class="label">${v}</div><div class="posts">${posts.filter((p) => series(p) === v && !p.pinned).map((p) => card(p, up)).join('')}</div>`).join('')}`
 })
 posts.forEach((post, i) => {
   page({
