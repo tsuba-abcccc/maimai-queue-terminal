@@ -228,7 +228,8 @@ object RoundPlanner {
         if (targetKeys.isEmpty()) return emptyMap()
 
         // The presentation assumes pending online registrations complete check-in. Execution
-        // keeps the real flag and still removes a registration that reaches its turn unsigned.
+        // keeps the real flag: a registration that reaches its turn unsigned skips one turn, and
+        // leaves the next time.
         var simulatedQueue = queue.copy(
             waiting = queue.waiting.map { registration ->
                 if (registration.requiresOnSiteCheckIn) {
@@ -587,7 +588,13 @@ object RoundPlanner {
                 when {
                     registration.key !in crossedUnavailableKeys -> retained += registration
                     registration.requiresOnSiteCheckIn -> {
-                        // A pending online registration leaves when its opportunity is reached.
+                        // Not checked in at its turn: the first time it skips one turn and keeps
+                        // waiting for its check-in at the tail, the next time it leaves.
+                        if (registration.skipsNextTurnWhenUnsigned) {
+                            movedToTail += registration.copy(
+                                temporaryAwaySkippedTurns = registration.temporaryAwaySkippedTurns + 1
+                            )
+                        }
                     }
                     registration.absenceStatus == QueueAbsenceStatus.TEMPORARILY_AWAY -> {
                         if (registration.temporaryAwaySkippedTurns < 3) {
@@ -664,7 +671,7 @@ object RoundPlanner {
     /**
      * The registrations that cannot play now and whose turn this opportunity is, in waiting
      * order: it is they whose 暂缓一次, 轮空一次 or 暂时离开 is used, and a pending online
-     * registration among them leaves.
+     * registration among them skips one turn, or leaves when it already has.
      *
      * A turn is a registration's own when it would itself have entered the playing position
      * (maintainer, 2026-11-27: “只有登记自己本该进入游玩位置的那一轮，才算轮到它”):
@@ -674,7 +681,7 @@ object RoundPlanner {
      *
      * Two open registrations that pair across a postponed or pending registration do not reach
      * it. It used to count as reached, so a 暂缓一次 could be used without the player gaining a
-     * round, and a pending registration left a round before the position shown for it.
+     * round, and a pending registration lost its turn a round before the position shown for it.
      *
      * When nobody can enter, every waiting registration that cannot play has been reached.
      */

@@ -74,7 +74,6 @@ data class OngoingNotification(
 object Reminders {
     /** Internal rule, not told to players: the check-in reminder comes with this much time left. */
     const val CHECK_IN_REMINDER_BEFORE_MS = 10 * 60_000L
-    const val CHECK_IN_LIMIT_MS = 30 * 60_000L
     private const val KEPT_EVENT_IDS = 200
 
     /** The categories of the profile's 排队通知 that are on; none while the master switch is off. */
@@ -136,12 +135,20 @@ object Reminders {
             playing -= id
             if (registration.nextGroup && registration.position == RegistrationPlace.WAITING && id !in nextGroup) {
                 nextGroup += id
-                if ("PLAYING_POSITION" in enabled) {
+                // Not checked in yet: what its turn would do, for either of the two categories
+                // (maintainer, 2026-11-30: “也要强调线上登记被轮到时仍未签到会自动移除”).
+                val unsigned = registration.onlineRegistrationPendingCheckIn
+                val category = if (unsigned && "ONLINE_CHECK_IN" in enabled) "ONLINE_CHECK_IN" else "PLAYING_POSITION"
+                if (category in enabled) {
                     reminders += Reminder(
-                        "next:$id:${registration.createdAt ?: 0}",
-                        "PLAYING_POSITION",
+                        "next:$id:${registration.createdAt ?: 0}:${registration.temporaryAwaySkippedTurns}",
+                        category,
                         "$nickname·即将轮到这份登记",
-                        "这份登记当前在${placeLabel(registration)}。请回到 ${registration.machineName} 附近。",
+                        if (unsigned) {
+                            "这份线上登记尚未签到，请尽快到现场签到。${unsignedTurnText(registration)}"
+                        } else {
+                            "这份登记当前在${placeLabel(registration)}。请回到 ${registration.machineName} 附近。"
+                        },
                         id
                     )
                 }
@@ -154,7 +161,7 @@ object Reminders {
                         "check-in:$id:$deadline",
                         "ONLINE_CHECK_IN",
                         "线上登记·请在 ${PairedQueueCopy.clockTime(deadline, zone)} 前签到",
-                        CHECK_IN_HOW,
+                        unsignedTurnText(registration) + OnlineCheckInCopy.HOW,
                         id
                     )
                 }
@@ -213,11 +220,13 @@ object Reminders {
     fun checkInDeadline(registration: AccountRegistration): Long? {
         if (!registration.onlineRegistrationPendingCheckIn) return null
         val startedAt = QueueSnapshot.parseDate(registration.onlineCheckInStartedAt ?: registration.createdAt) ?: return null
-        return startedAt + CHECK_IN_LIMIT_MS
+        return startedAt + registration.onlineCheckIn.millis
     }
 
-    /** The website's sentence (queueActionAvailability.js, onlineCheckInLimitText). */
-    const val CHECK_IN_HOW = "请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。"
+    /** What the next turn of an online registration does while it has not checked in. */
+    private fun unsignedTurnText(registration: AccountRegistration): String =
+        OnlineCheckInCopy.turnReminder(registration.onlineCheckIn, registration.temporaryAwaySkippedTurns)
+
     const val SCAN_CHECK_IN = "扫码签到"
     const val OFFLINE_TITLE = "现场终端暂时离线"
     const val OFFLINE_TEXT = "暂时无法确认这份登记的当前状态。"
@@ -275,11 +284,11 @@ object Reminders {
         }
         checkInDeadline(registration)?.let { deadline ->
             val clock = PairedQueueCopy.clockTime(deadline, zone)
-            val startedAt = deadline - CHECK_IN_LIMIT_MS
+            val limit = registration.onlineCheckIn.millis
             return OngoingNotification(
-                "线上登记·请在 $clock 前签到",
-                CHECK_IN_HOW,
-                progress = ((nowMillis - startedAt).toDouble() / CHECK_IN_LIMIT_MS).coerceIn(0.0, 1.0),
+                if (registration.nextGroup) "线上登记·即将轮到，请尽快签到" else "线上登记·请在 $clock 前签到",
+                unsignedTurnText(registration) + OnlineCheckInCopy.HOW,
+                progress = ((nowMillis - (deadline - limit)).toDouble() / limit).coerceIn(0.0, 1.0),
                 progressEnd = "$clock 签到截止"
             )
         }

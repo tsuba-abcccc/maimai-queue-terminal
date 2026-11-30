@@ -521,7 +521,7 @@ class QueueModelsTest {
     }
 
     @Test
-    fun overtimeCorrectionRemovesOnlyPendingRegistrationFromAMixedPosition() {
+    fun overtimeCorrectionSkipsOnlyPendingRegistrationFromAMixedPosition() {
         val correctedAt = 9_000L
         val pending = registration(1, PlayPreference.SOLO).copy(requiresOnSiteCheckIn = true)
         val availablePartner = registration(2, PlayPreference.SOLO)
@@ -537,8 +537,8 @@ class QueueModelsTest {
         ).advanceToWaitingPosition(setOf(3), correctedAt)
 
         assertEquals(listOf(3), corrected.playing.map { it.key })
-        assertFalse(corrected.allRegistrations.any { it.key == pending.key })
-        assertEquals(listOf(4, 9, 2), corrected.waiting.map { it.key })
+        assertEquals(listOf(4, 9, 1, 2), corrected.waiting.map { it.key })
+        assertEquals(1, corrected.waiting.first { it.key == pending.key }.temporaryAwaySkippedTurns)
         assertEquals(
             correctedAt,
             corrected.waiting.first { it.key == availablePartner.key }.lastPlayedAtMillis
@@ -2241,7 +2241,7 @@ class QueueModelsTest {
     }
 
     @Test
-    fun pendingOnlineRegistrationIsProjectedNormallyButRemovedIfStillUnsignedAtItsTurn() {
+    fun pendingOnlineRegistrationIsProjectedNormallyButSkipsItsTurnIfStillUnsigned() {
         val nowMillis = 6_000_000L
         val pending = registration(2).copy(requiresOnSiteCheckIn = true)
         val queue = MachineQueue(
@@ -2262,13 +2262,14 @@ class QueueModelsTest {
         val advanced = queue.finishRound(nowMillis)
 
         assertEquals(listOf(1, 3), advanced.playing.map { it.key })
-        assertEquals(listOf(4, 9), advanced.waiting.map { it.key })
-        assertFalse(advanced.allRegistrations.any { it.key == pending.key })
+        assertEquals(listOf(4, 9, 2), advanced.waiting.map { it.key })
+        assertEquals(1, advanced.waiting.last().temporaryAwaySkippedTurns)
     }
 
     @Test
     fun removedPendingOnlineRegistrationDoesNotReappearAcrossLaterRounds() {
-        val pending = registration(1, PlayPreference.SOLO).copy(requiresOnSiteCheckIn = true)
+        val pending = registration(1, PlayPreference.SOLO)
+            .copy(requiresOnSiteCheckIn = true, temporaryAwaySkippedTurns = 1)
         val initial = MachineQueue(
             playing = listOf(registration(9, PlayPreference.SOLO)),
             waiting = listOf(
@@ -2289,7 +2290,7 @@ class QueueModelsTest {
     }
 
     @Test
-    fun pendingOnlineRegistrationExpiresAfterThirtyMinutesWithoutStartingNextRound() {
+    fun pendingOnlineRegistrationExpiresAfterFortyFiveMinutesWithoutStartingNextRound() {
         val createdAtMillis = 8_000_000L
         val pending = registration(1).copy(
             createdAtMillis = createdAtMillis,
@@ -2314,7 +2315,7 @@ class QueueModelsTest {
     }
 
     @Test
-    fun completedCheckInCancelsTheThirtyMinuteExpiry() {
+    fun completedCheckInCancelsTheExpiry() {
         val createdAtMillis = 9_000_000L
         val queue = MachineQueue(
             waiting = listOf(

@@ -15,7 +15,10 @@ import {
 } from './pairedQueueCopy.js'
 import {
   SKIP_ONE_TURN_EXPLANATION,
+  normalizeOnlineCheckIn,
   onlineCheckInLimitText,
+  onlineCheckInTurnNotice,
+  ONLINE_CHECK_IN_BEFORE_1_1_0,
   skipOneTurnLimitNotice
 } from './queueActionAvailability.js'
 import { soloPassTileText } from './soloPassCopy.js'
@@ -528,6 +531,7 @@ export function normalizeSnapshotFields(data) {
       ) || 1
     ),
     registrationOpen: data?.registration_open ?? data?.registrationOpen ?? true,
+    onlineCheckIn: normalizeOnlineCheckIn(data?.online_check_in ?? data?.onlineCheckIn),
     businessHours: normalizeBusinessHours(data?.business_hours ?? data?.businessHours),
     terminal: data?.terminal ?? { online: true },
     venue: data?.venue && typeof data.venue === 'object' ? {
@@ -607,7 +611,8 @@ export function queueOnlineRegistrationSummary(state) {
   if (!state.machines.some((machine) => (
     machine.synced && machine.operational && machine.registrationCount < 20
   ))) return '当前没有可以接收新登记的机台'
-  return '使用现场玩家资料加入；创建登记后须在 30 分钟内到现场签到'
+  const { minutes } = state.onlineCheckIn ?? ONLINE_CHECK_IN_BEFORE_1_1_0
+  return `使用现场玩家资料加入；创建登记后须在 ${minutes} 分钟内、轮到游玩之前到现场签到`
 }
 
 export function queueAvailability(state) {
@@ -961,7 +966,7 @@ export function queueSelfStatusDetail(state) {
       ? '本轮游玩计时会在恢复正常使用后从头开始。'
       : ''
     const checkInTimerNotice = registration.onlineRegistrationPendingCheckIn
-      ? '机台停止使用期间，30 分钟签到计时暂停；恢复正常使用后会从头开始。'
+      ? '机台停止使用期间，签到计时暂停；恢复正常使用后会从头开始。'
       : ''
     return `停止原因：${stopReasonLabel(
       location.machine.stopReason,
@@ -971,7 +976,9 @@ export function queueSelfStatusDetail(state) {
   if (registration.onlineRegistrationPendingCheckIn) {
     return onlineCheckInLimitText({
       restarted: hasRestartedOnlineCheckInWindow(registration),
-      tellsHowToCheckIn: true
+      tellsHowToCheckIn: true,
+      rule: state.onlineCheckIn,
+      skippedTurns: registration.temporaryAwaySkippedTurns
     })
   }
   if (registration.temporarilyAway) {
@@ -988,6 +995,17 @@ export function queueSelfStatusDetail(state) {
   if (registration.deferredOnce) return '下一次轮到这份登记时不会进入游玩位置。这份登记保持当前顺序，并在跳过这次机会后自动解除暂缓。'
   if (location.kind === 'PLAYING') return state.partnerText
   return state.partnerText
+}
+
+// The part of queueSelfStatusDetail that is shown in bold: what happens at the turn of an online
+// registration that has not checked in; empty where the detail does not say it.
+export function queueSelfStatusHighlight(state) {
+  const { location } = state
+  if (
+    !state.terminalOnline || !location || !location.machine.operational ||
+    !location.registration.onlineRegistrationPendingCheckIn
+  ) return ''
+  return onlineCheckInTurnNotice(state.onlineCheckIn, location.registration.temporaryAwaySkippedTurns)
 }
 
 export function queueSelfTone(state) {
@@ -1208,7 +1226,7 @@ export function eventOutcomeTitle(event) {
     TEMPORARY_AWAY_EXPIRED: '暂时离开期间第 4 次轮到，登记已自动移除',
     ONLINE_REGISTRATION_ADDED: '线上登记已经创建，请按时到现场签到',
     ONLINE_CHECK_IN_COMPLETED: '已完成现场签到',
-    ONLINE_CHECK_IN_TIMED_OUT: '超过 30 分钟未签到，登记已自动移除',
+    ONLINE_CHECK_IN_TIMED_OUT: '超过签到时限仍未签到，登记已自动移除',
     ONLINE_CHECK_IN_MISSED: '轮到进入游玩位置时未签到，登记已自动移除',
     REGISTRATION_REMOVED: '这份登记已不在队列中',
     REGISTRATION_CLOSED: '登记排队已经关闭',

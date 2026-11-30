@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abcccc.maimaiqueue.CardBackground
@@ -37,6 +38,8 @@ import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.CommandDelivery
 import com.abcccc.maimaiqueue.player.DetailBlock
+import com.abcccc.maimaiqueue.player.OnlineCheckInCopy
+import com.abcccc.maimaiqueue.player.OnlineCheckInRule
 import com.abcccc.maimaiqueue.player.OnlineJoinAudience
 import com.abcccc.maimaiqueue.player.OnlineJoinChoices
 import com.abcccc.maimaiqueue.player.OnlineJoinContext
@@ -233,13 +236,23 @@ class OnlineJoinCallbacks(
     val onLeave: () -> Unit
 )
 
-/** The website's sentence under 须在 30 分钟内完成签到, before the registration is created. */
-private const val CHECK_IN_NOTICE_BEFORE =
-    "创建后，这份登记会显示为“线上登记·待签到”。到现场后，请扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。"
+/** The website's notice about the check-in, before the registration is created and after. */
+@Composable
+private fun CheckInNotice(rule: OnlineCheckInRule, created: Boolean, top: Dp = 12.dp, end: String = "") {
+    val turn = OnlineCheckInCopy.turnNotice(rule)
+    NoticeBox(
+        OnlineCheckInCopy.noticeTitle(rule),
+        (if (created) "" else "创建后，这份登记会显示为“线上登记·待签到”。") +
+            OnlineCheckInCopy.HOW + OnlineCheckInCopy.expiryText(rule) + turn +
+            "完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。" + end,
+        NoticeTone.ONLINE,
+        top = top,
+        emphasized = turn
+    )
+}
 
-/** The same notice after it was created. */
-private const val CHECK_IN_NOTICE_AFTER =
-    "到现场后，请扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。"
+private fun QueueView?.checkInRule(): OnlineCheckInRule =
+    this?.snapshot?.fields?.onlineCheckIn ?: OnlineCheckInRule.BEFORE_1_1_0
 
 @Composable
 fun OnlineJoinScreen(join: OnlineJoinController, view: QueueView?, callbacks: OnlineJoinCallbacks) {
@@ -261,7 +274,13 @@ fun OnlineJoinScreen(join: OnlineJoinController, view: QueueView?, callbacks: On
             val existing = state.lookup?.existingRegistration
             val pending = existing?.optBoolean("online_registration_pending_check_in") == true
             val text = "当前在${join.existingText()}。" +
-                if (pending) "这份线上登记仍需在创建后的 30 分钟内到现场完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。" else ""
+                if (pending) {
+                    val rule = view.checkInRule()
+                    OnlineCheckInCopy.existingText(rule) +
+                        OnlineCheckInCopy.turnNotice(rule, existing.optInt("temporary_away_skipped_turns"))
+                } else {
+                    ""
+                }
             ResultPage(
                 mark = ResultMark.INFO,
                 top = 150.dp,
@@ -302,11 +321,11 @@ fun OnlineJoinScreen(join: OnlineJoinController, view: QueueView?, callbacks: On
             text = state.resultDetail,
             primary = "查看排队状态" to callbacks.onLeave
         ) {
-            NoticeBox(
-                "须在 30 分钟内完成签到",
-                CHECK_IN_NOTICE_AFTER + if (state.lookup?.profile?.setupComplete == false) "到场后须先在终端补全玩家资料，才能签到。" else "",
-                NoticeTone.ONLINE,
-                top = 18.dp
+            CheckInNotice(
+                view.checkInRule(),
+                created = true,
+                top = 18.dp,
+                end = if (state.lookup?.profile?.setupComplete == false) "到场后须先在终端补全玩家资料，才能签到。" else ""
             )
             val tick = join.reminderTick
             if (tick != null) {
@@ -401,7 +420,7 @@ private fun ConfirmOnlinePage(join: OnlineJoinController, view: QueueView?, call
             view.ownAvatarUrl(profile.profileId, profile.publicPlayerId)
         )
         MachineChoices(join, context, "排队机台")
-        NoticeBox("须在 30 分钟内完成签到", CHECK_IN_NOTICE_BEFORE, NoticeTone.ONLINE)
+        CheckInNotice(context.state.onlineCheckIn, created = false)
         if (!profile.setupComplete) {
             PageNote("这份玩家资料尚未补全排队通知设置和 QQ 显示范围。线上登记可以先创建；到场后须先在终端补全资料，才能签到。")
         }

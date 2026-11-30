@@ -702,7 +702,9 @@ class QueueEngineDifferentialTest {
     @Test
     fun restoreSnapshotNeverRestoresRegistrationsRemovedForMissedCheckIn() {
         val current = registration(1, PlayPreference.SOLO)
+        // The turn at which it leaves: it has skipped its first one already.
         val pending = registration(2, PlayPreference.SOLO, pendingCheckIn = true)
+            .copy(temporaryAwaySkippedTurns = 1)
         val before = MachineQueue(
             playing = listOf(current),
             waiting = listOf(pending),
@@ -840,7 +842,7 @@ class QueueEngineDifferentialTest {
         )
 
         assertEquals(listOf(target.key), result.playing.map(Registration::key))
-        assertTrue(result.allRegistrations.none { it.key == pending.key })
+        assertEquals(1, result.allRegistrations.first { it.key == pending.key }.temporaryAwaySkippedTurns)
         assertEquals(
             QueueAbsenceStatus.NONE,
             result.allRegistrations.first { it.key == deferred.key }.absenceStatus
@@ -862,8 +864,8 @@ class QueueEngineDifferentialTest {
         val result = appliedQueue(queue, QueueAction.EnterPlayingPosition(machineA))
 
         assertTrue(result.playing.isEmpty())
-        assertTrue(result.allRegistrations.none { it.key == pending.key })
-        assertEquals(1, result.waiting.single().temporaryAwaySkippedTurns)
+        assertEquals(listOf(pending.key, away.key), result.waiting.map(Registration::key))
+        assertTrue(result.waiting.all { it.temporaryAwaySkippedTurns == 1 })
         assertTrue(result.invariantViolations().isEmpty())
     }
 

@@ -18,6 +18,9 @@ internal fun queueUndoFeedbackOutcome(
         registration.absenceStatus == QueueAbsenceStatus.TEMPORARILY_AWAY &&
             registration.temporaryAwaySkippedTurns >= 3
     }
+    val pendingCheckInSkipped = afterQueue.allRegistrations.filter { registration ->
+        beforeByKey[registration.key]?.let(registration::skippedItsTurnUnsigned) == true
+    }
     val deferredCleared = afterQueue.allRegistrations.filter { registration ->
         beforeByKey[registration.key]?.absenceStatus == QueueAbsenceStatus.DEFER_ONE_ROUND &&
             registration.absenceStatus == QueueAbsenceStatus.NONE
@@ -48,6 +51,9 @@ internal fun queueUndoFeedbackOutcome(
             add(
                 "${quotedNames(pendingCheckInRemoved)}尚未完成现场签到，相关登记已自动移除；撤销本轮操作时不会恢复。"
             )
+        }
+        if (pendingCheckInSkipped.isNotEmpty()) {
+            add(OnlineCheckInCopy.skippedOutcome(quotedNames(pendingCheckInSkipped)))
         }
         if (deferredCleared.isNotEmpty()) {
             add(

@@ -4297,13 +4297,14 @@ def serialize_account_registrations(
                 ),
                 "paired_machine_id": machine.get("paired_machine_id"),
                 "machine_capacity": machine_capacity(machine),
-                # When the registration was created and when its 30 minutes to check in began,
-                # for the player app's ongoing notification (its progress, and 请在 HH:mm 前
-                # 签到; design 4.4, 2026-11-28).
+                # When the registration was created, when its time to check in began and how
+                # long that is, for the player app's ongoing notification (its progress, and
+                # 请在 HH:mm 前签到; design 4.4, 2026-11-28).
                 "created_at": registration.get("created_at"),
                 "online_check_in_started_at": registration.get(
                     "online_check_in_started_at", registration.get("created_at")
                 ),
+                "online_check_in": snapshot_online_check_in(snapshot),
                 # In a playing position: since when the round runs, and the nicknames of the
                 # other registrations of the same group (已游玩 N 分钟, 与“小雨”共同游玩).
                 "playing_started_at": context.get("playing_started_at")
@@ -12250,6 +12251,7 @@ def serialize_registration_context(context: dict[str, Any]) -> dict[str, Any]:
         "online_registration_pending_check_in": registration.get(
             "online_registration_pending_check_in", False
         ),
+        "temporary_away_skipped_turns": registration.get("temporary_away_skipped_turns", 0),
     }
 
 
@@ -13804,6 +13806,7 @@ def normalize_snapshot(payload: dict[str, Any], device_id: str) -> dict[str, Any
     on_site_code_supported = payload.get("on_site_code_supported", False)
     if type(on_site_code_supported) is not bool:
         raise ValidationError("on_site_code_supported 必须是布尔值。")
+    online_check_in = normalize_online_check_in(payload.get("online_check_in"))
     queue_rules = normalize_public_queue_rules(payload.get("queue_rules"))
     terminal_policy = normalize_terminal_policy(
         payload,
@@ -13916,6 +13919,7 @@ def normalize_snapshot(payload: dict[str, Any], device_id: str) -> dict[str, Any
         "website_remote_enabled": website_remote_enabled,
         "onebot_sync_enabled": onebot_sync_enabled,
         "on_site_code_supported": on_site_code_supported,
+        "online_check_in": online_check_in,
         "queue_rules": queue_rules,
         "management_policy_supported": terminal_policy["supported"],
         "management_app_bound": terminal_policy["management_app_bound"],
@@ -14426,6 +14430,28 @@ def normalize_venue_business_hours(source: Any) -> dict[str, Any]:
         "default_hours": default_hours,
         "weekly_hours": weekly_hours,
     }
+
+
+# Terminals before 1.1.0 remove an online registration that has not checked in after 30 minutes
+# or at its first turn; they do not say so in their snapshots.
+ONLINE_CHECK_IN_BEFORE_1_1_0 = {"minutes": 30, "skipped_turns": 0}
+
+
+def normalize_online_check_in(source: Any) -> dict[str, int]:
+    """How long an online registration may wait for its check-in, and how many turns it may miss
+    before it is removed, as the terminal carries it out."""
+    if source is None:
+        return dict(ONLINE_CHECK_IN_BEFORE_1_1_0)
+    if not isinstance(source, dict):
+        raise ValidationError("online_check_in 必须是对象。")
+    return {
+        "minutes": read_integer(source, "minutes", minimum=1, maximum=24 * 60),
+        "skipped_turns": read_integer(source, "skipped_turns", minimum=0, maximum=3),
+    }
+
+
+def snapshot_online_check_in(snapshot: dict[str, Any]) -> dict[str, int]:
+    return snapshot.get("online_check_in") or dict(ONLINE_CHECK_IN_BEFORE_1_1_0)
 
 
 def normalize_public_queue_rules(source: Any) -> dict[str, bool]:

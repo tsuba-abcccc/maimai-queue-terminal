@@ -113,9 +113,9 @@ fun SheetTitle(title: String, icon: OperationIcon? = null, centred: Boolean = fa
 }
 
 @Composable
-fun SheetText(text: String, centred: Boolean = false) {
+fun SheetText(text: String, centred: Boolean = false, emphasized: String = "") {
     Text(
-        text,
+        emphasize(text, emphasized),
         color = SecondaryText,
         fontSize = 14.sp,
         lineHeight = 21.sp,

@@ -2644,6 +2644,14 @@ internal fun buildPublicQueueSnapshot(
     // 1.1.0: this terminal shows the on-site codes and checks in an online registration whose
     // player read one (S7, design T1, T2).
     put("on_site_code_supported", true)
+    // How long an online registration may wait for its check-in, and how many turns it may miss
+    // before it is removed. Terminals without this remove it after 30 minutes or at its first turn.
+    put(
+        "online_check_in",
+        JSONObject()
+            .put("minutes", ONLINE_REGISTRATION_CHECK_IN_MINUTES)
+            .put("skipped_turns", ONLINE_REGISTRATION_UNSIGNED_SKIPPED_TURNS)
+    )
     put("onebot_sync_enabled", displaySettings.oneBotSyncEnabled)
     put("management_policy_supported", displaySettings.managementPolicySupported)
     put("management_app_bound", displaySettings.managementAppBound)

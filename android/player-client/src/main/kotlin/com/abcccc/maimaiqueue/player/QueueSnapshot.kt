@@ -464,7 +464,8 @@ object QueueSnapshot {
                 queueOperations = capabilities?.array("queue_operations")?.strings()
             ),
             testData = data.flag("test_data") || data.flag("testData"),
-            capturedAt = if (capturedAt == null) nowMillis else jsTime(capturedAt)
+            capturedAt = if (capturedAt == null) nowMillis else jsTime(capturedAt),
+            onlineCheckIn = OnlineCheckInRule.fromJson(data.either("online_check_in", "onlineCheckIn") as? JSONObject)
         )
     }
 
@@ -522,7 +523,8 @@ object QueueSnapshot {
             closingGrace = closingGrace(fields.businessHours, online),
             outsideBusinessHours = outsideBusinessHours(fields.businessHours),
             registrationOpen = fields.registrationOpen,
-            machines = snapshot.machines
+            machines = snapshot.machines,
+            onlineCheckIn = fields.onlineCheckIn
         )
     }
 
@@ -544,7 +546,7 @@ object QueueSnapshot {
         !state.capabilities.onlineRegistration -> "现场暂未开放线上登记"
         !state.registrationOpen -> if (state.outsideBusinessHours) "当前不接收新的排队登记" else "当前采用现场自然排队"
         state.machines.none(::canTakeNewRegistration) -> "当前没有可以接收新登记的机台"
-        else -> "使用现场玩家资料加入；创建登记后须在 30 分钟内到现场签到"
+        else -> "使用现场玩家资料加入；创建登记后须在 ${state.onlineCheckIn.minutes} 分钟内、轮到游玩之前到现场签到"
     }
 
     fun availability(state: QueuePageState): Availability? = when {
@@ -889,6 +891,21 @@ object QueueSnapshot {
         }
     }
 
+    /**
+     * The part of [selfStatusDetail] that is shown in bold: what happens at the turn of an online
+     * registration that has not checked in; empty where the detail does not say it.
+     */
+    fun selfStatusHighlight(state: SelfState): String {
+        val location = state.location
+        if (
+            !state.terminalOnline || location == null || !location.machine.operational ||
+            !location.registration.onlineRegistrationPendingCheckIn
+        ) {
+            return ""
+        }
+        return OnlineCheckInCopy.turnNotice(state.onlineCheckIn, location.registration.temporaryAwaySkippedTurns)
+    }
+
     fun selfStatusDetail(state: SelfState): String? {
         val location = state.location
         if (!state.terminalOnline) {
@@ -921,7 +938,7 @@ object QueueSnapshot {
         if (!location.machine.operational) {
             val playingTimerNotice = if (location.machine.playing.isNotEmpty()) "本轮游玩计时会在恢复正常使用后从头开始。" else ""
             val checkInTimerNotice = if (registration.onlineRegistrationPendingCheckIn) {
-                "机台停止使用期间，30 分钟签到计时暂停；恢复正常使用后会从头开始。"
+                "机台停止使用期间，签到计时暂停；恢复正常使用后会从头开始。"
             } else {
                 ""
             }
@@ -929,9 +946,11 @@ object QueueSnapshot {
                 "登记顺序仍然保留。$playingTimerNotice$checkInTimerNotice"
         }
         if (registration.onlineRegistrationPendingCheckIn) {
-            return QueueActions.onlineCheckInLimitText(
+            return OnlineCheckInCopy.limitText(
                 restarted = hasRestartedOnlineCheckInWindow(registration),
-                tellsHowToCheckIn = true
+                tellsHowToCheckIn = true,
+                rule = state.onlineCheckIn,
+                skippedTurns = registration.temporaryAwaySkippedTurns
             )
         }
         if (registration.temporarilyAway) {
@@ -1149,7 +1168,7 @@ object QueueSnapshot {
         "TEMPORARY_AWAY_EXPIRED" to "暂时离开期间第 4 次轮到，登记已自动移除",
         "ONLINE_REGISTRATION_ADDED" to "线上登记已经创建，请按时到现场签到",
         "ONLINE_CHECK_IN_COMPLETED" to "已完成现场签到",
-        "ONLINE_CHECK_IN_TIMED_OUT" to "超过 30 分钟未签到，登记已自动移除",
+        "ONLINE_CHECK_IN_TIMED_OUT" to "超过签到时限仍未签到，登记已自动移除",
         "ONLINE_CHECK_IN_MISSED" to "轮到进入游玩位置时未签到，登记已自动移除",
         "REGISTRATION_REMOVED" to "这份登记已不在队列中",
         "REGISTRATION_CLOSED" to "登记排队已经关闭",

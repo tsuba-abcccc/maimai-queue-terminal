@@ -94,7 +94,14 @@ import {
   initialPassingChoices,
   initialPreferenceChoice,
   leaveConfirmation,
-  onlineCheckInLimitText,
+  onlineCheckInExistingText,
+  onlineCheckInExpiryText,
+  onlineCheckInLimitParts,
+  onlineCheckInNoticeTitle,
+  onlineCheckInStateText,
+  onlineCheckInTurnNotice,
+  ONLINE_CHECK_IN_BEFORE_1_1_0,
+  ONLINE_CHECK_IN_HOW,
   postponeChoiceCards,
   postponeChooserHeading,
   postponeConfirmation,
@@ -180,6 +187,7 @@ import {
   queueRegistrationTimeText,
   queueSelfPartnerText,
   queueSelfStatusDetail,
+  queueSelfStatusHighlight,
   queueSelfStatusTitle,
   queueSelfTone,
   queueSnapshotAgeMillis,
@@ -249,6 +257,7 @@ const machineGroups = ref([{ id: DEFAULT_MACHINE_GROUP_ID, name: '分组 1' }])
 const defaultMachineGroupId = ref(DEFAULT_MACHINE_GROUP_ID)
 const activeMachineGroupId = ref(DEFAULT_MACHINE_GROUP_ID)
 const registrationOpen = ref(null)
+const onlineCheckIn = ref(ONLINE_CHECK_IN_BEFORE_1_1_0)
 const businessHours = ref({
   enabled: false,
   outside: false,
@@ -674,6 +683,7 @@ function queuePageState() {
     closingGrace: businessHoursClosingGrace.value,
     outsideBusinessHours: outsideBusinessHours.value,
     registrationOpen: registrationOpen.value,
+    onlineCheckIn: onlineCheckIn.value,
     machines: machines.value
   }
 }
@@ -984,6 +994,7 @@ function applyServerData(data) {
     ))?.id || normalizedMachines[0].id
   }
   registrationOpen.value = fields.registrationOpen
+  onlineCheckIn.value = fields.onlineCheckIn
   businessHours.value = fields.businessHours
   terminal.value = fields.terminal
   venue.value = fields.venue
@@ -1990,10 +2001,12 @@ function detailTransferPrompt(registration) {
 
 // The time limit of a pending online registration in the detail, in the terminal's words; the
 // player's own registration adds where and how to check in.
-function detailCheckInLimitText(detail) {
-  return onlineCheckInLimitText({
+function detailCheckInLimitParts(detail) {
+  return onlineCheckInLimitParts({
     restarted: hasRestartedOnlineCheckInWindow(detail.registration),
-    tellsHowToCheckIn: isMarkedRegistration(detail.registration)
+    tellsHowToCheckIn: isMarkedRegistration(detail.registration),
+    rule: onlineCheckIn.value,
+    skippedTurns: detail.registration.temporaryAwaySkippedTurns
   })
 }
 
@@ -2392,6 +2405,7 @@ function queueSelfState() {
     markedSelf: markedSelf.value,
     terminalOnline: terminalOnline.value,
     snapshotStale: snapshotStale.value,
+    onlineCheckIn: onlineCheckIn.value,
     ambiguous: markedSelfAmbiguous.value,
     accountSessionActive: accountSessionActive.value,
     queueId: queueId.value,
@@ -2406,6 +2420,15 @@ function markedSelfStatusTitle() {
 
 function markedSelfStatusDetail() {
   return queueSelfStatusDetail(queueSelfState())
+}
+
+// markedSelfStatusDetail with the part that is shown in bold set apart.
+function markedSelfStatusParts() {
+  const text = markedSelfStatusDetail() || ''
+  const highlighted = queueSelfStatusHighlight(queueSelfState())
+  const start = highlighted ? text.indexOf(highlighted) : -1
+  if (start < 0) return { before: text, highlighted: '', after: '' }
+  return { before: text.slice(0, start), highlighted, after: text.slice(start + highlighted.length) }
 }
 
 function markedSelfTone() {
@@ -3256,7 +3279,7 @@ onBeforeUnmount(() => {
         <span class="queue-self-eyebrow">我的排队</span>
         <h2>{{ activeSelfIdentity.displayId }}</h2>
         <strong class="queue-self-status-badge">{{ markedSelfStatusTitle() }}</strong>
-        <p v-if="markedSelfStatusDetail()">{{ markedSelfStatusDetail() }}</p>
+        <p v-if="markedSelfStatusDetail()">{{ markedSelfStatusParts().before }}<strong v-if="markedSelfStatusParts().highlighted">{{ markedSelfStatusParts().highlighted }}</strong>{{ markedSelfStatusParts().after }}</p>
         <div v-if="markedSelfLocation" class="queue-self-facts">
           <span><MapPin :size="13" aria-hidden="true" />{{ markedSelfLocation.label }}</span>
           <span v-if="markedSelfLocation.registration.noShowCount > 0">
@@ -3811,8 +3834,8 @@ onBeforeUnmount(() => {
               <div class="queue-online-check-in-notice">
                 <TriangleAlert :size="18" aria-hidden="true" />
                 <p>
-                  <strong>须在 30 分钟内完成签到</strong>
-                  <span>创建后，这份登记会显示为“线上登记·待签到”。到现场后，请扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
+                  <strong>{{ onlineCheckInNoticeTitle(onlineCheckIn) }}</strong>
+                  <span>创建后，这份登记会显示为“线上登记·待签到”。{{ ONLINE_CHECK_IN_HOW }}{{ onlineCheckInExpiryText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</b>完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
                   <span v-if="!onlineJoinProfile.setupComplete">这份玩家资料尚未补全排队通知设置和 QQ 显示范围。线上登记可以先创建；到场后须先在终端补全资料，才能签到。</span>
                 </p>
               </div>
@@ -3844,9 +3867,7 @@ onBeforeUnmount(() => {
                 <UserRoundCheck :size="23" />
               </span>
               <strong>这名玩家已经有一份有效登记，不能重复加入。</strong>
-              <p>当前在{{ existingOnlineRegistrationText() }}。{{ onlineJoinExistingRegistration.online_registration_pending_check_in
-                ? '这份线上登记仍需在创建后的 30 分钟内到现场完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。'
-                : '' }}</p>
+              <p>当前在{{ existingOnlineRegistrationText() }}。<template v-if="onlineJoinExistingRegistration.online_registration_pending_check_in">{{ onlineCheckInExistingText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn, onlineJoinExistingRegistration.temporary_away_skipped_turns || 0) }}</b></template></p>
               <p v-if="onlineJoinExistingRegistration.online_registration_pending_check_in && !onlineJoinProfile.setupComplete">这份玩家资料尚未补全。到场后须先在终端补全资料，才能签到。</p>
               <button class="queue-online-primary" type="button"
                 @click="openExistingOnlineRegistration(onlineJoinExistingRegistration)">
@@ -3899,8 +3920,8 @@ onBeforeUnmount(() => {
               <div v-if="!onlineJoinPostApplyEvent" class="queue-online-check-in-notice">
                 <TriangleAlert :size="18" aria-hidden="true" />
                 <p>
-                  <strong>须在 30 分钟内完成签到</strong>
-                  <span>到现场后，请扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
+                  <strong>{{ onlineCheckInNoticeTitle(onlineCheckIn) }}</strong>
+                  <span>{{ ONLINE_CHECK_IN_HOW }}{{ onlineCheckInExpiryText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</b>完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
                   <span v-if="!onlineJoinProfile?.setupComplete">到场后须先在终端补全玩家资料，才能签到。</span>
                 </p>
               </div>
@@ -4119,7 +4140,7 @@ onBeforeUnmount(() => {
             <template v-else>
               <div class="queue-detail-pills">
                 <span v-if="selectedDetail.registration.onlineRegistrationPendingCheckIn" class="is-online">
-                  线上登记·待签到
+                  {{ onlineCheckInStateText(selectedDetail.registration.temporaryAwaySkippedTurns) }}
                 </span>
                 <span v-else-if="selectedDetail.registration.onlineRegistrationCheckedIn" class="is-online">
                   {{ ONLINE_REGISTRATION_CHECKED_IN_FACT }}
@@ -4139,7 +4160,7 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <p v-if="selectedDetail.registration.onlineRegistrationPendingCheckIn" class="queue-detail-check-in">
-                {{ detailCheckInLimitText(selectedDetail) }}
+                {{ detailCheckInLimitParts(selectedDetail).before }}<strong>{{ detailCheckInLimitParts(selectedDetail).highlighted }}</strong>{{ detailCheckInLimitParts(selectedDetail).after }}
               </p>
               <p v-if="detailArrangementSentence(selectedDetail)" class="queue-detail-arrangement">
                 {{ detailArrangementSentence(selectedDetail) }}
@@ -4748,6 +4769,8 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
 .queue-detail-pills span.is-online { color: var(--queue-online); background: var(--queue-soft-online); }
 .queue-detail-arrangement { margin: 12px 0 0; padding: 9px 11px; border-radius: 8px; color: var(--queue-blue); background: var(--queue-soft-blue); font-size: 12px; font-weight: 570; line-height: 1.6; }
 .queue-arrangement-highlight { color: var(--queue-blue); font-weight: 570; }
+.queue-detail-check-in strong, .queue-online-check-in-notice b, .queue-self-main > p strong { font-weight: 640; }
+.queue-online-check-in-notice b, .queue-self-main > p strong { color: var(--queue-text); }
 .queue-detail-check-in { margin: 12px 0 0; padding: 9px 11px; border-radius: 8px; color: var(--queue-online); background: var(--queue-soft-online); font-size: 12px; line-height: 1.6; }
 .queue-detail-estimate-note { margin: 14px 0 0; color: var(--queue-secondary); font-size: 12px; line-height: 1.65; }
 .queue-detail-passing { margin: 12px 0 0; color: var(--queue-secondary); font-size: 12px; line-height: 1.6; }

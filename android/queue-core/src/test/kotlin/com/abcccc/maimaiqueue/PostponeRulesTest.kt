@@ -248,10 +248,73 @@ class PostponeRulesTest {
         val first = queue.finishRound(NOW)
         assertEquals(listOf(1, 3), first.playingKeys())
         assertTrue("轮到之前不移除", first.waiting.first().let { it.key == 2 && it.requiresOnSiteCheckIn })
-        // Its own turn: still not checked in, it leaves and 4 plays.
+        // Its own turn: still not checked in, it skips this one at the tail and 4 plays.
         val second = first.finishRound(NOW + 1)
         assertEquals(listOf(4), second.playingKeys())
-        assertTrue(second.allRegistrations.none { it.key == 2 })
+        assertEquals(2, second.waiting.last().key)
+        assertTrue(second.waiting.last().let { it.requiresOnSiteCheckIn && it.temporaryAwaySkippedTurns == 1 })
+    }
+
+    /** Maintainer, 2026-11-30: “线上登记第一次轮到时未签到轮空一次，第二次移除”. */
+    @Test
+    fun anUnsignedRegistrationSkipsItsFirstTurnAndLeavesAtItsSecond() {
+        val pending = registration(2).copy(requiresOnSiteCheckIn = true, onSiteCheckInStartedAtMillis = NOW)
+        val queue = MachineQueue(
+            playing = listOf(registration(9)),
+            waiting = listOf(pending, registration(3)),
+            playingStartedAtMillis = 1L
+        )
+        val first = queue.finishRound(NOW)
+        assertEquals(listOf(3), first.playingKeys())
+        assertEquals(listOf(9, 2), first.waiting.map(Registration::key))
+        val skipped = first.waiting.last()
+        assertEquals(1, skipped.temporaryAwaySkippedTurns)
+        // It still waits for its check-in, with the time that was running.
+        assertTrue(skipped.requiresOnSiteCheckIn)
+        assertEquals(NOW, skipped.onSiteCheckInStartedAtMillis)
+        assertFalse(skipped.skipsNextTurnWhenUnsigned)
+
+        val second = first.finishRound(NOW + 1)
+        assertEquals(listOf(9), second.playingKeys())
+        assertTrue("没有轮到时不移除", second.waiting.any { it.key == 2 })
+        val third = second.finishRound(NOW + 2)
+        assertEquals(listOf(3), third.playingKeys())
+        assertTrue(third.allRegistrations.none { it.key == 2 })
+    }
+
+    @Test
+    fun checkingInAfterTheSkippedTurnKeepsThePlaceAtTheTail() {
+        val pending = registration(2).copy(requiresOnSiteCheckIn = true, onSiteCheckInStartedAtMillis = NOW)
+        val skipped = MachineQueue(
+            playing = listOf(registration(9)),
+            waiting = listOf(pending, registration(3)),
+            playingStartedAtMillis = 1L
+        ).finishRound(NOW)
+        val checkedIn = skipped.checkIn(2)
+        assertEquals(listOf(9, 2), checkedIn.waiting.map(Registration::key))
+        val next = checkedIn.finishRound(NOW + 1).finishRound(NOW + 2)
+        assertEquals(listOf(2), next.playingKeys())
+        // The skipped turn counts with those of 轮空一次 and 暂时离开 until a round is played.
+        assertEquals(1, next.playing.single().temporaryAwaySkippedTurns)
+        assertEquals(0, next.finishRound(NOW + 3).waiting.last().temporaryAwaySkippedTurns)
+    }
+
+    @Test
+    fun theTimeLimitRemovesAnUnsignedRegistrationWhicheverTurnItHasMissed() {
+        listOf(0, 1).forEach { skippedTurns ->
+            val queue = MachineQueue(
+                waiting = listOf(
+                    registration(2).copy(
+                        requiresOnSiteCheckIn = true,
+                        onSiteCheckInStartedAtMillis = NOW,
+                        temporaryAwaySkippedTurns = skippedTurns
+                    )
+                )
+            )
+            val limit = 45 * 60_000L
+            assertEquals(1, queue.removeExpiredOnlineRegistrations(NOW + limit - 1).waiting.size)
+            assertEquals(0, queue.removeExpiredOnlineRegistrations(NOW + limit).waiting.size)
+        }
     }
 
     @Test

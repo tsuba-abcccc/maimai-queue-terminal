@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -367,7 +369,7 @@ enum class NoticeTone { WARNING, DANGER, INFO, ONLINE, ABSENCE }
 
 /** A notice box (.notice): a bold first line and the explanation. */
 @Composable
-fun NoticeBox(title: String?, text: String, tone: NoticeTone, top: Dp = 12.dp) {
+fun NoticeBox(title: String?, text: String, tone: NoticeTone, top: Dp = 12.dp, emphasized: String = "") {
     val (background, color) = when (tone) {
         NoticeTone.WARNING -> WarningBackground to WarningText
         NoticeTone.DANGER -> NoShowStatusBackground to NoShowStatusColor
@@ -384,8 +386,18 @@ fun NoticeBox(title: String?, text: String, tone: NoticeTone, top: Dp = 12.dp) {
             Text(title, color = if (tone == NoticeTone.INFO) PrimaryText else color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 19.sp)
             Spacer(Modifier.height(2.dp))
         }
-        Text(text, color = color, fontSize = 12.sp, lineHeight = 17.sp)
+        Text(emphasize(text, emphasized), color = color, fontSize = 12.sp, lineHeight = 17.sp)
     }
+}
+
+/** [text] with [part] of it in bold; all of it plain where it does not contain [part]. */
+fun emphasize(text: String, part: String): AnnotatedString {
+    val start = if (part.isEmpty()) -1 else text.indexOf(part)
+    if (start < 0) return AnnotatedString(text)
+    return AnnotatedString(
+        text,
+        listOf(AnnotatedString.Range(SpanStyle(fontWeight = FontWeight.SemiBold), start, start + part.length))
+    )
 }
 
 /** A white group of rows with a border (.group). */

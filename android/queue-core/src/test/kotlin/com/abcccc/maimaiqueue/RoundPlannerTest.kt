@@ -317,7 +317,7 @@ class RoundPlannerTest {
 
         assertEquals(listOf(4), plan.preview?.nextRegistrations?.map { it.key })
         assertEquals(listOf(4), result.playing.map { it.key })
-        assertTrue(result.allRegistrations.none { it.key == 1 })
+        assertEquals(1, result.waiting.first { it.key == 1 }.temporaryAwaySkippedTurns)
         assertEquals(QueueAbsenceStatus.NONE, result.waiting.first { it.key == 2 }.absenceStatus)
         assertEquals(1, result.waiting.first { it.key == 3 }.temporaryAwaySkippedTurns)
         assertEquals(5_000L, result.waiting.first { it.key == 9 }.lastPlayedAtMillis)
@@ -435,8 +435,8 @@ class RoundPlannerTest {
         assertTrue(plan.preview?.nextRegistrations?.isEmpty() == true)
         assertEquals(setOf(1, 2), plan.preview?.unavailableRegistrations?.map { it.key }?.toSet())
         assertTrue(result.playing.isEmpty())
-        assertEquals(listOf(2), result.waiting.map { it.key })
-        assertEquals(1, result.waiting.single().temporaryAwaySkippedTurns)
+        assertEquals(listOf(1, 2), result.waiting.map { it.key })
+        assertTrue(result.waiting.all { it.temporaryAwaySkippedTurns == 1 })
         assertNull(result.playingStartedAtMillis)
     }
 
@@ -464,7 +464,10 @@ class RoundPlannerTest {
                 it.key == unavailable.key
             } == true)
             when (unavailable.key) {
-                pending.key -> assertTrue(result.allRegistrations.none { it.key == pending.key })
+                pending.key -> assertEquals(
+                    1,
+                    result.waiting.first { it.key == pending.key }.temporaryAwaySkippedTurns
+                )
                 deferred.key -> assertEquals(
                     QueueAbsenceStatus.NONE,
                     result.waiting.first { it.key == deferred.key }.absenceStatus
@@ -564,8 +567,9 @@ class RoundPlannerTest {
 
         assertTrue(plan.canApply)
         assertEquals(listOf(next.key), result.playing.map { it.key })
-        assertTrue(result.allRegistrations.none { it.key == pending.key })
-        assertEquals(QueueAbsenceStatus.NONE, result.waiting.single().absenceStatus)
+        assertEquals(listOf(current.key, pending.key), result.waiting.map { it.key })
+        assertEquals(1, result.waiting.last().temporaryAwaySkippedTurns)
+        assertTrue(result.waiting.all { it.absenceStatus == QueueAbsenceStatus.NONE })
         assertEquals(
             setOf(current.key, pending.key),
             plan.impact.roundPreview?.unavailableRegistrations?.mapTo(mutableSetOf()) { it.key }
@@ -700,7 +704,7 @@ class RoundPlannerTest {
 
         queue = RoundPlanner.finishRound(queue).execute(1_000L)
         assertEquals(listOf(5, 6), queue.playing.map { it.key })
-        assertTrue(queue.allRegistrations.none { it.key == pending.key })
+        assertEquals(1, queue.waiting.first { it.key == pending.key }.temporaryAwaySkippedTurns)
         assertEquals(QueueAbsenceStatus.NONE, queue.waiting.first { it.key == 2 }.absenceStatus)
         assertEquals(
             setOf(3, 4),

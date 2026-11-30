@@ -558,12 +558,12 @@ class AuditLogsTest {
         )!!
 
         assertEquals("机台 A：线上登记签到超时", timeoutLog.title)
-        assertTrue(timeoutLog.detail.contains("本次 30 分钟签到时限内完成现场签到"))
+        assertTrue(timeoutLog.detail.contains("本次 45 分钟签到时限内完成现场签到"))
         assertFalse(timeoutLog.detail.contains("创建线上登记后"))
         assertEquals("机台 A：未签到登记已自动移除", missedLog.title)
-        assertTrue(missedLog.detail.contains("“线上玩家”轮到进入游玩位置时"))
+        assertTrue(missedLog.detail.contains("“线上玩家”再次轮到进入游玩位置时仍未完成现场签到"))
         assertTrue(missedLog.detail.contains("“本轮玩家”的登记已移除"))
-        assertFalse(missedLog.detail.contains("“本轮玩家”轮到进入游玩位置时"))
+        assertFalse(missedLog.detail.contains("“本轮玩家”再次轮到进入游玩位置时"))
         assertEquals(
             setOf(
                 PublicQueueNotificationCategory.ONLINE_CHECK_IN,
@@ -591,7 +591,7 @@ class AuditLogsTest {
             publicEventTypeOverride = PublicQueueEventType.ONLINE_CHECK_IN_MISSED
         )!!
 
-        assertTrue(log.detail.contains("“线上玩家”轮到进入游玩位置时尚未完成现场签到"))
+        assertTrue(log.detail.contains("“线上玩家”再次轮到进入游玩位置时仍未完成现场签到"))
         assertTrue(log.detail.contains("“暂离玩家”在暂时离开期间第 4 次轮到"))
         assertFalse(log.detail.contains("“暂离玩家”的登记已移除"))
         assertEquals(
@@ -710,7 +710,8 @@ class AuditLogsTest {
         val current = registration(9, "本轮玩家").copy(preference = PlayPreference.SOLO)
         val pending = registration(1, "未签到玩家").copy(
             preference = PlayPreference.SOLO,
-            requiresOnSiteCheckIn = true
+            requiresOnSiteCheckIn = true,
+            temporaryAwaySkippedTurns = 1
         )
         val away = registration(2, "暂离玩家").copy(
             preference = PlayPreference.SOLO,
@@ -748,6 +749,43 @@ class AuditLogsTest {
         assertEquals(listOf(deferred.key), deferredLog.affectedRegistrationKeys)
         assertFalse(awayLog.title.contains("未签到"))
         assertFalse(pendingLog.title.contains("暂时离开"))
+    }
+
+    @Test
+    fun theFirstUnsignedTurnIsLoggedAsSkippedAndReachesTheCheckInNotifications() {
+        val pending = registration(1, "未签到玩家", PlayPreference.SOLO).copy(requiresOnSiteCheckIn = true)
+        val before = MachineQueue(
+            playing = listOf(registration(9, "本轮玩家", PlayPreference.SOLO)),
+            waiting = listOf(pending, registration(4, "下一位玩家", PlayPreference.SOLO)),
+            playingStartedAtMillis = 100L
+        )
+        val after = RoundPlanner.finishRound(before).execute(5_000L)
+
+        val logs = createQueueAuditLogs(
+            category = AuditLogCategory.MACHINE_A,
+            machineLabel = "机台 A",
+            before = before,
+            after = after,
+            classifyAvailabilityOutcomes = true,
+            semanticAction = QueueAction.FinishRound("A")
+        )
+
+        val skipped = logs.single { it.title.endsWith("未签到，已轮空一次") }
+        assertEquals(PublicQueueEventType.ABSENCE_CHANGED, skipped.publicEventType)
+        assertEquals(listOf(pending.key), skipped.affectedRegistrationKeys)
+        assertEquals(setOf(PublicQueueNotificationCategory.ONLINE_CHECK_IN), skipped.notificationCategories)
+        assertEquals(
+            "“未签到玩家”尚未完成现场签到，本次已轮空并移至队尾；再次轮到时仍未签到，登记将自动移除。",
+            skipped.detail
+        )
+        assertTrue(logs.none { it.publicEventType == PublicQueueEventType.ONLINE_CHECK_IN_MISSED })
+        // The other change of the round has a line of its own that does not name it again.
+        assertTrue(logs.filter { it !== skipped }.none { "未签到玩家" in it.detail })
+
+        val undo = queueUndoFeedbackOutcome(before, after)
+        assertEquals(HomeSidePanelFeedbackTone.SUCCESS, undo.tone)
+        assertTrue(undo.nonRestorableRegistrationKeys.isEmpty())
+        assertTrue(undo.detailLines.single().contains("本次已轮空并移至队尾"))
     }
 
     @Test
@@ -839,7 +877,8 @@ class AuditLogsTest {
     fun noShowTargetAndAutomaticallyRemovedPendingRegistrationUseSeparateEvents() {
         val absent = registration(1, "未到场玩家", PlayPreference.SOLO)
         val pending = registration(2, "未签到玩家", PlayPreference.SOLO).copy(
-            requiresOnSiteCheckIn = true
+            requiresOnSiteCheckIn = true,
+            temporaryAwaySkippedTurns = 1
         )
         val next = registration(3, "下一位玩家", PlayPreference.SOLO)
         val before = MachineQueue(waiting = listOf(absent, pending, next))

@@ -167,7 +167,7 @@ fun ProfilePageScreen(
             RowGroup {
                 listOf(
                     Triple("队列状态变化", "加入、退出排队、转至其他机台、等待顺序和本次游玩偏好变化。", "notify_queue_changes" to profile?.notifyQueueChanges),
-                    Triple("线上登记与签到", "线上登记创建、签到及未签到自动移除的结果。", "notify_online_check_in" to profile?.notifyOnlineCheckIn),
+                    Triple("线上登记与签到", "线上登记创建、签到，以及未签到时轮空和自动移除的结果。", "notify_online_check_in" to profile?.notifyOnlineCheckIn),
                     Triple("暂缓一次、暂时离开和未到场", "相关个人状态及系统处理结果。", "notify_absence" to profile?.notifyAbsence),
                     Triple("游玩位置变化", "即将轮到、进入、离开游玩位置及正常轮换。", "notify_playing_position" to profile?.notifyPlayingPosition),
                     Triple("机台及营业状态", "所在机台停止使用、恢复正常使用，以及登记排队开启和关闭。", "notify_machine_status" to profile?.notifyMachineStatus)

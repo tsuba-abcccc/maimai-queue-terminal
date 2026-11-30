@@ -100,7 +100,7 @@ class QueueRiskSequenceTest {
         state = apply(state, QueueAction.FinishRound("A"), atMillis = 120_000L)
         val afterFinish = state.queue("A")!!
         assertEquals(listOf(6), afterFinish.playing.map(Registration::key))
-        assertFalse(afterFinish.allRegistrations.any { it.key == 3 })
+        assertEquals(1, afterFinish.waiting.first { it.key == 3 }.temporaryAwaySkippedTurns)
         assertEquals(
             QueueAbsenceStatus.NONE,
             afterFinish.waiting.first { it.key == 4 }.absenceStatus
@@ -205,7 +205,7 @@ class QueueRiskSequenceTest {
     }
 
     @Test
-    fun stoppedPendingCheckInRestartsItsWindowThenLeavesByTurnOrTimeout() {
+    fun stoppedPendingCheckInRestartsItsWindowThenSkipsItsTurnOrTimesOut() {
         val pending = registration(2, PlayPreference.SOLO, pendingCheckIn = true)
         val available = registration(3, PlayPreference.SOLO)
         val source = QueueEngineState.single(
@@ -260,7 +260,10 @@ class QueueRiskSequenceTest {
             QueueAction.FinishRound("A"),
             QueueActionContext(atMillis = 110_000L, policy = restoredPolicy)
         ) as QueueActionExecution.Applied
-        assertFalse(reachedTurn.state.allRegistrations.any { it.key == pending.key })
+        assertEquals(
+            1,
+            reachedTurn.state.allRegistrations.first { it.key == pending.key }.temporaryAwaySkippedTurns
+        )
         assertEquals(
             listOf(available.key),
             reachedTurn.state.queue("A")!!.playing.map(Registration::key)

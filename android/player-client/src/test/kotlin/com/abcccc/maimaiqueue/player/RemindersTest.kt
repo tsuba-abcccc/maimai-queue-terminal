@@ -98,8 +98,43 @@ class RemindersTest {
         val late = registration { put("online_registration_pending_check_in", true).put("online_check_in_started_at", now - 21 * 60_000) }
         val (reminders, memory) = decide(started, listOf(late))
         assertEquals("线上登记·请在 18:51 前签到", reminders.single().title)
-        assertEquals("请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。", reminders.single().text)
+        // A terminal that says nothing else: 30 minutes, and gone at the first turn.
+        assertEquals(
+            "轮到进入游玩位置时仍未签到，这份登记将自动移除。请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。",
+            reminders.single().text
+        )
         assertTrue(decide(memory, listOf(late)).first.isEmpty())
+    }
+
+    /** Maintainer, 2026-11-30: 45 minutes, the first turn is skipped, the second removes. */
+    @Test
+    fun theTerminalsOwnCheckInRuleIsFollowed() {
+        val rule = JSONObject().put("minutes", 45).put("skipped_turns", 1)
+        fun pending(minutesAgo: Int, fields: JSONObject.() -> Unit = {}) = registration {
+            put("online_registration_pending_check_in", true)
+            put("online_check_in_started_at", now - minutesAgo * 60_000)
+            put("online_check_in", rule)
+            fields()
+        }
+        val started = ReminderMemory(lastEventCursor = 0)
+        assertTrue(decide(started, listOf(pending(34))).first.isEmpty())
+        val late = decide(started, listOf(pending(36))).first.single()
+        assertEquals("线上登记·请在 18:51 前签到", late.title)
+        assertTrue(late.text.startsWith("轮到进入游玩位置时仍未签到，这份登记将轮空一次并移至队尾。"))
+        val next = decide(started, listOf(pending(5) { put("next_group", true) })).first.single()
+        assertEquals("ONLINE_CHECK_IN", next.category)
+        assertEquals("北川·即将轮到这份登记", next.title)
+        assertEquals("这份线上登记尚未签到，请尽快到现场签到。轮到进入游玩位置时仍未签到，这份登记将轮空一次并移至队尾。", next.text)
+        val again = decide(started, listOf(pending(5) { put("next_group", true).put("temporary_away_skipped_turns", 1) })).first.single()
+        assertEquals("这份线上登记尚未签到，请尽快到现场签到。轮到进入游玩位置时仍未签到，这份登记将自动移除。", again.text)
+
+        val ongoing = Reminders.ongoing(pending(9), "北川", "示例机厅", true, now, zone)
+        assertEquals("线上登记·请在 19:18 前签到", ongoing.title)
+        assertEquals(0.2, ongoing.progress!!, 1e-9)
+        assertEquals(
+            "线上登记·即将轮到，请尽快签到",
+            Reminders.ongoing(pending(9) { put("next_group", true) }, "北川", "示例机厅", true, now, zone).title
+        )
     }
 
     @Test

@@ -779,6 +779,38 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertIsNone(own["playing_started_at"], "only in a playing position")
         self.assertEqual([], own["partner_display_ids"])
 
+    def test_the_check_in_rule_of_the_terminal_reaches_the_page_and_the_account(self):
+        older = self.remote_ready_snapshot(revision=4, with_registration=True, pending_check_in=True)
+        self.publish(older)
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+        before = app_client.get("/api/player-account/status", headers=bearer).get_json()
+        self.assertEqual({"minutes": 30, "skipped_turns": 0}, before["registrations"][0]["online_check_in"])
+        self.assertEqual(
+            {"minutes": 30, "skipped_turns": 0},
+            self.client.get("/api/queue-status").get_json()["online_check_in"],
+        )
+
+        newer = self.remote_ready_snapshot(revision=5, with_registration=True, pending_check_in=True)
+        newer["online_check_in"] = {"minutes": 45, "skipped_turns": 1}
+        registration = newer["machines"]["A"]["waiting_positions"][0]["registrations"][0]
+        # It has skipped its first turn and still waits for its check-in.
+        registration["temporary_away_skipped_turns"] = 1
+        self.publish(newer)
+        after = app_client.get("/api/player-account/status", headers=bearer).get_json()
+        self.assertEqual({"minutes": 45, "skipped_turns": 1}, after["registrations"][0]["online_check_in"])
+        self.assertEqual(1, after["registrations"][0]["temporary_away_skipped_turns"])
+        self.assertTrue(after["registrations"][0]["online_registration_pending_check_in"])
+        page = self.client.get("/api/queue-status").get_json()
+        self.assertEqual({"minutes": 45, "skipped_turns": 1}, page["online_check_in"])
+
+    def test_a_check_in_rule_that_makes_no_sense_is_refused(self):
+        for rule in ([], {"minutes": 0, "skipped_turns": 1}, {"minutes": 45}, {"minutes": 45, "skipped_turns": 9}):
+            snapshot = self.remote_ready_snapshot(revision=6)
+            snapshot["online_check_in"] = rule
+            answer = self.client.post("/api/queue-status", json=snapshot, headers=self.headers)
+            self.assertEqual(400, answer.status_code, rule)
+
     def test_commands_of_the_player_app_are_marked_for_the_log(self):
         snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
         snapshot["supported_queue_operations"] = CURRENT_TERMINAL_QUEUE_OPERATIONS

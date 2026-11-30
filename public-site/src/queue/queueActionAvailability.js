@@ -94,17 +94,78 @@ export function temporaryLeaveRetainedTurnsNotice(skippedTurns, subject = '这�
     : ''
 }
 
-// The time limit of an online registration that still has to check in, in the terminal's two
-// sentences (registration menu): counted from its creation, or started again. The terminal says
-// it to a player who stands in front of it; away from the venue, the player's own registration
-// adds once where and how to check in ([tellsHowToCheckIn]).
-export function onlineCheckInLimitText({ restarted = false, tellsHowToCheckIn = false } = {}) {
-  const limit = restarted
-    ? '这份登记的 30 分钟签到时限已重新开始计时。请在本次时限内完成现场签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，这份登记会自动移除。'
-    : '请在创建线上登记后的 30 分钟内完成现场签到。超过 30 分钟，或轮到进入游玩位置时仍未签到，这份登记会自动移除。'
-  return tellsHowToCheckIn
-    ? `${limit}请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。`
-    : limit
+// How long an online registration may wait for its check-in, and how many turns it may miss
+// before it is removed, as the terminal carries it out (online_check_in of the snapshot and of
+// the account's registrations). Terminals before 1.1.0 do not say so: 30 minutes, and none.
+export const ONLINE_CHECK_IN_BEFORE_1_1_0 = Object.freeze({ minutes: 30, skippedTurns: 0 })
+
+export function normalizeOnlineCheckIn(source) {
+  const minutes = source?.minutes
+  const skippedTurns = source?.skipped_turns ?? source?.skippedTurns
+  return Number.isInteger(minutes) && minutes > 0 && Number.isInteger(skippedTurns) && skippedTurns >= 0
+    ? { minutes, skippedTurns }
+    : ONLINE_CHECK_IN_BEFORE_1_1_0
+}
+
+// What happens when the turn of an online registration comes before its check-in, set apart in
+// bold wherever it is said (maintainer, 2026-11-30: “也要强调线上登记被轮到时仍未签到会自动移除”).
+// [skippedTurns]: the turns the registration has missed already.
+export function onlineCheckInTurnNotice(rule = ONLINE_CHECK_IN_BEFORE_1_1_0, skippedTurns = 0) {
+  if (skippedTurns > 0) {
+    return `这份登记已轮空一次。即使未满 ${rule.minutes} 分钟，再次轮到进入游玩位置时仍未签到，登记将自动移除。`
+  }
+  return rule.skippedTurns > 0
+    ? `即使未满 ${rule.minutes} 分钟，轮到进入游玩位置时仍未签到，这份登记第一次将轮空一次并移至队尾，第二次将自动移除。`
+    : `即使未满 ${rule.minutes} 分钟，轮到进入游玩位置时仍未签到，这份登记也会自动移除。`
+}
+
+// Where and how to check in, for a player who is not at the venue.
+export const ONLINE_CHECK_IN_HOW = '请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。'
+
+// The title of the notice in the online join.
+export function onlineCheckInNoticeTitle(rule) {
+  return `须在 ${rule.minutes} 分钟内、轮到游玩之前完成签到`
+}
+
+// The time limit on its own, in the sentence that stands before [onlineCheckInTurnNotice] in the
+// online join.
+export function onlineCheckInExpiryText(rule) {
+  return `超过 ${rule.minutes} 分钟仍未签到，登记会自动移除。`
+}
+
+// An online registration that already exists and still has to check in (online join, 已在排队).
+export function onlineCheckInExistingText(rule) {
+  return `这份线上登记仍需在创建后的 ${rule.minutes} 分钟内到现场完成签到，超过时限仍未签到的登记会自动移除。`
+}
+
+// The time limit of an online registration that still has to check in, in the terminal's
+// sentences (registration menu): counted from its creation, or started again; then what happens
+// at its turn, which the pages show in bold. The terminal says it to a player who stands in front
+// of it; away from the venue, the player's own registration adds once where and how to check in
+// ([tellsHowToCheckIn]).
+export function onlineCheckInLimitParts({
+  restarted = false,
+  tellsHowToCheckIn = false,
+  rule = ONLINE_CHECK_IN_BEFORE_1_1_0,
+  skippedTurns = 0
+} = {}) {
+  return {
+    before: restarted
+      ? `这份登记的 ${rule.minutes} 分钟签到时限已重新开始计时。请在本次时限内完成现场签到，超过时限仍未签到的登记会自动移除。`
+      : `请在创建线上登记后的 ${rule.minutes} 分钟内完成现场签到，超过时限仍未签到的登记会自动移除。`,
+    highlighted: onlineCheckInTurnNotice(rule, skippedTurns),
+    after: tellsHowToCheckIn ? ONLINE_CHECK_IN_HOW : ''
+  }
+}
+
+export function onlineCheckInLimitText(options) {
+  const { before, highlighted, after } = onlineCheckInLimitParts(options)
+  return before + highlighted + after
+}
+
+// 线上登记·待签到, with the turn it has missed.
+export function onlineCheckInStateText(skippedTurns = 0) {
+  return skippedTurns > 0 ? `线上登记·待签到·已轮空 ${skippedTurns} 次` : '线上登记·待签到'
 }
 
 // `registration` as the account API reports it; `mode` as in QUEUE_ACTION_MODE_BY_OPERATION;

@@ -531,10 +531,11 @@ class SharedQueueEquivalenceTest {
         )
         assertEquals(listOf(4), models.enginePlaying("A"))
         assertEquals(listOf(4), models.shared.playingKeys("A"))
-        // Shared line: machine A reached 3 before it had checked in, so 3 left the queue.
-        assertEquals(emptyList<Int>(), models.shared.homeWaitingKeys("B"))
+        // Shared line: machine A reached 3 before it had checked in, so 3 skipped that turn.
+        assertEquals(1, models.shared.registration(3)!!.temporaryAwaySkippedTurns)
         // Engine: only its own machine can reach it; it is still waiting to check in.
         assertEquals(listOf(3), models.engineBoard("B"))
+        assertEquals(0, models.engine.queue("B")!!.waiting.first { it.key == 3 }.temporaryAwaySkippedTurns)
     }
 
     @Test

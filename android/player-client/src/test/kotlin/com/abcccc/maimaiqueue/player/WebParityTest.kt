@@ -153,7 +153,18 @@ class WebParityTest {
             ?.let { QueueActions.temporaryLeaveRetainedTurnsNotice(a.getInt("turns"), it) }
             ?: QueueActions.temporaryLeaveRetainedTurnsNotice(a.getInt("turns"))
         "actions.onlineCheckInLimitText" ->
-            QueueActions.onlineCheckInLimitText(a.getBoolean("restarted"), a.getBoolean("tellsHowToCheckIn"))
+            OnlineCheckInCopy.limitText(
+                a.getBoolean("restarted"), a.getBoolean("tellsHowToCheckIn"),
+                OnlineCheckInRule.fromJson(a.obj("rule")), a.getInt("skippedTurns")
+            )
+        "actions.onlineCheckInTexts" -> OnlineCheckInRule.fromJson(a.obj("rule")).let { rule ->
+            JSONArray(
+                listOf(
+                    OnlineCheckInCopy.noticeTitle(rule), OnlineCheckInCopy.expiryText(rule), OnlineCheckInCopy.existingText(rule),
+                    OnlineCheckInCopy.HOW, OnlineCheckInCopy.stateText(0), OnlineCheckInCopy.stateText(1)
+                )
+            )
+        }
         "actions.modeOfOperation" -> QueueActionMode.of(QueueOperation.valueOf(a.getString("operation"))).wire
         "actions.unavailableReason" -> QueueActions.unavailableReason(
             a.getBoolean("terminalOnline"), a.getBoolean("remoteActions"), registration(a), mode(a), operations(a)

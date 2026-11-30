@@ -2639,7 +2639,7 @@ internal fun RegistrationApp() {
                 append("本轮游玩计时已暂停，恢复正常使用后会从头开始。")
             }
             if (pendingCheckInCount > 0) {
-                append("其中 $pendingCheckInCount 份待签到线上登记的 30 分钟签到计时已暂停，恢复正常使用后会从头开始。")
+                append("其中 $pendingCheckInCount 份待签到线上登记的 $ONLINE_REGISTRATION_CHECK_IN_MINUTES 分钟签到计时已暂停，恢复正常使用后会从头开始。")
             }
         }
         appendAuditLog(
@@ -2718,7 +2718,7 @@ internal fun RegistrationApp() {
                 append("${configuredMachineName(machineId)} 可以继续接收和处理排队登记。")
             }
             if (pendingCheckInCount > 0) {
-                append("$pendingCheckInCount 份待签到线上登记的 30 分钟签到计时也已从头开始。")
+                append("$pendingCheckInCount 份待签到线上登记的 $ONLINE_REGISTRATION_CHECK_IN_MINUTES 分钟签到计时也已从头开始。")
             }
         }
         setQueue(machineId, restoredQueue)
@@ -4731,7 +4731,7 @@ internal fun RegistrationApp() {
                 showHomeOperationFeedback(
                     title = "未签到登记已自动移除",
                     detail = removalNotices.joinToString("\n") +
-                        "\n以上线上登记未在本次 30 分钟签到时限内完成现场签到，已自动移除。",
+                        "\n以上线上登记未在本次 $ONLINE_REGISTRATION_CHECK_IN_MINUTES 分钟签到时限内完成现场签到，已自动移除。",
                     contextLabel = "系统自动",
                     tone = HomeSidePanelFeedbackTone.WARNING
                 )
@@ -12781,7 +12781,7 @@ private fun HomeScreen(
                 contextLabel = null,
                 detail = when {
                     completedRegistration.requiresOnSiteCheckIn ->
-                        "“$visibleDisplayId”已加入 ${completedRegistration.machineName}，完成现场签到后会转换为正常登记。请在创建登记后的 30 分钟内到现场终端完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。"
+                        "“$visibleDisplayId”已加入 ${completedRegistration.machineName}，完成现场签到后会转换为正常登记。${OnlineCheckInCopy.CREATED}"
                     completedRegistration.isPlaying ->
                         "“$visibleDisplayId”已经进入 ${completedRegistration.machineName} 的游玩位置。"
                     else ->
@@ -17907,7 +17907,7 @@ private fun ProfileNotificationSettings(
         )
         ProfileNotificationToggle(
             title = "线上登记与签到",
-            description = "线上登记创建、签到及未签到自动移除的结果。",
+            description = "线上登记创建、签到，以及未签到时轮空和自动移除的结果。",
             checked = notificationPreferences.onlineCheckIn,
             enabled = enabled,
             divider = true,
@@ -19547,7 +19547,7 @@ private fun RegistrationActions(
                 ) {
                     if (registration.requiresOnSiteCheckIn) {
                         DetailPill(
-                            text = "线上登记·待签到",
+                            text = OnlineCheckInCopy.status(registration),
                             color = OnlineRegistrationStatusColor,
                             backgroundColor = OnlineRegistrationStatusBackground
                         )
@@ -19676,10 +19676,11 @@ private fun RegistrationActions(
                 Spacer(Modifier.height(QueueSpacing.L))
                 if (registration.requiresOnSiteCheckIn) {
                     Text(
-                        if (registration.hasRestartedOnSiteCheckInWindow) {
-                            "这份登记的 30 分钟签到时限已重新开始计时。请在本次时限内完成现场签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，这份登记会自动移除。"
-                        } else {
-                            "请在创建线上登记后的 30 分钟内完成现场签到。超过 30 分钟，或轮到进入游玩位置时仍未签到，这份登记会自动移除。"
+                        buildAnnotatedString {
+                            append(OnlineCheckInCopy.limit(registration))
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                                append(OnlineCheckInCopy.turn(registration))
+                            }
                         },
                         color = OnlineRegistrationStatusColor,
                         fontSize = 11.sp,
@@ -19699,9 +19700,9 @@ private fun RegistrationActions(
                                 if (!machineOperational) {
                                     stoppedActionReason
                                 } else if (registration.hasRestartedOnSiteCheckInWindow) {
-                                    "完成签到后，这份登记会保持当前顺序，并开始正常轮候。请在重新开始计时的 30 分钟签到时限内操作。"
+                                    "完成签到后，这份登记会保持当前顺序，并开始正常轮候。请在重新开始计时的 $ONLINE_REGISTRATION_CHECK_IN_MINUTES 分钟签到时限内、轮到游玩之前操作。"
                                 } else {
-                                    "完成签到后，这份登记会保持当前顺序，并开始正常轮候。请在创建登记后的 30 分钟内操作。"
+                                    "完成签到后，这份登记会保持当前顺序，并开始正常轮候。请在创建登记后的 $ONLINE_REGISTRATION_CHECK_IN_MINUTES 分钟内、轮到游玩之前操作。"
                                 },
                                 onCheckIn,
                                 enabled = machineOperational,
@@ -22609,7 +22610,7 @@ private fun IncompleteCheckInProfileDialog(
             if (profile == null) {
                 "这份线上登记关联的玩家资料暂时不可用，因此不能完成签到。请等待资料同步后重试，或联系管理员。"
             } else {
-                "“${profile.nickname}”还需要确认 QQ 显示范围和排队通知设置。补全资料期间，签到时限照常计算；超过签到时限，或轮到进入游玩位置时仍未签到，这份登记会自动移除。保存资料后，请再次点击这份登记并选择“已到场”完成签到。"
+                "“${profile.nickname}”还需要确认 QQ 显示范围和排队通知设置。补全资料期间，签到时限照常计算；超过时限仍未签到的登记会自动移除，轮到进入游玩位置时仍未签到也会轮空或移除。保存资料后，请再次点击这份登记并选择“已到场”完成签到。"
             },
             color = SecondaryText,
             fontSize = 14.sp,
@@ -22968,7 +22969,7 @@ private fun QueueRestoreDialog(
             if (savedState.machines.values.any { machine -> machine.queue.waiting.any { it.requiresOnSiteCheckIn } }) {
                 Spacer(Modifier.height(9.dp))
                 Text(
-                    "待签到的线上登记会重新获得 30 分钟签到时限。",
+                    "待签到的线上登记会重新获得 $ONLINE_REGISTRATION_CHECK_IN_MINUTES 分钟签到时限。",
                     color = SecondaryText,
                     fontSize = 11.sp,
                     lineHeight = 17.sp
@@ -25398,14 +25399,13 @@ private fun availabilityOutcomeMessage(
         it.temporaryAwaySkippedTurns >= 3
     }
     val outcomes = buildList {
-        if (pendingCheckIn.isNotEmpty()) {
+        pendingCheckIn.filter(Registration::skipsNextTurnWhenUnsigned).takeIf { it.isNotEmpty() }?.let { skipping ->
+            add("${names(skipping)}尚未完成现场签到，本次会轮空并移至队尾；再次轮到时仍未签到，登记将自动移除。")
+        }
+        pendingCheckIn.filterNot(Registration::skipsNextTurnWhenUnsigned).takeIf { it.isNotEmpty() }?.let { leaving ->
             add(
-                "${names(pendingCheckIn)}尚未完成现场签到，" +
-                    if (pendingCheckIn.size == 1) {
-                        "这份线上登记会自动移除。"
-                    } else {
-                        "这些线上登记会自动移除。"
-                    }
+                "${names(leaving)}已轮空一次，仍未完成现场签到，" +
+                    if (leaving.size == 1) "这份线上登记会自动移除。" else "这些线上登记会自动移除。"
             )
         }
         if (deferred.isNotEmpty()) {

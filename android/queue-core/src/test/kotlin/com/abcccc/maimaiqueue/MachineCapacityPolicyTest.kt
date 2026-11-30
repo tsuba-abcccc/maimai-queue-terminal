@@ -251,7 +251,7 @@ class MachineCapacityPolicyTest {
     }
 
     @Test
-    fun singlePlayerRoundRemovesUnsignedRegistrationWhenItsTurnArrives() {
+    fun singlePlayerRoundSkipsAnUnsignedRegistrationOnceAndThenRemovesIt() {
         val pending = registration(2, PlayPreference.SOLO).copy(
             requiresOnSiteCheckIn = true,
             onSiteCheckInStartedAtMillis = 1_000L
@@ -271,7 +271,26 @@ class MachineCapacityPolicyTest {
         val advanced = result.state.queue("A")!!
 
         assertEquals(listOf(signedIn.key), advanced.playing.map { it.key })
-        assertTrue(advanced.allRegistrations.none { it.key == pending.key })
+        assertEquals(listOf(1, pending.key), advanced.waiting.map { it.key })
+        val skipped = advanced.waiting.last()
+        assertTrue(skipped.requiresOnSiteCheckIn)
+        assertEquals(1, skipped.temporaryAwaySkippedTurns)
+
+        // 1 plays next; the turn after it is the second one of the unsigned registration.
+        val second = (QueueEngine.execute(
+            result.state,
+            QueueAction.FinishRound("A"),
+            QueueActionContext(atMillis = 3_000L, policy = singlePlayerPolicy)
+        ) as QueueActionExecution.Applied).state
+        assertEquals(listOf(1), second.queue("A")!!.playing.map { it.key })
+        assertTrue(second.allRegistrations.any { it.key == pending.key })
+        val third = (QueueEngine.execute(
+            second,
+            QueueAction.FinishRound("A"),
+            QueueActionContext(atMillis = 4_000L, policy = singlePlayerPolicy)
+        ) as QueueActionExecution.Applied).state
+        assertEquals(listOf(signedIn.key), third.queue("A")!!.playing.map { it.key })
+        assertTrue(third.allRegistrations.none { it.key == pending.key })
     }
 
     @Test

@@ -107,7 +107,7 @@ class QueueHomeFeedbackTest {
     fun mixedAvailabilityResultsStaySeparateAndUndoExcludesOnlyMissedCheckIn() {
         val current = registration(9, "本轮玩家").copy(preference = PlayPreference.SOLO)
         val pending = registration(1, "未签到玩家", pendingCheckIn = true)
-            .copy(preference = PlayPreference.SOLO)
+            .copy(preference = PlayPreference.SOLO, temporaryAwaySkippedTurns = 1)
         val deferred = registration(
             2,
             "暂缓玩家",

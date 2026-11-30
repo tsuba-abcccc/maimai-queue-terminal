@@ -130,7 +130,8 @@ data class SnapshotFields(
     val capabilities: SnapshotCapabilities,
     val testData: Boolean,
     /** When the server received the snapshot; null when the time cannot be read. */
-    val capturedAt: Long?
+    val capturedAt: Long?,
+    val onlineCheckIn: OnlineCheckInRule = OnlineCheckInRule.BEFORE_1_1_0
 )
 
 /** A snapshot as read: its fields, its machine groups and its machines. */
@@ -204,7 +205,8 @@ data class QueuePageState(
     val closingGrace: Boolean,
     val outsideBusinessHours: Boolean,
     val registrationOpen: Boolean,
-    val machines: List<QueueMachine>
+    val machines: List<QueueMachine>,
+    val onlineCheckIn: OnlineCheckInRule = OnlineCheckInRule.BEFORE_1_1_0
 )
 
 /** How fresh the snapshot is, for the estimates. */
@@ -226,5 +228,6 @@ data class SelfState(
     val accountSessionActive: Boolean,
     val queueId: String?,
     val lastEvent: LogEvent?,
-    val partnerText: String?
+    val partnerText: String?,
+    val onlineCheckIn: OnlineCheckInRule = OnlineCheckInRule.BEFORE_1_1_0
 )

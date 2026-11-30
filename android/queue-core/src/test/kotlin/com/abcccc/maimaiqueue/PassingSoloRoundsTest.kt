@@ -373,7 +373,7 @@ class PassingSoloRoundsTest {
     /**
      * Reported 2026-11-27: “将越过” was missing when the solo passed was an online registration
      * still to check in. The home page counts such a registration as checking in, so the pass is
-     * shown; when the round starts with it still pending it is removed instead of passed.
+     * shown; when the round starts with it still pending it is not passed.
      */
     @Test
     fun aPendingRegistrationIsShownAsPassed() {
@@ -393,9 +393,9 @@ class PassingSoloRoundsTest {
         // registration is not recorded as passed, because it may still leave unplayed.
         assertTrue(started.waiting.first().let { it.key == 602 && it.requiresOnSiteCheckIn })
         assertTrue(started.playing.all { it.passedOverKeys.isEmpty() })
-        // Its own turn is the next round; still not checked in, it leaves then.
+        // Its own turn is the next round; still not checked in, it skips that one at the tail.
         val next = started.finishRound(3_000_000L)
-        assertTrue(next.allRegistrations.none { it.key == 602 })
+        assertTrue(next.waiting.last().let { it.key == 602 && it.temporaryAwaySkippedTurns == 1 })
     }
 
     @Test

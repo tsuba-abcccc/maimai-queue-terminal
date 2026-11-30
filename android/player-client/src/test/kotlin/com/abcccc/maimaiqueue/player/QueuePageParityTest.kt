@@ -177,7 +177,8 @@ class QueuePageParityTest {
                         accountSessionActive = true,
                         queueId = snapshot.fields.queueId,
                         lastEvent = view.int("lastEvent")?.let(events::get),
-                        partnerText = QueueSnapshot.selfPartnerText(resolution.location)
+                        partnerText = QueueSnapshot.selfPartnerText(resolution.location),
+                        onlineCheckIn = state.onlineCheckIn
                     )
                     json(
                         "location" to resolution.location?.label,
@@ -240,7 +241,8 @@ class QueuePageParityTest {
                 accountSessionActive = true,
                 queueId = queueId,
                 lastEvent = null,
-                partnerText = QueueSnapshot.selfPartnerText(location)
+                partnerText = QueueSnapshot.selfPartnerText(location),
+                onlineCheckIn = read(case.getString("snapshot")).fields.onlineCheckIn
             )
             diff("self ${case.getString("snapshot")} ${location.label} $case", case, selfJson(case, state), mismatches)
         }
@@ -343,6 +345,7 @@ class QueuePageParityTest {
     private fun selfJson(case: JSONObject, state: SelfState): JSONObject = JSONObject(case.toString()).apply {
         put("title", QueueSnapshot.selfStatusTitle(state))
         put("detail", QueueSnapshot.selfStatusDetail(state) ?: JSONObject.NULL)
+        put("highlight", QueueSnapshot.selfStatusHighlight(state))
         put("tone", QueueSnapshot.selfTone(state))
     }
 
@@ -450,6 +453,7 @@ class QueuePageParityTest {
         "queueId" to fields.queueId,
         "machineConfigurationRevision" to fields.machineConfigurationRevision,
         "registrationOpen" to fields.registrationOpen,
+        "onlineCheckIn" to json("minutes" to fields.onlineCheckIn.minutes, "skippedTurns" to fields.onlineCheckIn.skippedTurns),
         "businessHours" to businessHoursJson(fields.businessHours),
         "terminalReportsOffline" to fields.terminalReportsOffline,
         "venue" to fields.venue?.let { json("name" to it.name, "code" to it.code) },

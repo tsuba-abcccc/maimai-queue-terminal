@@ -34,6 +34,8 @@ import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.EstimateState
 import com.abcccc.maimaiqueue.player.LogEvent
+import com.abcccc.maimaiqueue.player.OnlineCheckInCopy
+import com.abcccc.maimaiqueue.player.OnlineCheckInRule
 import com.abcccc.maimaiqueue.player.PairedQueueCopy
 import com.abcccc.maimaiqueue.player.PlayerApi
 import com.abcccc.maimaiqueue.player.QueueActions
@@ -182,7 +184,7 @@ fun RegistrationDetailContent(view: QueueView, location: RegistrationLocation, o
     SheetText(location.label)
     PillRow(buildList {
         if (registration.onlineRegistrationPendingCheckIn) {
-            add("线上登记·待签到" to PillTone.ONLINE)
+            add(OnlineCheckInCopy.stateText(registration.temporaryAwaySkippedTurns) to PillTone.ONLINE)
         } else if (registration.onlineRegistrationCheckedIn) {
             add(QueueActions.ONLINE_REGISTRATION_CHECKED_IN_FACT to PillTone.ONLINE)
         }
@@ -195,7 +197,17 @@ fun RegistrationDetailContent(view: QueueView, location: RegistrationLocation, o
         if (registration.noShowCount > 0) add("未到场 ${registration.noShowCount} 次" to PillTone.WARNING)
     })
     if (registration.onlineRegistrationPendingCheckIn) {
-        SheetText(QueueActions.onlineCheckInLimitText(restarted = QueueSnapshot.hasRestartedOnlineCheckInWindow(registration), tellsHowToCheckIn = false))
+        val rule = view.snapshot?.fields?.onlineCheckIn ?: OnlineCheckInRule.BEFORE_1_1_0
+        val skippedTurns = registration.temporaryAwaySkippedTurns
+        SheetText(
+            OnlineCheckInCopy.limitText(
+                restarted = QueueSnapshot.hasRestartedOnlineCheckInWindow(registration),
+                tellsHowToCheckIn = false,
+                rule = rule,
+                skippedTurns = skippedTurns
+            ),
+            emphasized = OnlineCheckInCopy.turnNotice(rule, skippedTurns)
+        )
     }
     if (!playing && QueueSnapshot.registrationIsAnnounced(registration, machine)) {
         val pairedName = view.machines.firstOrNull { it.id == machine.pairedMachineId }?.name

@@ -219,16 +219,6 @@ object QueueActions {
     fun temporaryLeaveRetainedTurnsNotice(skippedTurns: Int, subject: String = "这份登记"): String =
         if (skippedTurns > 0) "${subject}已轮空 $skippedTurns 次。再次暂时离开后，已轮空次数将继续累计。" else ""
 
-    /** The time limit of an online registration that still has to check in. */
-    fun onlineCheckInLimitText(restarted: Boolean = false, tellsHowToCheckIn: Boolean = false): String {
-        val limit = if (restarted) {
-            "这份登记的 30 分钟签到时限已重新开始计时。请在本次时限内完成现场签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，这份登记会自动移除。"
-        } else {
-            "请在创建线上登记后的 30 分钟内完成现场签到。超过 30 分钟，或轮到进入游玩位置时仍未签到，这份登记会自动移除。"
-        }
-        return if (tellsHowToCheckIn) "${limit}请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。" else limit
-    }
-
     /**
      * Why [mode] cannot be sent for [registration] right now, or an empty string. [queueOperations]
      * is what the terminal declares (capabilities.queue_operations), null from older servers.

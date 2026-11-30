@@ -286,7 +286,7 @@ internal fun decideRemoteQueueOperation(
                 if (command.operation == RemoteQueueOperation.CREATE_REGISTRATION) {
                     "管理端创建的登记已经在队列中。"
                 } else {
-                    "线上登记已经加入等待顺序。请在创建登记后的 30 分钟内到现场终端完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。"
+                    "线上登记已经加入等待顺序。${OnlineCheckInCopy.CREATED}"
                 },
                 updatedProfile = profileToPersist
             )
@@ -642,7 +642,7 @@ internal fun decideRemoteQueueOperation(
                 if (singlePlayerMachine) {
                     append("这台机台仅能容纳一人游玩，本次已使用“单人游玩”。")
                 }
-                append("请在创建登记后的 30 分钟内到现场终端完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。")
+                append(OnlineCheckInCopy.CREATED)
             },
             changedMachineIds = setOf(machineId),
             action = queueAction,

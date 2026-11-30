@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.abcccc.maimaiqueue.player.OnlineCheckInCopy
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -983,7 +984,12 @@ class AppState(private val context: Context) {
                     QueueSnapshot.registrationLocations(data.snapshot?.machines.orEmpty())
                 )
                 join.alreadyQueued = "当前在$place。" +
-                    if (own.onlineRegistrationPendingCheckIn) ALREADY_QUEUED_CHECK_IN else ""
+                    if (own.onlineRegistrationPendingCheckIn) {
+                        OnlineCheckInCopy.existingText(own.onlineCheckIn) +
+                            OnlineCheckInCopy.turnNotice(own.onlineCheckIn, own.temporaryAwaySkippedTurns)
+                    } else {
+                        ""
+                    }
             }
         }
         scanJoin = join
@@ -1216,10 +1222,6 @@ class AppState(private val context: Context) {
 
         /** The website's sentence when the creation code was already used. */
         const val CREATION_ALREADY_DONE = "这次玩家资料创建已经完成，请直接使用 QQ 和密码登录。"
-
-        /** The website's sentence for an existing registration that still waits for check-in (online join, 已在排队). */
-        const val ALREADY_QUEUED_CHECK_IN =
-            "这份线上登记仍需在创建后的 30 分钟内到现场完成签到；超过 30 分钟，或轮到进入游玩位置时仍未签到，登记会自动移除。"
 
         /** The origin of what the player typed; https:// is assumed when no scheme is given. */
         fun originOf(text: String): String? {

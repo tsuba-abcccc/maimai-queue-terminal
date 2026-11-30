@@ -105,7 +105,8 @@ class QueueView(
             accountSessionActive = true,
             queueId = snapshot?.fields?.queueId,
             lastEvent = null,
-            partnerText = QueueSnapshot.selfPartnerText(resolution.location)
+            partnerText = QueueSnapshot.selfPartnerText(resolution.location),
+            onlineCheckIn = it.onlineCheckIn
         )
     }
 }
@@ -305,7 +306,7 @@ private fun MyQueueCard(
         }
         if (registration?.onlineRegistrationPendingCheckIn == true && self.terminalOnline) {
             Text(
-                QueueSnapshot.selfStatusDetail(self).orEmpty(),
+                emphasize(QueueSnapshot.selfStatusDetail(self).orEmpty(), QueueSnapshot.selfStatusHighlight(self)),
                 color = SecondaryText,
                 fontSize = 11.5.sp,
                 lineHeight = 16.5.sp,

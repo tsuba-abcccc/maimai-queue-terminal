@@ -355,7 +355,7 @@ private fun CreationNotifications(settings: NotificationSettings, onChange: (Not
         SwitchRow("接收排队通知", "关闭后，QQ Bot 不会向这名玩家发送下列通知。", settings.enabled) { onChange(settings.copy(enabled = it)) }
         val rows = listOf(
             Triple("队列状态变化", "加入、退出排队、转至其他机台、等待顺序和本次游玩偏好变化。", settings.queueChanges),
-            Triple("线上登记与签到", "线上登记创建、签到及未签到自动移除的结果。", settings.onlineCheckIn),
+            Triple("线上登记与签到", "线上登记创建、签到，以及未签到时轮空和自动移除的结果。", settings.onlineCheckIn),
             Triple("暂缓一次、暂时离开和未到场", "相关个人状态及系统处理结果。", settings.absence),
             Triple("游玩位置变化", "进入、离开游玩位置及正常轮换。", settings.playingPosition),
             Triple("机台及营业状态", "所在机台停止使用、恢复正常使用，以及登记排队开启和关闭。", settings.machineStatus)

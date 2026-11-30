@@ -73,8 +73,10 @@ data class AccountRegistration(
     val machineCapacity: Int,
     /** When the registration was created (milliseconds); null from older servers. */
     val createdAt: Long? = null,
-    /** When its 30 minutes to check in began; null from older servers. */
+    /** When its time to check in began; null from older servers. */
     val onlineCheckInStartedAt: Long? = null,
+    /** How long that is, and how many turns it may miss. */
+    val onlineCheckIn: OnlineCheckInRule = OnlineCheckInRule.BEFORE_1_1_0,
     /** In a playing position: since when the round runs. */
     val playingStartedAt: Long? = null,
     /** The nicknames of the other registrations of the same group. */
@@ -126,6 +128,7 @@ data class AccountRegistration(
             machineCapacity = source.int("machine_capacity") ?: 2,
             createdAt = source.long("created_at"),
             onlineCheckInStartedAt = source.long("online_check_in_started_at"),
+            onlineCheckIn = OnlineCheckInRule.fromJson(source.obj("online_check_in")),
             playingStartedAt = source.long("playing_started_at"),
             partnerDisplayIds = source.array("partner_display_ids")?.strings().orEmpty()
         )

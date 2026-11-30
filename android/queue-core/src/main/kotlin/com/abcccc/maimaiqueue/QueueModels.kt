@@ -167,6 +167,11 @@ data class Registration(
             null
         }
 
+    /** Its next turn skips one turn instead of removing it, if it still has not checked in then. */
+    val skipsNextTurnWhenUnsigned: Boolean
+        get() = requiresOnSiteCheckIn &&
+            temporaryAwaySkippedTurns < ONLINE_REGISTRATION_UNSIGNED_SKIPPED_TURNS
+
     val hasRestartedOnSiteCheckInWindow: Boolean
         get() = requiresOnSiteCheckIn &&
             onSiteCheckInStartedAtMillis?.let { it != createdAtMillis } == true
@@ -175,7 +180,18 @@ data class Registration(
         onSiteCheckInDeadlineMillis?.let { atMillis >= it } == true
 }
 
-const val ONLINE_REGISTRATION_CHECK_IN_TIMEOUT_MILLIS = 30L * 60L * 1_000L
+/** How long an online registration may wait for its check-in (maintainer, 2026-11-30: 45 minutes). */
+const val ONLINE_REGISTRATION_CHECK_IN_MINUTES = 45
+const val ONLINE_REGISTRATION_CHECK_IN_TIMEOUT_MILLIS =
+    ONLINE_REGISTRATION_CHECK_IN_MINUTES * 60L * 1_000L
+
+/**
+ * How many turns a registration that still has to check in may miss: at the first it skips one
+ * turn (it goes to the tail and counts one skipped turn, as 轮空一次 does), at the next it is
+ * removed (maintainer, 2026-11-30: “第一次轮到时未签到轮空一次，第二次移除”). Such a registration can
+ * have no other skipped turn, so [Registration.temporaryAwaySkippedTurns] tells which turn it is.
+ */
+const val ONLINE_REGISTRATION_UNSIGNED_SKIPPED_TURNS = 1
 
 data class FriendPairPlan(
     val originalWaiting: List<Registration>,

@@ -157,6 +157,11 @@ fun createAuditLogEntry(
     affectedRegistrationKeys = affectedRegistrationKeys.distinct()
 )
 
+/** Its turn came before its check-in and it skipped that turn; [old] is the registration before. */
+internal fun Registration.skippedItsTurnUnsigned(old: Registration): Boolean =
+    old.requiresOnSiteCheckIn && requiresOnSiteCheckIn &&
+        temporaryAwaySkippedTurns > old.temporaryAwaySkippedTurns
+
 fun createQueueAuditLog(
     category: AuditLogCategory,
     machineLabel: String,
@@ -218,13 +223,13 @@ fun createQueueAuditLog(
                 details += "${quotedNames(removed)}本次未到场，登记已移除"
             PublicQueueEventType.ONLINE_CHECK_IN_TIMED_OUT -> {
                 if (removedPendingCheckIn.isNotEmpty()) {
-                    details += "${quotedNames(removedPendingCheckIn)}未在本次 30 分钟签到时限内完成现场签到，登记已自动移除"
+                    details += "${quotedNames(removedPendingCheckIn)}未在本次 $ONLINE_REGISTRATION_CHECK_IN_MINUTES 分钟签到时限内完成现场签到，登记已自动移除"
                 }
                 if (otherRemoved.isNotEmpty()) details += "${quotedNames(otherRemoved)}的登记已移除"
             }
             PublicQueueEventType.ONLINE_CHECK_IN_MISSED -> {
                 if (removedPendingCheckIn.isNotEmpty()) {
-                    details += "${quotedNames(removedPendingCheckIn)}轮到进入游玩位置时尚未完成现场签到，登记已自动移除"
+                    details += "${quotedNames(removedPendingCheckIn)}再次轮到进入游玩位置时仍未完成现场签到，登记已自动移除"
                 }
                 if (otherRemoved.isNotEmpty()) details += "${quotedNames(otherRemoved)}的登记已移除"
             }
@@ -369,6 +374,11 @@ fun createQueueAuditLog(
             affectedRegistrationKeys += key
             changeKinds += "absence"
             details += "“${new.displayId}”暂时离开期间已轮空 ${new.temporaryAwaySkippedTurns} 次"
+        }
+        if (new.skippedItsTurnUnsigned(old)) {
+            affectedRegistrationKeys += key
+            changeKinds += "absence"
+            details += "“${new.displayId}”轮到进入游玩位置时尚未完成现场签到，已轮空一次并移至队尾"
         }
         if (old.isTemporary && !new.isTemporary) {
             affectedRegistrationKeys += key
@@ -606,6 +616,14 @@ fun createQueueAuditLogs(
     } else {
         emptyList()
     }
+    val pendingCheckInSkipped = if (classifyAvailabilityOutcomes) {
+        after.allRegistrations.filter { registration ->
+            val old = beforeByKey[registration.key]
+            old != null && registration.skippedItsTurnUnsigned(old)
+        }
+    } else {
+        emptyList()
+    }
     val deferredCompleted = if (classifyAvailabilityOutcomes) {
         after.allRegistrations.filter { registration ->
             registration.key !in noShowKeys &&
@@ -639,6 +657,7 @@ fun createQueueAuditLogs(
     val splitKeys = buildSet {
         addAll(noShowKeys)
         addAll(pendingCheckInRemoved.map(Registration::key))
+        addAll(pendingCheckInSkipped.map(Registration::key))
         addAll(temporaryAwayExpired.map(Registration::key))
         addAll(skipExpired.map(Registration::key))
         addAll(deferredCompleted.map(Registration::key))
@@ -669,7 +688,8 @@ fun createQueueAuditLogs(
         type: PublicQueueEventType,
         title: String,
         detail: String,
-        keys: Collection<Int>
+        keys: Collection<Int>,
+        notificationCategories: Set<PublicQueueNotificationCategory> = emptySet()
     ): AuditLogEntry = createAuditLogEntry(
         category = category,
         title = "${machineLabel}：$title",
@@ -677,6 +697,7 @@ fun createQueueAuditLogs(
         source = source,
         timestampMillis = timestampMillis,
         publicEventType = type,
+        notificationCategories = notificationCategories,
         affectedRegistrationKeys = keys
     )
 
@@ -724,8 +745,19 @@ fun createQueueAuditLogs(
         entries += event(
             PublicQueueEventType.ONLINE_CHECK_IN_MISSED,
             "未签到登记已自动移除",
-            "${names(pendingCheckInRemoved)}轮到进入游玩位置时尚未完成现场签到，登记已自动移除。",
+            "${names(pendingCheckInRemoved)}再次轮到进入游玩位置时仍未完成现场签到，登记已自动移除。",
             pendingCheckInRemoved.map(Registration::key)
+        )
+    }
+    if (pendingCheckInSkipped.isNotEmpty()) {
+        // An older server knows no event type of its own for this; the category makes it reach
+        // the players who asked to be told about the check-in of their online registration.
+        entries += event(
+            PublicQueueEventType.ABSENCE_CHANGED,
+            "未签到，已轮空一次",
+            OnlineCheckInCopy.skippedOutcome(names(pendingCheckInSkipped)),
+            pendingCheckInSkipped.map(Registration::key),
+            setOf(PublicQueueNotificationCategory.ONLINE_CHECK_IN)
         )
     }
     if (temporaryAwayExpired.isNotEmpty()) {

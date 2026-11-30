@@ -38,6 +38,13 @@ fun MachineQueue.invariantViolations(): List<String> = buildList {
             add("待签到线上登记不能同时暂缓一次、轮空一次或暂时离开")
         }
 
+        if (
+            registration.requiresOnSiteCheckIn &&
+            registration.temporaryAwaySkippedTurns > ONLINE_REGISTRATION_UNSIGNED_SKIPPED_TURNS
+        ) {
+            add("待签到线上登记最多轮空 $ONLINE_REGISTRATION_UNSIGNED_SKIPPED_TURNS 次")
+        }
+
         val partnerKey = registration.fixedPartnerKey ?: return@forEach
         val partner = registrationsByKey[partnerKey]
         if (partner == null || partner.fixedPartnerKey != registration.key) {

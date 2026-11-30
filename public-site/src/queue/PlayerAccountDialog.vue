@@ -40,7 +40,9 @@ import {
   initialPassingChoices,
   initialPreferenceChoice,
   leaveConfirmation,
-  onlineCheckInLimitText,
+  normalizeOnlineCheckIn,
+  onlineCheckInLimitParts,
+  onlineCheckInStateText,
   postponeChoiceCards,
   postponeChooserHeading,
   postponeConfirmation,
@@ -693,10 +695,12 @@ function releasePairPrompt(registration) {
 
 // The time limit of a pending online registration, in the terminal's words, with where and how
 // to check in for a player who is not at the venue.
-function accountCheckInLimitText(registration) {
-  return onlineCheckInLimitText({
+function accountCheckInLimitParts(registration) {
+  return onlineCheckInLimitParts({
     restarted: props.queuePagePlaces?.[registration.registration_id]?.checkInRestarted === true,
-    tellsHowToCheckIn: true
+    tellsHowToCheckIn: true,
+    rule: normalizeOnlineCheckIn(registration.online_check_in),
+    skippedTurns: registration.temporary_away_skipped_turns || 0
   })
 }
 
@@ -752,7 +756,9 @@ function accountQueueSkipLimitNotice(registration) {
 }
 
 function accountQueueStateText(registration) {
-  if (registration.online_registration_pending_check_in) return '线上登记·待签到'
+  if (registration.online_registration_pending_check_in) {
+    return onlineCheckInStateText(registration.temporary_away_skipped_turns || 0)
+  }
   if (registration.temporarily_away) {
     const skippedTurns = registration.temporary_away_skipped_turns || 0
     return skippedTurns > 0 ? `暂时离开·已轮空 ${skippedTurns} 次` : '暂时离开'
@@ -1163,7 +1169,7 @@ onBeforeUnmount(() => {
               <p v-if="accountQueueSkipLimitNotice(registration)" class="account-queue-skip-limit">{{ accountQueueSkipLimitNotice(registration) }}</p>
               <p v-if="accountQueueEstimateUncertain(registration)" class="account-queue-estimate-note">{{ accountQueueUncertainNote(registration) }}</p>
               <p v-if="accountQueueOnlineMissingNote(registration)" class="account-queue-estimate-note">{{ accountQueueOnlineMissingNote(registration) }}</p>
-              <p v-if="registration.online_registration_pending_check_in" class="account-queue-warning">{{ accountCheckInLimitText(registration) }}</p>
+              <p v-if="registration.online_registration_pending_check_in" class="account-queue-warning">{{ accountCheckInLimitParts(registration).before }}<strong>{{ accountCheckInLimitParts(registration).highlighted }}</strong>{{ accountCheckInLimitParts(registration).after }}</p>
               <p v-if="!queueState.queue?.terminal_online" class="account-queue-warning">现场终端暂时离线，当前只能查看状态。</p>
               <p v-else-if="registration.machine_operational === false" class="account-queue-warning">{{ STOPPED_MACHINE_ACTION_NOTICE }}</p>
               <p v-else-if="!queueState.queue?.remote_actions" class="account-queue-warning">现场未开启网页端远程操作，当前只能查看状态。</p>
@@ -1639,6 +1645,7 @@ onBeforeUnmount(() => {
 .account-queue-summary strong { font-size: 12px; }
 .account-queue-summary span { margin-top: 3px; color: var(--queue-secondary, #6e6e73); font-size: 10px; }
 .account-queue-warning { margin: 11px 0 0; padding: 9px 10px; border-left: 3px solid #ff9500; color: var(--queue-secondary, #6e6e73); background: #fff7e9; font-size: 10px; line-height: 1.55; }
+.account-queue-warning strong { color: var(--queue-text); font-weight: 640; }
 .account-confirm-actions button { min-height: 42px; padding: 0 9px; border: 0; border-radius: 7px; color: var(--queue-text); background: var(--queue-soft); cursor: pointer; font-size: 10px; font-weight: 620; }
 .account-confirm-actions button:disabled { color: var(--queue-tertiary, #8e8e93); cursor: default; }
 .account-transfer-rows { display: grid; gap: 6px; }

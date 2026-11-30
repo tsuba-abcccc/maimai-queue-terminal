@@ -169,8 +169,8 @@ object WaitEstimator {
         val result = estimateOnce(state, policy, durations, nowMillis, settings)
         val anyPending = state.queues.values.any { queue -> queue.waiting.any(Registration::requiresOnSiteCheckIn) }
         if (!anyPending || settings.checkInShare <= 0.0) return result
-        // The same replays with no pending online registration checking in: each is then removed
-        // at its turn, and the registrations behind it may play a round earlier.
+        // The same replays with no pending online registration checking in: each skips its first
+        // turn and is removed at the next, and the registrations behind it may play earlier.
         val missing = estimateOnce(state, policy, durations, nowMillis, settings.copy(checkInShare = 0.0))
         val earlier = result.registrations.mapNotNull { (key, estimate) ->
             val withoutThem = missing.registrations[key]?.waitMillis ?: return@mapNotNull null

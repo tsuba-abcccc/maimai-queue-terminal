@@ -638,6 +638,19 @@ class QueueCloudSnapshotTest {
         assertEquals(500L, publicRegistration.getLong("online_check_in_started_at"))
     }
 
+    /** The server, the website and the player app say what this terminal carries out. */
+    @Test
+    fun publicSnapshotTellsTheCheckInRule() {
+        val rule = buildPublicQueueSnapshot(
+            state(machineA = MachineQueue()),
+            terminalId = "terminal-1",
+            capturedAtMillis = 1_000L
+        ).getJSONObject("online_check_in")
+
+        assertEquals(45, rule.getInt("minutes"))
+        assertEquals(1, rule.getInt("skipped_turns"))
+    }
+
     @Test
     fun publicSnapshotGroupsPendingCheckInLikeANormalRegistration() {
         val pending = Registration(

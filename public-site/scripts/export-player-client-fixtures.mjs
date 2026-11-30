@@ -385,8 +385,20 @@ for (const turns of [0, 1, 2, 3, 4]) {
 }
 for (const restarted of [false, true]) {
   for (const tellsHowToCheckIn of [false, true]) {
-    add('actions.onlineCheckInLimitText', { restarted, tellsHowToCheckIn }, actions.onlineCheckInLimitText({ restarted, tellsHowToCheckIn }))
+    for (const rule of [null, { minutes: 45, skippedTurns: 1 }]) {
+      for (const skippedTurns of rule ? [0, 1] : [0]) {
+        add('actions.onlineCheckInLimitText', { restarted, tellsHowToCheckIn, rule, skippedTurns },
+          actions.onlineCheckInLimitText({ restarted, tellsHowToCheckIn, rule: actions.normalizeOnlineCheckIn(rule), skippedTurns }))
+      }
+    }
   }
+}
+for (const source of [null, { minutes: 45, skipped_turns: 1 }, { minutes: 0, skipped_turns: 1 }, { minutes: 45 }]) {
+  const rule = actions.normalizeOnlineCheckIn(source)
+  add('actions.onlineCheckInTexts', { rule: source }, [
+    actions.onlineCheckInNoticeTitle(rule), actions.onlineCheckInExpiryText(rule), actions.onlineCheckInExistingText(rule),
+    actions.ONLINE_CHECK_IN_HOW, actions.onlineCheckInStateText(0), actions.onlineCheckInStateText(1)
+  ])
 }
 for (const [operation, mode] of Object.entries(actions.QUEUE_ACTION_MODE_BY_OPERATION)) {
   add('actions.modeOfOperation', { operation }, mode)
@@ -753,6 +765,7 @@ const fieldsOut = (fields) => ({
   queueId: fields.queueId,
   machineConfigurationRevision: fields.machineConfigurationRevision,
   registrationOpen: fields.registrationOpen !== false,
+  onlineCheckIn: fields.onlineCheckIn,
   businessHours: fields.businessHours,
   terminalReportsOffline: fields.terminal?.online === false,
   venue: fields.venue,
@@ -877,6 +890,7 @@ function pageState(read, { age = 10000, loading = false, loadError = false } = {
     closingGrace: snapshotModule.queueClosingGrace(read.fields.businessHours, online),
     outsideBusinessHours: snapshotModule.queueOutsideBusinessHours(read.fields.businessHours),
     registrationOpen: read.fields.registrationOpen,
+    onlineCheckIn: read.fields.onlineCheckIn,
     machines: read.machines
   }
 }
@@ -902,7 +916,8 @@ const viewResults = pageScenarios.views.map((view) => {
       accountSessionActive: true,
       queueId: read.fields.queueId,
       lastEvent,
-      partnerText: snapshotModule.queueSelfPartnerText(resolution.location)
+      partnerText: snapshotModule.queueSelfPartnerText(resolution.location),
+      onlineCheckIn: state.onlineCheckIn
     }
     self = {
       location: resolution.location?.label ?? null,
@@ -975,6 +990,7 @@ for (const [terminalOnline, snapshotStale] of [[true, false], [false, false], [f
             terminalOnline, snapshotStale, accountSessionActive, ambiguous, identity: identityKey, event: eventIndex,
             title: snapshotModule.queueSelfStatusTitle(selfState),
             detail: snapshotModule.queueSelfStatusDetail(selfState),
+            highlight: snapshotModule.queueSelfStatusHighlight(selfState),
             tone: snapshotModule.queueSelfTone(selfState)
           })
         }
@@ -998,12 +1014,14 @@ for (const name of ['busy', 'closingSoon']) {
         accountSessionActive: true,
         queueId: QUEUE_ID,
         lastEvent: null,
-        partnerText: snapshotModule.queueSelfPartnerText(location)
+        partnerText: snapshotModule.queueSelfPartnerText(location),
+        onlineCheckIn: readSnapshots[name].fields.onlineCheckIn
       }
       selfLocationCases.push({
         snapshot: name, location: index, terminalOnline, snapshotStale,
         title: snapshotModule.queueSelfStatusTitle(selfState),
         detail: snapshotModule.queueSelfStatusDetail(selfState),
+        highlight: snapshotModule.queueSelfStatusHighlight(selfState),
         tone: snapshotModule.queueSelfTone(selfState)
       })
     }
