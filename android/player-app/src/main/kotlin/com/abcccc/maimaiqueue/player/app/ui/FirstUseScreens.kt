@@ -49,7 +49,7 @@ fun WelcomeScreen(onScan: () -> Unit, onEnterAddress: () -> Unit) {
         }
     ) {
         Box(Modifier.fillMaxWidth().padding(top = 150.dp), contentAlignment = Alignment.Center) {
-            Icon(AppIcons.Logo, contentDescription = null, tint = Color(0xFF1B2234), modifier = Modifier.size(88.dp))
+            Icon(AppIcons.Logo, contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(88.dp))
         }
         Text(
             "maimai Q",
@@ -208,7 +208,7 @@ private fun LoginHeader(venueName: String, text: String? = null) {
                     .border(1.dp, Separator.copy(alpha = .7f), RoundedCornerShape(19.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(AppIcons.Logo, contentDescription = null, tint = Color(0xFF1B2234), modifier = Modifier.size(44.dp))
+                Icon(AppIcons.Logo, contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(50.dp))
             }
         }
         Text(

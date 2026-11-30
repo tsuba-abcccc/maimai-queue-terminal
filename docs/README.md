@@ -24,7 +24,7 @@
 | [reviews/](reviews/) | 审查、对照与排查记录 |
 | [mockups/](mockups/) | 定稿示意图。界面按这些示意图实现，用浏览器打开 `.html` 文件即可查看 |
 | [handoff/](handoff/) | 交接记录：每一步做了什么、为什么。1.1.0 起写在 [2026-11-30-handoff.md](handoff/2026-11-30-handoff.md)，之前的在 [2026-11-17-project-review.md](handoff/2026-11-17-project-review.md)；维护者在审查中关注的问题见 [2026-11-28-review-focus.md](handoff/2026-11-28-review-focus.md) |
-| [branding/](branding/) | logo 概念稿 |
+| [branding/](branding/) | logo 原稿。各处的 logo 都由 [make_logo.py](branding/make_logo.py) 生成，要改只改它；`maimai-q-logo-concept-v1` 是 1.1.0 及以前的旧稿，不再使用 |
 
 ### plans/
 
