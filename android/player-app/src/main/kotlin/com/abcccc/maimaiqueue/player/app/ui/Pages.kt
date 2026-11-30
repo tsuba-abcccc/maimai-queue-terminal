@@ -281,10 +281,15 @@ fun InputField(
     password: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
     enabled: Boolean = true,
+    /** 显示 / 隐藏 at the end of a password field. */
+    showsPasswordOnRequest: Boolean = false,
     /** U33 (maintainer 2026-11-29): a page whose first job is typing selects its field and opens the keyboard. */
     autoFocus: Boolean = false
 ) {
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    val intoView = androidx.compose.runtime.remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val reach = with(androidx.compose.ui.platform.LocalDensity.current) { (56 + 84).dp.toPx() }
+    var passwordShown by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     if (autoFocus) {
         androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -292,10 +297,14 @@ fun InputField(
             kotlinx.coroutines.delay(150)
             runCatching { focus.requestFocus() }
             keyboard?.show()
+            // Above the bottom button, which covers the lowest part of the page, once the keyboard
+            // has taken its room (a short phone hid the field behind 登录, 2026-11-30).
+            kotlinx.coroutines.delay(500)
+            intoView.bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, 1f, reach))
         }
     }
     Box(
-        Modifier.padding(top = 10.dp).fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(CardBackground)
+        Modifier.padding(top = 10.dp).bringIntoViewRequester(intoView).fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(CardBackground)
             .border(if (error) 2.dp else 1.dp, if (error) Destructive else InputBorder, RoundedCornerShape(12.dp))
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.CenterStart
@@ -321,10 +330,20 @@ fun InputField(
             enabled = enabled,
             textStyle = TextStyle(color = PrimaryText, fontSize = 17.sp),
             cursorBrush = SolidColor(SystemBlue),
-            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            visualTransformation = if (password && !passwordShown) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus)
+            modifier = Modifier.fillMaxWidth().padding(end = if (password && showsPasswordOnRequest) 56.dp else 0.dp)
+                .focusRequester(focus)
         )
+        if (password && showsPasswordOnRequest && value.isNotEmpty()) {
+            Box(
+                Modifier.align(Alignment.CenterEnd).size(width = 56.dp, height = 48.dp).clip(RoundedCornerShape(10.dp))
+                    .clickable { passwordShown = !passwordShown },
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Text(if (passwordShown) "隐藏" else "显示", color = SystemBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
     }
 }
 
