@@ -553,6 +553,30 @@ class QueueCloudSnapshotTest {
     }
 
     @Test
+    fun anOnlineRegistrationThatMissesItsTurnWithTheNextGroupIsMarkedToo() {
+        val state = state(
+            machineA = MachineQueue(
+                playing = listOf(registration(1, "正在游玩")),
+                waiting = listOf(
+                    registration(2, "未签到").copy(requiresOnSiteCheckIn = true),
+                    registration(3, "下一组"),
+                    registration(4, "还早").copy(requiresOnSiteCheckIn = true)
+                )
+            )
+        )
+        val paired = QueuePublicDisplaySettings(machinePartners = mapOf(MachineId.A to MachineId.B, MachineId.B to MachineId.A))
+        listOf(QueuePublicDisplaySettings(), paired).forEach { settings ->
+            val positions = buildPublicQueueSnapshot(state, "terminal-1", 1_000L, displaySettings = settings)
+                .getJSONObject("machines").getJSONObject("A").getJSONArray("waiting_positions")
+            val marked = (0 until positions.length()).flatMap { index ->
+                val registrations = positions.getJSONObject(index).getJSONArray("registrations")
+                (0 until registrations.length()).map(registrations::getJSONObject)
+            }.filter { it.optBoolean("next_group") }.map { it.getString("display_id") }
+            assertEquals(listOf("未签到", "下一组"), marked)
+        }
+    }
+
+    @Test
     fun stoppedMachineMarksNoGroupAsNext() {
         val state = state(
             machineA = MachineQueue(waiting = listOf(registration(2, "等待玩家")))
@@ -872,6 +896,31 @@ class QueueCloudSnapshotTest {
         assertTrue(second.isNull("registration_id"))
         assertEquals("VENUE", second.getString("category"))
         assertFalse(second.has("later_text"))
+    }
+
+    @Test
+    fun anUploadCarriesOnlyTheLatestOfWhatPlayersAreTold() {
+        val state = state(machineA = MachineQueue(waiting = listOf(
+            Registration(key = 8, displayId = "北川", preference = PlayPreference.SOLO, createdAtMillis = 100L)
+        )))
+        val logs = (1..50).map { number ->
+            createAuditLogEntry(
+                category = AuditLogCategory.MACHINE_A,
+                title = "机台 A 已停止使用",
+                detail = "原因：机台断网。",
+                timestampMillis = 900L + number,
+                publicEventType = PublicQueueEventType.MACHINE_STOPPED,
+                affectedRegistrationKeys = setOf(8)
+            ).copy(queueId = queueId, playerNotices = List(20) { newQueueNotice() })
+        }
+        val events = buildPublicQueueSnapshot(
+            state, terminalId = "terminal-1", capturedAtMillis = 1_000L, auditLogs = logs
+        ).getJSONArray("recent_events")
+        val counts = (0 until events.length()).map { index ->
+            events.getJSONObject(index).optJSONArray("player_notices")?.length() ?: 0
+        }
+        assertEquals(50, counts.size)
+        assertEquals(List(20) { 20 } + List(30) { 0 }, counts)
     }
 
     @Test

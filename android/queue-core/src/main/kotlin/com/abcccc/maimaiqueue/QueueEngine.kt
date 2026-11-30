@@ -1632,6 +1632,18 @@ object QueueEngine {
         return (staged?.queue ?: queue).nextWaitingGroup()
     }
 
+    /** [MachineQueue.unsignedRegistrationsReachedNext], seen as [nextWaitingGroup] sees the machine. */
+    fun unsignedRegistrationsReachedNext(
+        state: QueueEngineState,
+        policy: QueueEnginePolicy,
+        machineId: String,
+        atMillis: Long = System.currentTimeMillis()
+    ): List<Registration> {
+        val queue = state.queue(machineId) ?: return emptyList()
+        val staged = PairedMachineQueues.stageRound(state, policy, machineId, queue, atMillis = atMillis)
+        return (staged?.queue ?: queue).unsignedRegistrationsReachedNext()
+    }
+
     /**
      * Re-derives the places held across paired machines after settings changed outside a queue
      * action, for example a pair was configured or removed, or a machine resumed operation.

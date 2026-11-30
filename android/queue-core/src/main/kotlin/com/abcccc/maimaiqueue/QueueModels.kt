@@ -294,6 +294,16 @@ data class MachineQueue(
         RoundPlanner.removeCurrentRoundAndStartNext(this).preview
 
     /**
+     * The online registrations still to check in whose turn comes with the next group: they miss
+     * it unless they check in first (empty when nobody would enter the playing position).
+     */
+    fun unsignedRegistrationsReachedNext(): List<Registration> {
+        val preview = if (playing.isEmpty()) nextPlayingPositionPreview() else nextPlayingPositionPreviewAfterRoundEnd()
+        if (preview == null || preview.nextRegistrations.isEmpty()) return emptyList()
+        return preview.unavailableRegistrations.filter { it.requiresOnSiteCheckIn }
+    }
+
+    /**
      * Whether [registrationKey] may be recorded as absent: it plays now, or it is in the next
      * group to enter. [nextGroupKeys] is that group as the engine sees it on a machine of a pair
      * (QueueEngine.nextWaitingGroup), where a registration may be arranged away or arrive; this

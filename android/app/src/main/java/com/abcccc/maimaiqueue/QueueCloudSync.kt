@@ -2782,12 +2782,15 @@ internal fun buildPublicQueueSnapshot(
     // The registrations that enter a playing position next, which the player app reminds
     // (即将轮到, docs/plans/player-app-design.md 3.6). Asked as ending a round asks it, so
     // the reminder names the same group the terminal then lets in; a stopped machine has none.
+    // With them the online registrations still to check in whose turn comes with that group:
+    // the app tells those to check in before it does (即将轮到，请尽快签到).
     val nextGroupKeys = configuredMachineIds.flatMapTo(mutableSetOf()) { machineId ->
         val machine = state.machine(machineId)
         when {
             !machine.status.isOperational -> emptySet()
             pairedMachines != null -> pairedMachines.nextWaitingGroupKeys(machineId.name)
-            else -> machine.queue.nextWaitingGroup().mapTo(mutableSetOf()) { it.key }
+            else -> (machine.queue.nextWaitingGroup() + machine.queue.unsignedRegistrationsReachedNext())
+                .mapTo(mutableSetOf()) { it.key }
         }
     }
     put(
@@ -2826,6 +2829,9 @@ internal fun buildPublicQueueSnapshot(
     put(
         "recent_events",
         JSONArray().apply {
+            // The newest events first: what the older ones told was uploaded with them long since,
+            // and the whole upload must stay well under the server's 1 MiB.
+            var playerNoticesLeft = MAX_PLAYER_NOTICES_PER_SNAPSHOT
             auditLogs.asSequence()
                 .filter { event ->
                     event.queueId == state.queueId && event.publicEventType != null
@@ -2833,7 +2839,17 @@ internal fun buildPublicQueueSnapshot(
                 .sortedByDescending(AuditLogEntry::timestampMillis)
                 .take(MAX_PUBLIC_EVENTS_PER_SNAPSHOT)
                 .forEach { event ->
-                    put(buildPublicQueueEvent(state.queueId, event, displaySettings, schemaVersion))
+                    val playerNotices = event.playerNotices
+                        .take(minOf(playerNoticesLeft, MAX_PLAYER_NOTICES_PER_EVENT))
+                    playerNoticesLeft -= playerNotices.size
+                    put(
+                        buildPublicQueueEvent(
+                            state.queueId,
+                            event.copy(playerNotices = playerNotices),
+                            displaySettings,
+                            schemaVersion
+                        )
+                    )
                 }
         }
     )
@@ -2929,7 +2945,7 @@ private fun buildPublicQueueEvent(
             put(
                 "player_notices",
                 JSONArray().apply {
-                    event.playerNotices.take(MAX_PLAYER_NOTICES_PER_EVENT).forEach { notice ->
+                    event.playerNotices.forEach { notice ->
                         put(
                             JSONObject().apply {
                                 put(
@@ -3055,8 +3071,10 @@ private class PairedMachinePublication(
      * machine of a pair that may be arranged there: the question ending the round asks.
      */
     fun nextWaitingGroupKeys(machineId: String): Set<Int> =
-        QueueEngine.nextWaitingGroup(state, policy, machineId, nowMillis)
-            .mapTo(mutableSetOf()) { it.key }
+        (
+            QueueEngine.nextWaitingGroup(state, policy, machineId, nowMillis) +
+                QueueEngine.unsignedRegistrationsReachedNext(state, policy, machineId, nowMillis)
+            ).mapTo(mutableSetOf()) { it.key }
 
     companion object {
         fun create(
@@ -3561,6 +3579,7 @@ private val UNSUPPORTED_SCHEMA_MESSAGES = setOf(
 )
 private const val MAX_PUBLIC_EVENTS_PER_SNAPSHOT = 200
 private const val MAX_PLAYER_NOTICES_PER_EVENT = 200
+private const val MAX_PLAYER_NOTICES_PER_SNAPSHOT = 400
 private const val MAX_PRIVATE_CONTACTS_PER_SNAPSHOT = 600
 private const val MAX_PUBLIC_EVENT_TITLE_LENGTH = 120
 private const val MAX_PUBLIC_EVENT_DETAIL_LENGTH = 2_000

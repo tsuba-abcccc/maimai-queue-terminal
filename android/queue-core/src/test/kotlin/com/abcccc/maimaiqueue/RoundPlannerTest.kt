@@ -760,6 +760,53 @@ class RoundPlannerTest {
     }
 
     @Test
+    fun theUnsignedRegistrationsWhoseTurnComesWithTheNextGroupAreNamed() {
+        fun unsigned(key: Int) = registration(key, PlayPreference.SOLO).copy(requiresOnSiteCheckIn = true)
+        fun names(queue: MachineQueue) = queue.unsignedRegistrationsReachedNext().map { it.key }
+
+        val playing = MachineQueue(
+            playing = listOf(registration(1, PlayPreference.SOLO)),
+            waiting = listOf(unsigned(2), registration(3, PlayPreference.SOLO), unsigned(4))
+        )
+        assertEquals("only the one reached before the next group", listOf(2), names(playing))
+        // Those who end the round come after it, also where nobody else waits.
+        assertEquals(listOf(2), names(MachineQueue(playing = listOf(registration(1, PlayPreference.SOLO)), waiting = listOf(unsigned(2)))))
+        // It would share the position of the next group.
+        val sharing = MachineQueue(
+            playing = listOf(registration(1, PlayPreference.SOLO)),
+            waiting = listOf(
+                registration(2, PlayPreference.OPEN_TO_JOIN),
+                registration(3, PlayPreference.OPEN_TO_JOIN).copy(requiresOnSiteCheckIn = true),
+                registration(4, PlayPreference.OPEN_TO_JOIN)
+            )
+        )
+        assertEquals(listOf(3), names(sharing))
+        // The rounds agree: exactly those miss the turn.
+        listOf(playing, sharing).forEach { queue ->
+            val after = RoundPlanner.finishRound(queue).execute(atMillis = 20_000L)
+            assertEquals(
+                names(queue),
+                after.waiting.filter { it.requiresOnSiteCheckIn && it.temporaryAwaySkippedTurns == 1 }.map { it.key }
+            )
+        }
+        // Behind the next group, checked in, away, or with nobody to enter: none.
+        assertEquals(emptyList<Int>(), names(MachineQueue(waiting = listOf(unsigned(2)))))
+        assertEquals(
+            emptyList<Int>(),
+            names(
+                MachineQueue(
+                    playing = listOf(registration(1, PlayPreference.SOLO)),
+                    waiting = listOf(
+                        registration(2, PlayPreference.SOLO).copy(absenceStatus = QueueAbsenceStatus.TEMPORARILY_AWAY),
+                        registration(3, PlayPreference.SOLO),
+                        unsigned(4)
+                    )
+                )
+            )
+        )
+    }
+
+    @Test
     fun removalWithoutCurrentRoundDoesNotUnexpectedlyAdvance() {
         val queue = MachineQueue(waiting = listOf(registration(1, PlayPreference.SOLO)))
 
