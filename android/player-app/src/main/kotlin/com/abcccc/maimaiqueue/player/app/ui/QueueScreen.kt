@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -132,7 +133,12 @@ fun QueueStatusTab(
     val state = view.state
     val snapshot = view.snapshot
     TabPageHeader("排队登记") {
-        HeaderButton("加入排队", enabled = state != null && state.terminalOnline && state.registrationOpen, onClick = onJoin)
+        HeaderButton(
+            "加入排队",
+            enabled = state != null && state.terminalOnline && state.registrationOpen,
+            icon = Icons.Default.Add,
+            onClick = onJoin
+        )
     }
     Row(Modifier.padding(top = 2.dp).clickable(onClick = onVenue), verticalAlignment = Alignment.CenterVertically) {
         Text(view.venueName.ifEmpty { "当前机厅" }, color = SecondaryText, fontSize = 15.sp, lineHeight = 20.sp)

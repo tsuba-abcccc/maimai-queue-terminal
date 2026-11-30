@@ -392,7 +392,14 @@ private fun ConfirmOnlinePage(join: OnlineJoinController, view: QueueView?, call
             }
         }
     ) {
-        ProfileSummaryCard(profile.profileId ?: profile.qqNumber, profile.nickname, profile.gender, profile.publicPlayerId, profile.qqNumber)
+        ProfileSummaryCard(
+            profile.profileId ?: profile.qqNumber,
+            profile.nickname,
+            profile.gender,
+            profile.publicPlayerId,
+            profile.qqNumber,
+            view.ownAvatarUrl(profile.profileId, profile.publicPlayerId)
+        )
         MachineChoices(join, context, "排队机台")
         NoticeBox("须在 30 分钟内完成签到", CHECK_IN_NOTICE_BEFORE, NoticeTone.ONLINE)
         if (!profile.setupComplete) {

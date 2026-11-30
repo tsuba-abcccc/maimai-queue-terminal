@@ -93,15 +93,26 @@ fun TabPageHeader(title: String, action: (@Composable () -> Unit)? = null) {
 
 /** The small button of a tab page's heading (加入排队), 44 high. */
 @Composable
-fun HeaderButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
+fun HeaderButton(
+    text: String,
+    enabled: Boolean = true,
+    /** The operation's icon before the text, as on the terminal's “＋ 加入排队”. */
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit
+) {
+    val color = if (enabled) Color.White else TertiaryText
+    Row(
         Modifier.height(44.dp).clip(RoundedCornerShape(12.dp))
             .background(if (enabled) SystemBlue else com.abcccc.maimaiqueue.DisabledBackground)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center
+            .padding(start = if (icon != null) 14.dp else 18.dp, end = 18.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text, color = if (enabled) Color.White else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(text, color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

@@ -530,7 +530,22 @@ class AppState(private val context: Context) {
                         // The first venue needs no question: the code names it (S1 扫码).
                         current == null -> {
                             useVenue(found)
-                            continueWith(link)
+                            if (link.kind == QrLinkKind.MOBILE_REGISTRATION || link.kind == QrLinkKind.ON_SITE) {
+                                // Maintainer 2026-11-30: at the start the scan only picks the venue, as
+                                // 输入机厅地址 does, and goes on to the next step; it does not lead into
+                                // the queue. The player joins by scanning again once inside the app.
+                                scanSheet = null
+                                linkAfterSignIn = null
+                                if (signedIn) {
+                                    screen = Screen.Main
+                                    tab = AppTab.QUEUE
+                                } else {
+                                    screen = Screen.Login
+                                }
+                            } else {
+                                // The codes of 绑定玩家账户 and 创建玩家账户 are for that purpose.
+                                continueWith(link)
+                            }
                         }
                         else -> showScanSheet(ScanSheet.OtherVenue(link, found))
                     }

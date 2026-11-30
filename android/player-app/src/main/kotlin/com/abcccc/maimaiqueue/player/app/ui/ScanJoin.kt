@@ -211,7 +211,7 @@ private fun ConfirmPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJo
             )
         }
     ) {
-        ProfileSummaryCard(profile)
+        ProfileSummaryCard(profile, view.ownAvatarUrl(profile.profileId, profile.publicPlayerId))
         SectionLabel("排队机台")
         RowGroup {
             if (session.machineChoice) {
@@ -325,15 +325,33 @@ private fun pairedExplanation(pairedName: String, countdown: Int) =
 private fun passingExplanation(countdown: Int) =
     Explanation(SoloPassCopy.DETAILS_TITLE, SoloPassCopy.detailsBlocks().map { DetailBlock(it) }, countdown)
 
+/**
+ * The avatar picture of the player account signed in, when the profile shown is its own (by id or
+ * by player number); null for anyone else's profile, which the server gives without a picture.
+ */
+fun QueueView?.ownAvatarUrl(profileId: String?, publicPlayerId: String?): String? {
+    val own = this?.data?.account?.profile ?: return null
+    val matches = own.profileId == profileId || (!publicPlayerId.isNullOrEmpty() && own.publicPlayerId == publicPlayerId)
+    return own.avatarUrl?.takeIf { matches }
+}
+
 /** The profile card of J1 and J4 (.pcard): avatar 48, nickname with the gender mark, number and QQ. */
 @Composable
-fun ProfileSummaryCard(profileId: String, nickname: String, gender: String?, publicPlayerId: String?, qqNumber: String?) {
+fun ProfileSummaryCard(
+    profileId: String,
+    nickname: String,
+    gender: String?,
+    publicPlayerId: String?,
+    qqNumber: String?,
+    /** The profile's own picture, where it is known (see [ownAvatarUrl]); else the letter circle. */
+    avatarUrl: String? = null
+) {
     Row(
         Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardBackground)
             .border(1.dp, Separator, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PlayerAvatarCircle(profileId, nickname, 48)
+        if (avatarUrl != null) PlayerAvatarPicture(avatarUrl, 48) else PlayerAvatarCircle(profileId, nickname, 48)
         Spacer(Modifier.width(12.dp))
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -349,8 +367,8 @@ fun ProfileSummaryCard(profileId: String, nickname: String, gender: String?, pub
 }
 
 @Composable
-private fun ProfileSummaryCard(profile: ScanProfile) =
-    ProfileSummaryCard(profile.profileId, profile.nickname, profile.gender, profile.publicPlayerId, profile.qqNumber)
+private fun ProfileSummaryCard(profile: ScanProfile, avatarUrl: String?) =
+    ProfileSummaryCard(profile.profileId, profile.nickname, profile.gender, profile.publicPlayerId, profile.qqNumber, avatarUrl)
 
 /** The one read-only row of 排队机台 (J1): the machine's letter on a tile, name, counts, 新登记预计等待. */
 @Composable
