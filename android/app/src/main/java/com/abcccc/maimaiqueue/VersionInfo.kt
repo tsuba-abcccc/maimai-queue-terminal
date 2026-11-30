@@ -23,6 +23,15 @@ internal data class VersionRow(
 
 internal data class VersionList(val caption: String, val rows: List<VersionRow>)
 
+/**
+ * One line for the terminal's 应用详情 (各端版本): the current version, with its status where it is
+ * not 已是最新版本, or the status alone where no version is known (an unavailable part).
+ */
+internal fun VersionRow.summary(): String {
+    val current = lines.firstOrNull { it.label == "当前版本" }?.value ?: return statusLabel
+    return if (tone == VersionTone.GOOD) current else "$current·$statusLabel"
+}
+
 private val versionValue = Regex("[0-9][A-Za-z0-9.+-]{0,39}")
 
 private fun versionText(source: JSONObject?): String? {

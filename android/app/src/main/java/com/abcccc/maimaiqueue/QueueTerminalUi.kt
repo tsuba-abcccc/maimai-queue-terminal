@@ -23296,15 +23296,13 @@ private fun AppDetailsDialog(
             divider()
             AppDetailRowCompact("与服务端同步", summary)
         }
-        // The version of the project server code the venue runs, from /api/versions
-        // (docs/plans/version-api-plan.md: the terminal shows this one line).
+        // Every part's version, as the website's and the management app's 版本信息 (user
+        // 2026-11-30, docs/plans/version-api-plan.md): the terminal, the player app, the server,
+        // the website and the QQ Bot, from /api/versions of this venue.
         terminalUpdateDirectory(queueSyncEndpoint)?.takeIf { BuildConfig.CLOUD_SYNC_AVAILABLE }?.let { directory ->
-            divider()
-            val serverVersion by produceState<String?>("正在读取", directory) {
-                value = withContext(Dispatchers.IO) { readServerVersions(directory) }?.serverVersion
-                    ?: "暂时无法读取"
-            }
-            AppDetailRowCompact("服务端版本", serverVersion ?: "暂时无法读取")
+            Spacer(Modifier.height(12.dp))
+            AppDetailSectionTitle("各端版本")
+            AppVersionRows(directory, divider)
         }
         Spacer(Modifier.height(12.dp))
         AppDetailSectionTitle("设备与数据")
@@ -23330,6 +23328,28 @@ private fun AppDetailsDialog(
         )
         Spacer(Modifier.height(18.dp))
         SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
+    }
+}
+
+/** 各端版本 of 应用详情: one line per part, in the order and with the names the server gives. */
+@Composable
+private fun AppVersionRows(directory: java.net.URL, divider: @Composable () -> Unit) {
+    val rows by produceState<List<VersionRow>?>(null, directory) {
+        value = withContext(Dispatchers.IO) { readVersionList(directory)?.rows.orEmpty() }
+    }
+    val list = rows
+    if (list.isNullOrEmpty()) {
+        Text(
+            if (list == null) "正在读取" else "暂时无法读取",
+            color = TertiaryText,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(vertical = 10.dp)
+        )
+        return
+    }
+    list.forEachIndexed { index, row ->
+        if (index > 0) divider()
+        AppDetailRowCompact(row.name, row.summary())
     }
 }
 

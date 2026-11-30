@@ -93,6 +93,16 @@ internal fun parseServerVersions(raw: String): ServerVersions {
     return ServerVersions(server, published)
 }
 
+/**
+ * Every part's version as the venue server reports it (/api/versions), for the 各端版本 list of
+ * 应用详情; null when it cannot be read (an older server). The formatting of times is not used.
+ */
+internal fun readVersionList(directory: URL): VersionList? = try {
+    parseVersionList(readMetadata(URL(directory, "/api/versions"))) { "" }
+} catch (_: Exception) {
+    null
+}
+
 /** The versions the venue server reports, or null when it cannot be read (an older server). */
 internal fun readServerVersions(directory: URL): ServerVersions? = try {
     parseServerVersions(readMetadata(URL(directory, "/api/versions")))
