@@ -8,7 +8,7 @@
 
 - **提交**：1.0.2 的改动 `60baefb`；版本号 `c2cf164`（`release.sh bump 1.0.2`：现场终端、本地版、管理后台、服务端、网页端都为 1.0.2，构建号本地版 74、现场终端 76、管理后台 70）。提交前补了终端“版本说明”的 1.0.2 一条（本地版没有装过 1.0.1，它的说明包含 1.0.1 的改进），用户手册的当前终端版本改为 1.0.2，更新日志写明 1.0.1 随本版发布、1.0.0 终端需手动安装、机厅需加 `/api/versions` 路由。
 - **构建和签名**：维护者在终端面板运行 `release.sh build 1.0.2 --keystore … --previous-manifest https://queue.abcccc.top/terminal-updates/terminal-update.json`，21:30 完成。检查（版本一致、更新日志、终端构建号 76 大于线上 75）、全部测试、三个包的 aapt2 核对、签名、对齐、证书指纹（`daa2e919…`）都通过；另行核对校验和、发布包内容，三个包的代码里没有服务器地址。
-- **部署到维护者的机厅**（`root@[已移除]`，21:33–21:36，维护者：“部署”）：先只读核对目录、属主和 Nginx 站点（`main`＝abcccc.top、`queue`＝queue.abcccc.top、`test`＝maimai.abcccc.top）。`deploy.sh` 备份到 `/var/backups/maimai-queue-status/20261128213356-1.0.2`，服务端 1.0.1→1.0.2（依赖未变，没有安装；21:33:57 重启，健康检查和运行版本核对通过），网页端 1.0.1→1.0.2（旧页面引用的 2 个文件带过去，旧目录改名保留），终端更新 75→76。核对 root 才有的步骤：`app.py`、数据库属主仍为 maimaiqueue，网页文件 root 0755／0644，临时目录已删。现场终端 20:15 前就已离线，重启没有打断同步。
+- **部署到维护者的机厅**（21:33–21:36，维护者：“部署”）：先只读核对目录、属主和 Nginx 站点（`main`＝abcccc.top、`queue`＝queue.abcccc.top、`test`＝maimai.abcccc.top）。`deploy.sh` 备份到 `/var/backups/maimai-queue-status/20261128213356-1.0.2`，服务端 1.0.1→1.0.2（依赖未变，没有安装；21:33:57 重启，健康检查和运行版本核对通过），网页端 1.0.1→1.0.2（旧页面引用的 2 个文件带过去，旧目录改名保留），终端更新 75→76。核对 root 才有的步骤：`app.py`、数据库属主仍为 maimaiqueue，网页文件 root 0755／0644，临时目录已删。现场终端 20:15 前就已离线，重启没有打断同步。
 - **Nginx**：只给 `queue` 站点加了 `location = /api/versions`（照原有 `/api/queue-versions` 一段），原配置备份为 `/var/backups/maimai-queue-status/nginx-queue-20261128213636-before-api-versions.conf`，`nginx -t` 通过后重载。`main`、`test` 两个站点未动。
 - **发现并修改**：站点没有这条路由时返回网页本身（200 的 HTML），`deploy.sh` 的外部核对解析出错就退出了，没有说明缺路由（演练的替身返回 404，没有暴露）。改为识别这种情况并说明要加的路由；新增 `--verify` 只做外部核对。这个修复在 1.0.2 之后提交，不在 1.0.2 发布包里，只影响部署后的核对提示。加路由后 `--verify` 全部通过，`/api/versions` 不被 CDN 缓存。
 - **发布**（维护者：“发布”）：`release.sh publish 1.0.2`，标签 `v1.0.2` 在 `c2cf164`，推送 `main`（`cbcd830..c2cf164`，含 1.0.1 的 `f4627c7`）和标签，GitHub Release “maimai Q 1.0.2” 于 21:42:59 发布并为最新，附件六个，大小与本机一致，从 GitHub 取回的 `release.json` 对应 `c2cf164`。1.0.1 没有单独的标签和 Release。
@@ -161,7 +161,7 @@
 
 - 已创建正式 GitHub Release `v0.13.4`（非草稿、非预发布），提交 `d3243fa7e7c437e5dfc7ebcc73af940ac04397e7e` 同时推送到 `main` 和注释标签 `v0.13.4`。
 - Release 已上传并复核 6 个公开附件：`maimai-Q-0.13.4-local-beta.apk`、`maimai-Q-0.13.4-terminal-beta.apk`、`maimai-Q-0.13.1-management.apk`、`public-site-0.13.4-beta.tar.gz`、`koishi-plugin-maimai-q-0.3.13.tgz` 和 `SHA256SUMS-0.13.4.txt`；远端状态均为 `uploaded`，字节数与本地一致。
-- 生产源站 `[已移除]` 已完成 API、队列站和主站切换。部署备份为 `/var/backups/maimai-queue-status/20260906-080331-0.13.4-player-profile-creation`，SQLite 在线/停机备份完整性均为 `ok`，旧站点目录保留为对应 `dist-previous` 回滚点。
+- 生产源站已完成 API、队列站和主站切换。部署备份为 `/var/backups/maimai-queue-status/20260906-080331-0.13.4-player-profile-creation`，SQLite 在线/停机备份完整性均为 `ok`，旧站点目录保留为对应 `dist-previous` 回滚点。
 - 生产环境 `QUEUE_LATEST_TERMINAL_VERSION` 和 `QUEUE_LATEST_WEBSITE_VERSION` 已更新为 `0.13.4`；健康接口、两个公网域名的版本接口和 manifest、二维码创建无效令牌 JSON 响应、匿名管理鉴权均通过验收。部署后 `queue_id`、修订号和 schema 8 连续，未重置现场队列。
 - 现场终端和网站的 `current_version` 会在安装 0.13.4 APK、重新加载网页或下一次 Bot 心跳后更新；当前 API 显示旧 current、`UPDATE_AVAILABLE` 是预期升级提示。真实 Android 设备触控验收仍需现场完成。
 - 管理后台能力差距审查和后续补齐工作在本版本发布完成后恢复，普通全队列拖动继续属于日常队列操作，不会因后台绑定而禁用。
@@ -170,7 +170,7 @@
 
 - 已创建正式的 GitHub Release `v0.13.3`（非草稿、非预发布），远端 `main` 和注释标签均指向提交 `1e76c78a17e946ea6fd0a93091106b1ecfd93803`。
 - Release 已上传并复核 6 个公开附件：现场终端、本地版和管理后台 APK，公开队列站压缩包，QQ Bot 插件包及 `SHA256SUMS-0.13.3.txt`；远端资产状态均为 `uploaded`，字节数与本地一致。
-- 生产源站 `[已移除]` 已通过已记录的 SSH 主机指纹完成部署。部署前后均保存 SQLite 在线/停机备份、环境文件、API、systemd、三个 Nginx 配置、主站/队列站和头像目录；备份目录为 `/var/backups/maimai-queue-status/20260905-143918-0.13.3-player-profile-creation`，两份 SQLite 完整性检查均为 `ok`。
+- 生产源站已通过已记录的 SSH 主机指纹完成部署。部署前后均保存 SQLite 在线/停机备份、环境文件、API、systemd、三个 Nginx 配置、主站/队列站和头像目录；备份目录为 `/var/backups/maimai-queue-status/20260905-143918-0.13.3-player-profile-creation`，两份 SQLite 完整性检查均为 `ok`。
 - API 已更新到 `0.13.3`，生产 Nginx 已加载 `/api/player-profile-creation/` 路由；两个公网域名的健康检查返回 `200`，二维码创建无效令牌返回 API JSON 而不是 SPA，匿名管理请求返回 `401`，带管理令牌的 overview 返回 `200`。
 - 两个公网域名的站点 manifest 均为 `0.13.3`；重启 `maimai-q-koishi` 后网站与 Bot 的 `current_version` 均已上报为最新。切换前后的公开队列 `queue_id=697bf9ae-aeb5-46ca-a5d9-a7b5c1a9a744`、修订号 `8067` 一致；现场终端仍为 `0.13.2 → 0.13.3 UPDATE_AVAILABLE`，待安装本次 APK 后才会更新 current 值。
 - 现场真实 Android 设备上的竖屏触控、扫码、长昵称和头像间距验收仍需现场测试完成；本机无可用真机或模拟器，不能用构建测试替代这项验收。
@@ -385,4 +385,4 @@
 - 现场终端/本地版更新为 `0.13.5`（构建号 `71`），管理 App 更新为独立版本 `0.13.2`（构建号 `68`）；营业时间、机台分组和完整机台管理在管理后台接管后锁定为终端只读，普通队列拖动、登记位置调整和远程命令执行保持可用。
 - 管理后台玩家资料删除链路已完成：在线、接管、资料修订号、登记状态和幂等校验由服务端执行，终端确认后清理账户、会话、绑定、联系人、历史收件人和资料索引，并以删除墓碑阻止旧快照复活。
 - 云端 `168` 项测试、Android local/terminal/management 单元测试和 `queue-core` 测试全部通过；三个 Release APK 使用既有长期证书，SHA-256 指纹为 `daa2e919d2f8d956c0a93417aae601e6ec658edc5ae7c9673830c53f649ec925`。
-- GitHub Release：`v0.13.5`。生产 API `root@[已移除]` 已完成在线/停机 SQLite 备份（完整性均为 `ok`）、API 替换、服务重启、`/healthz`、版本矩阵和未授权管理接口 `401` 验证；备份目录为 `/var/backups/maimai-queue-status/20260906-125944-0.13.5-management-controls`。
+- GitHub Release：`v0.13.5`。生产 API 已完成在线/停机 SQLite 备份（完整性均为 `ok`）、API 替换、服务重启、`/healthz`、版本矩阵和未授权管理接口 `401` 验证；备份目录为 `/var/backups/maimai-queue-status/20260906-125944-0.13.5-management-controls`。

@@ -23738,6 +23738,10 @@ private fun TerminalInstallationDetailsDialog(
 @Composable
 private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     val releases = listOfNotNull(
+        if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.1.0", "现场二维码与扫码签到",
+            "首页和“使用移动设备”卡片显示每分钟更换的二维码，使用移动设备扫描即可加入排队或签到。线上登记须在 45 分钟内扫码签到，轮到时仍未签到的登记，第一次轮空一次并移至队尾，第二次自动移除。结束本轮时可以立即为线上登记签到。首页不再每秒重新绘制，减少卡顿。应用详情列出各部分的版本。“网页账户”改名为“玩家账户”，“管理后台”改名为“管理端”。")
+        else Triple("1.1.0", "减少卡顿",
+            "首页不再每秒重新绘制，减少卡顿。“允许后方的登记越过”等说明弹窗显示在打开它们的菜单之上。等待时间改写为“约 25 分钟后游玩”的形式。"),
         // The local app skipped 1.0.1 (a terminal-only release), so its 1.0.2 entry includes 1.0.1.
         if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.0.2", "统一的版本信息",
             "应用详情新增“服务端版本”。在线更新下载安装包时，关闭应用详情不再中断下载，并显示已完成的百分比。单人游玩的登记独自在一个等待位置时，位置菜单中也可以勾选“允许后方的登记越过”。弹窗标题前的图标按文字基线对齐。")

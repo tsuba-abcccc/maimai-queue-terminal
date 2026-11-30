@@ -1,6 +1,6 @@
 # maimai Q
 
-[![Version](https://img.shields.io/badge/version-1.0.2-007AFF)](https://github.com/tsuba-abcccc/maimai-q/releases)
+[![Version](https://img.shields.io/badge/version-1.1.0-007AFF)](https://github.com/tsuba-abcccc/maimai-q/releases)
 [![Android](https://img.shields.io/badge/Android-10%2B-34C759?logo=android&logoColor=white)](https://developer.android.com/about/versions/10)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-007AFF)](https://developer.android.com/compose)
@@ -16,7 +16,7 @@
 | 部分 | 文件夹 | 说明 |
 | --- | --- | --- |
 | 现场终端、本地版、管理端 | [`android/app/`](android/app/) | 同一个安卓模块的三个版本：横屏现场终端（联网）、纯本地版（不联网）、管理员用的竖屏管理端 |
-| 移动端 | [`android/player-app/`](android/player-app/) | 玩家用的安卓应用（1.1.0 开发中），数据层在 [`android/player-client/`](android/player-client/) |
+| 移动端 | [`android/player-app/`](android/player-app/) | 玩家用的安卓应用（1.1.0 起），数据层在 [`android/player-client/`](android/player-client/) |
 | 排队核心、共用界面 | [`android/queue-core/`](android/queue-core/)、[`android/ui-common/`](android/ui-common/) | 排队规则和估时的纯 Kotlin 实现；终端与移动端共用的界面组件 |
 | 机厅实例服务端 | [`cloud-server/`](cloud-server/) | Flask + SQLite 的同步与查询接口，每个机厅部署一份 |
 | 网页端 | [`public-site/`](public-site/) | Vue + Vite 的公开队列页、玩家账户、扫码登记 |
