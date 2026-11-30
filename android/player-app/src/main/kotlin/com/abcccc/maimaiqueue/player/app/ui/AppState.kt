@@ -29,6 +29,7 @@ import com.abcccc.maimaiqueue.player.app.AppGraph
 import com.abcccc.maimaiqueue.player.app.appGraph
 import com.abcccc.maimaiqueue.player.app.data.VenueAddresses
 import com.abcccc.maimaiqueue.player.app.data.VenueRepository
+import com.abcccc.maimaiqueue.player.app.reminders.ReminderPermission
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -527,7 +528,7 @@ class AppState(private val context: Context) {
     /** J1–J3-a of the code being handled; kept while waiting in the background. */
     var scanJoin by mutableStateOf<ScanJoinState?>(null)
         private set
-    /** N3 允许 maimai Q 在后台运行, once after reminders were first switched on from J3. */
+    /** N3 允许 maimai Q 在后台运行, once after reminders were first switched on when asked. */
     var backgroundExplanationVisible by mutableStateOf(false)
     private val mainThread = Handler(Looper.getMainLooper())
 
@@ -658,7 +659,7 @@ class AppState(private val context: Context) {
             },
             onSuccess = { join ->
                 repository?.refreshAfterChange()
-                if (join.audience == OnlineJoinAudience.SELF && !join.inBackground && !graph.preferences.joinReminderAsked) {
+                if (join.audience == OnlineJoinAudience.SELF && !join.inBackground && !graph.preferences.reminderAsked) {
                     join.reminderTick = true
                 }
             }
@@ -1132,7 +1133,7 @@ class AppState(private val context: Context) {
         val step = join.state.step
         if (step == ScanStep.SUCCESS) {
             repository?.refreshAfterChange()
-            if (!join.inBackground && !graph.preferences.joinReminderAsked) join.reminderTick = true
+            if (!join.inBackground && !graph.preferences.reminderAsked) join.reminderTick = true
         }
         if (join.inBackground && step !in listOf(ScanStep.LOADING, ScanStep.SUBMITTING, ScanStep.PENDING)) {
             // 在后台等待 (design 1.5): the result comes as the banner of 排队状态.
@@ -1174,11 +1175,11 @@ class AppState(private val context: Context) {
         val tick = join?.reminderTick
         if (join != null && tick != null) {
             if (!tick) {
-                graph.preferences.joinReminderAsked = true
+                graph.preferences.reminderAsked = true
                 setReminders(false, canNotify)
             } else if (canNotify) {
-                graph.preferences.joinReminderAsked = true
-                turnRemindersOnFromJoin()
+                graph.preferences.reminderAsked = true
+                turnRemindersOn()
             } else if (askPermission != null) {
                 askPermission()
                 return
@@ -1197,9 +1198,9 @@ class AppState(private val context: Context) {
     /** The answer to the notification permission asked when leaving a join's result. */
     fun reminderPermissionAnswered(granted: Boolean) {
         val join = currentJoin() ?: return
-        graph.preferences.joinReminderAsked = true
+        graph.preferences.reminderAsked = true
         if (granted) {
-            turnRemindersOnFromJoin()
+            turnRemindersOn()
             join.reminderTick = null
             leaveJoin()
         } else {
@@ -1211,7 +1212,36 @@ class AppState(private val context: Context) {
         }
     }
 
-    private fun turnRemindersOnFromJoin() {
+    /** The system's question of [ReminderPermission.shouldAsk] is on screen. */
+    private var askingToNotify = false
+
+    /**
+     * Asks whether the app may post notifications, once, when it sees a registration that was not
+     * made by a join from the app: J3 has asked the others.
+     */
+    fun askToNotify(allowed: Boolean, canAsk: Boolean, ask: () -> Unit) {
+        val hasRegistration = !repository?.state?.value?.accountQueue?.registrations.isNullOrEmpty()
+        if (askingToNotify || !ReminderPermission.shouldAsk(hasRegistration, remindersEnabled, allowed, graph.preferences.reminderAsked, canAsk)) return
+        askingToNotify = true
+        ask()
+    }
+
+    fun askToNotifyAnswered(granted: Boolean) {
+        askingToNotify = false
+        graph.preferences.reminderAsked = true
+        // Refused: the switch of 玩家资料 is off, with the reason under it.
+        if (granted) turnRemindersOn() else setReminders(true, allowed = false)
+    }
+
+    /** Whether the switch is shown on, and the reason under it when the system is in the way. */
+    fun remindersShown(allowed: Boolean): Boolean =
+        remindersEnabled && !ReminderPermission.isBlocked(remindersEnabled, allowed, graph.preferences.reminderAsked)
+
+    fun remindersErrorShown(allowed: Boolean): String = remindersError.ifEmpty {
+        if (ReminderPermission.isBlocked(remindersEnabled, allowed, graph.preferences.reminderAsked)) REMINDERS_BLOCKED else ""
+    }
+
+    private fun turnRemindersOn() {
         setReminders(true, allowed = true)
         com.abcccc.maimaiqueue.player.app.reminders.ReminderService.start(context)
         if (!graph.preferences.backgroundExplanationShown) {

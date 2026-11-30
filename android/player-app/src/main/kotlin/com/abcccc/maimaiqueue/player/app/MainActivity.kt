@@ -301,8 +301,8 @@ private fun ProfileRoute(state: AppState) {
         data.account?.profile,
         state.venue?.name.orEmpty(),
         state.notificationsError,
-        state.remindersEnabled,
-        state.remindersError,
+        state.remindersShown(notificationsAllowed),
+        state.remindersErrorShown(notificationsAllowed),
         notificationsAllowed,
         backgroundAllowed,
         ProfilePageCallbacks(
@@ -490,6 +490,24 @@ private fun MainTabs(state: AppState) {
             }
         }
     }
+    // Read again whenever the app comes back from the system's question or settings.
+    var resumed by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { resumed = System.nanoTime() }
+    }
+    val notificationsAllowed = remember(resumed) { ReminderService.canNotify(context) }
+    // A registration made at the terminal: J3 has not asked whether the app may post notifications.
+    val askToNotify = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+        state::askToNotifyAnswered
+    )
+    LaunchedEffect(registrationIds.isNotEmpty(), lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            state.askToNotify(ReminderService.canNotify(context), canAsk = android.os.Build.VERSION.SDK_INT >= 33) {
+                askToNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
     // One light vibration when the terminal has done what the player asked (design 1.5).
     val hostView = LocalView.current
     LaunchedEffect(state.ownActions.banner?.id) {
@@ -653,8 +671,8 @@ private fun MainTabs(state: AppState) {
                         AppTab.PROFILE -> ProfileTab(
                             account = data.account,
                             venueName = state.venue?.name.orEmpty(),
-                            remindersEnabled = state.remindersEnabled,
-                            remindersError = state.remindersError,
+                            remindersEnabled = state.remindersShown(notificationsAllowed),
+                            remindersError = state.remindersErrorShown(notificationsAllowed),
                             privacyError = state.privacyError,
                             updateAvailable = AppUpdater.update != null && AppUpdater.apk == null,
                             banner = state.profileBanner,

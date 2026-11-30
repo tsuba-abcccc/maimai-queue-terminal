@@ -73,8 +73,11 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(BACKGROUND_EXPLAINED, false)
         set(value) = prefs.edit().putBoolean(BACKGROUND_EXPLAINED, value).apply()
 
-    /** Whether J3 has asked 排队期间在这台手机上提醒 once (design 3.5: only the first join asks). */
-    var joinReminderAsked: Boolean
+    /**
+     * Whether the player was asked 排队期间在这台手机上提醒 once (design 3.5): by J3 after the first
+     * join from the app, or by the system's question when the app first saw a registration.
+     */
+    var reminderAsked: Boolean
         get() = prefs.getBoolean(JOIN_REMINDER_ASKED, false)
         set(value) = prefs.edit().putBoolean(JOIN_REMINDER_ASKED, value).apply()
 
