@@ -491,7 +491,7 @@ REQUIRED_DATABASE_COLUMNS = {
         "machine_stable_id",
         "machine_name",
     },
-    "queue_event_recipient": {"stored_at"},
+    "queue_event_recipient": {"stored_at", "for_bot"},
     "mobile_registration_session": {"machine_stable_id"},
     "service_identity": {
         "bot_version",
@@ -1575,6 +1575,7 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
                 profile_id TEXT NOT NULL,
                 qq_number TEXT NOT NULL,
                 stored_at INTEGER NOT NULL,
+                for_bot INTEGER NOT NULL DEFAULT 1,
                 PRIMARY KEY(queue_id, event_id, registration_id)
             )
             """
@@ -1585,6 +1586,11 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
         if "stored_at" not in event_recipient_columns:
             connection.execute(
                 "ALTER TABLE queue_event_recipient ADD COLUMN stored_at INTEGER"
+            )
+        if "for_bot" not in event_recipient_columns:
+            connection.execute(
+                "ALTER TABLE queue_event_recipient "
+                "ADD COLUMN for_bot INTEGER NOT NULL DEFAULT 1"
             )
         connection.execute(
             "UPDATE queue_event_recipient SET stored_at = ? WHERE stored_at IS NULL",
@@ -5271,8 +5277,11 @@ def publish_snapshot():
                 (device_id,),
             )
         if not onebot_sync_enabled:
+            # The Bot is not to send what happened before its link was switched off, nor what
+            # happens meanwhile. The player app reads its notifications from the same rows and
+            # has nothing to do with the Bot, so they stay.
             connection.execute(
-                "DELETE FROM queue_event_recipient WHERE queue_id = ?",
+                "UPDATE queue_event_recipient SET for_bot = 0 WHERE queue_id = ?",
                 (queue_storage_id,),
             )
             connection.execute(
@@ -5354,7 +5363,7 @@ def publish_snapshot():
                         event["event_id"],
                     ),
                 )
-            if is_new_event and onebot_sync_enabled:
+            if is_new_event:
                 if event["type"] == "QUEUE_RESET" and previous_queue_contacts:
                     recipient_contacts = previous_queue_contacts.values()
                 else:
@@ -5376,8 +5385,8 @@ def publish_snapshot():
                     """
                     INSERT INTO queue_event_recipient
                         (queue_id, event_id, registration_id, profile_id, qq_number,
-                         stored_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                         stored_at, for_bot)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -5387,6 +5396,7 @@ def publish_snapshot():
                             contact["player_id"],
                             contact["qq_number"],
                             now,
+                            int(onebot_sync_enabled),
                         )
                         for contact in recipient_contacts
                     ],
@@ -7434,7 +7444,7 @@ def read_bot_events():
             """
             SELECT event_id, registration_id, profile_id, qq_number
             FROM queue_event_recipient
-            WHERE queue_id = ?
+            WHERE queue_id = ? AND for_bot = 1
             """,
             (queue_storage_id,),
         ).fetchall()

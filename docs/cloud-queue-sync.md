@@ -1836,7 +1836,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 - `version`：当前队列批次和终端快照修订号，形如 `<queue_id>:<revision>`。请求带上上次收到的值作为 `since` 且两者相同时，返回 `changed: false`，不读取快照内容，响应只有 `version`、`changed`、`terminal_online`、`events` 和 `latest_event_cursor`。终端只发心跳、修订号未变时也是如此。
 - 不同或没有 `since` 时返回 `changed: true`，并带有与 `GET /api/player-account/queue` 相同的 `queue` 和 `registrations`。每份登记另有 `next_group`（见快照字段 `next_group`）。
-- `after_event`：上次处理到的事件游标。带上时，`events` 列出此后与本人资料有关的事件，按游标从小到大，最多 `100` 条；每条含 `cursor`、`event_id`、`occurred_at`、`machine_id`、`machine_stable_id`、`machine_name`、`type`、`title`、`detail`、`operation_source`、`notification_categories` 和 `registration_id`。只有事件写入时按本人通知设置记下的收件人才会列出，与 QQ Bot 的私信范围相同。
+- `after_event`：上次处理到的事件游标。带上时，`events` 列出此后与本人资料有关的事件，按游标从小到大，最多 `100` 条；每条含 `cursor`、`event_id`、`occurred_at`、`machine_id`、`machine_stable_id`、`machine_name`、`type`、`title`、`detail`、`operation_source`、`notification_categories` 和 `registration_id`。只有事件写入时按本人通知设置记下的收件人才会列出，与 QQ Bot 联动是否开启无关。
 - 不带 `after_event` 时 `events` 为空，`latest_event_cursor` 是当前最新的游标，移动端从这里开始，不重放以前的事件。
 - `latest_event_cursor`：下次应当带上的 `after_event`。条数达到上限时，它是这次最后一条的游标，移动端应立即再查一次。
 - `after_event` 不是非负整数，或 `since` 超过 200 个字符时返回 `400`。
@@ -1878,7 +1878,7 @@ Authorization: Bearer <QUEUE_BOT_TOKEN>
 
 现场终端的“QQ Bot 联动”开关随快照上传为顶层字段 `onebot_sync_enabled`，缺省视为开启。当前快照中该字段为 `false` 时，除 `POST /api/queue-bot/identity` 外，所有 `/api/queue-bot/` 接口返回 `503`，说明为 `QQ Bot 联动已关闭`。服务端只按已保存的快照判断：通过管理端修改这个开关时，要等终端应用并上传新的快照后才生效。
 
-终端每次上传 `onebot_sync_enabled` 为 `false` 的快照时，服务器删除当前队列的通知收件关系，并拒绝该终端尚未领取的两类待执行命令：`UPDATE_PLAYER_PROFILE` 命令（不区分来源）和来源为 `QQ_BOT` 的命令。被拒绝的命令 `result_source` 为 `BOT_DISABLED`，`result_detail` 为 `QQ Bot 联动已关闭，这次操作没有执行。`；查询命令接口此时同样返回 `503`，Bot 要等联动重新开启后才能读到这个结果。终端已经领取的命令仍由终端处理，网站线上登记的命令不受影响。关闭期间不创建新收件关系，重新开启后也不会补发旧事件。玩家资料库与公开队列快照仍然保留。
+终端每次上传 `onebot_sync_enabled` 为 `false` 的快照时，服务器不再向 QQ Bot 提供当前队列的通知收件关系（移动端照常收到），并拒绝该终端尚未领取的两类待执行命令：`UPDATE_PLAYER_PROFILE` 命令（不区分来源）和来源为 `QQ_BOT` 的命令。被拒绝的命令 `result_source` 为 `BOT_DISABLED`，`result_detail` 为 `QQ Bot 联动已关闭，这次操作没有执行。`；查询命令接口此时同样返回 `503`，Bot 要等联动重新开启后才能读到这个结果。终端已经领取的命令仍由终端处理，网站线上登记的命令不受影响。关闭期间新增的收件关系只供移动端使用，重新开启后 QQ Bot 也不会补发旧事件。玩家资料库与公开队列快照仍然保留。
 
 ### 查询玩家
 
@@ -2117,7 +2117,7 @@ Koishi 在连接 OneBot 后上报实际登录 QQ，并定期刷新：每 `30` �
 
 服务器在建立事件收件关系时按当时设置过滤；Koishi 实际发送前再次读取最新资料，因此玩家关闭总开关或对应分项后，尚在重试中的同类消息也会停止。按收件人的 QQ 查不到玩家资料时，Koishi 同样不发送。玩家在玩家账户中修改 QQ 后，终端取回新 QQ 并重新上传登记绑定之前产生的事件仍记在旧 QQ 名下，按旧 QQ 已查不到资料，这些通知不会发出。
 
-收件关系只保留 `QUEUE_EVENT_RECIPIENT_RETENTION_SECONDS`（默认 `2592000` 秒），过期的记录在服务端接受快照上传或读取事件时删除。现场终端关闭 QQ Bot 联动、事件因超出每个批次 `2000` 条的上限被删除，或管理端删除玩家资料完成后，相应的收件关系也会删除。
+收件关系只保留 `QUEUE_EVENT_RECIPIENT_RETENTION_SECONDS`（默认 `2592000` 秒），过期的记录在服务端接受快照上传或读取事件时删除。事件因超出每个批次 `2000` 条的上限被删除，或管理端删除玩家资料完成后，相应的收件关系也会删除。现场终端关闭 QQ Bot 联动时，已有的和之后新增的收件关系不再向 QQ Bot 提供，重新开启后也不补发；移动端的排队通知使用同一份收件关系，与 QQ Bot 联动无关，照常提供（下个版本起；`1.1.0` 及更早会一并删除）。
 
 `POST /api/queue-bot/events`，JSON 请求体为 `{"qq":"<QQ号>","after":<游标>,"limit":50}`
 

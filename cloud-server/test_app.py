@@ -933,6 +933,53 @@ class QueueStatusApiTest(unittest.TestCase):
             ).status_code,
         )
 
+    def test_the_apps_notifications_do_not_depend_on_the_bot_link(self):
+        snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
+        self.publish(snapshot)
+        bearer = self.mobile_bearer_for_bound_profile()
+        app_client = self.app.test_client()
+        started = app_client.get("/api/player-account/status", headers=bearer).get_json()
+        cursor = started["latest_event_cursor"]
+
+        def publish(revision, bot, *numbers):
+            later = self.remote_ready_snapshot(revision=revision, with_registration=True)
+            later["onebot_sync_enabled"] = bot
+            later["recent_events"] = [
+                self.event(
+                    f"00000000-0000-0000-0000-00000000f{number:03d}",
+                    "NO_SHOW_DEFERRED",
+                    1_000_000 + number,
+                )
+                for number in numbers
+            ]
+            self.publish(later)
+
+        def app_events():
+            answer = app_client.get(
+                "/api/player-account/status",
+                query_string={"after_event": cursor},
+                headers=bearer,
+            ).get_json()
+            return [event["event_id"][-3:] for event in answer["events"]]
+
+        def bot_recipients():
+            answer = self.client.get("/api/queue-bot/events?after=0", headers=self.bot_headers)
+            self.assertEqual(200, answer.status_code, answer.get_json())
+            return {
+                event["event_id"][-3:]: len(event["affected_players"])
+                for event in answer.get_json()["events"]
+            }
+
+        publish(5, True, 1)
+        self.assertEqual(["001"], app_events())
+        self.assertEqual({"001": 1}, bot_recipients())
+        # Switched off: the app goes on being told, the Bot is not, and neither does it catch up.
+        publish(6, False, 1, 2)
+        self.assertEqual(["001", "002"], app_events())
+        publish(7, True, 1, 2, 3)
+        self.assertEqual(["001", "002", "003"], app_events())
+        self.assertEqual({"001": 0, "002": 0, "003": 1}, bot_recipients())
+
     def test_player_status_says_when_the_registration_is_in_the_next_group(self):
         snapshot = self.remote_ready_snapshot(revision=4, with_registration=True)
         self.publish(snapshot)
@@ -6490,8 +6537,9 @@ class QueueStatusApiTest(unittest.TestCase):
 
         connection = sqlite3.connect(self.database_path)
         try:
+            # Kept for the player app, none of them for the Bot.
             recipient_count = connection.execute(
-                "SELECT COUNT(*) FROM queue_event_recipient"
+                "SELECT COUNT(*) FROM queue_event_recipient WHERE for_bot = 1"
             ).fetchone()[0]
             profile_count = connection.execute(
                 "SELECT COUNT(*) FROM player_profile"
