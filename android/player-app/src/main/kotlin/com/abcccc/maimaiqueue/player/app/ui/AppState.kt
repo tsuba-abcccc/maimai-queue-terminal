@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import com.abcccc.maimaiqueue.player.ConnectionLostException
 import com.abcccc.maimaiqueue.player.OnlineJoinAudience
 import com.abcccc.maimaiqueue.player.OnlineJoinContext
@@ -486,8 +489,11 @@ class AppState(private val context: Context) {
                 val pending = linkAfterSignIn
                 linkAfterSignIn = null
                 if (pending != null && pending.serverOrigin == saved.origin) {
-                    repository?.refresh()
-                    continueWith(pending)
+                    screen = Screen.Scan(Screen.Main)
+                    readScan {
+                        repository?.refresh()
+                        continueWith(pending)
+                    }
                 } else {
                     launch { repository?.refresh() }
                 }
@@ -505,7 +511,11 @@ class AppState(private val context: Context) {
     /** Moves on when 重新扫码 is pressed, so that the same code is read again. */
     var scanRescan by mutableIntStateOf(0)
         private set
-    private var scanBusy = false
+    /** A code has been read and what it leads to is on its way (the loading page of 扫码). */
+    var scanReading by mutableStateOf(false)
+        private set
+    private var scanJob: kotlinx.coroutines.Job? = null
+    private var scanReadings = 0
 
     /** Read at a venue that is not the current one, a code for joining the queue only picks the venue. */
     private val QrLink.onlyPicksVenue: Boolean
@@ -523,45 +533,65 @@ class AppState(private val context: Context) {
     /** What a link read by 扫码 leads to; see design 3.7. Returns false when it is not one of the terminal's. */
     fun handleScannedText(text: String): Boolean {
         val link = QrLinks.parse(text) ?: return false
-        if (scanBusy || scanSheet != null) return true
-        scanBusy = true
-        scope.launch {
-            try {
-                val current = venue
-                if (current == null || current.origin != link.serverOrigin) {
-                    val found = withContext(Dispatchers.IO) { findVenue(link.serverOrigin) }
-                    when {
-                        found == null -> showScanSheet(ScanSheet.Unreachable)
-                        // The first venue needs no question: the code names it (S1 扫码).
-                        current == null -> {
-                            useVenue(found)
-                            if (link.onlyPicksVenue) {
-                                // Maintainer 2026-11-30: at the start the scan only picks the venue, as
-                                // 输入机厅地址 does, and goes on to the next step; it does not lead into
-                                // the queue. The player joins by scanning again once inside the app.
-                                scanSheet = null
-                                linkAfterSignIn = null
-                                if (signedIn) {
-                                    screen = Screen.Main
-                                    tab = AppTab.QUEUE
-                                } else {
-                                    screen = Screen.Login
-                                }
+        if (scanReading || scanSheet != null) return true
+        readScan {
+            val current = venue
+            if (current == null || current.origin != link.serverOrigin) {
+                val found = withContext(Dispatchers.IO) { findVenue(link.serverOrigin) }
+                when {
+                    found == null -> showScanSheet(ScanSheet.Unreachable)
+                    // The first venue needs no question: the code names it (S1 扫码).
+                    current == null -> {
+                        useVenue(found)
+                        if (link.onlyPicksVenue) {
+                            // Maintainer 2026-11-30: at the start the scan only picks the venue, as
+                            // 输入机厅地址 does, and goes on to the next step; it does not lead into
+                            // the queue. The player joins by scanning again once inside the app.
+                            scanSheet = null
+                            linkAfterSignIn = null
+                            if (signedIn) {
+                                screen = Screen.Main
+                                tab = AppTab.QUEUE
                             } else {
-                                // The codes of 绑定玩家账户 and 创建玩家账户 are for that purpose.
-                                continueWith(link)
+                                screen = Screen.Login
                             }
+                        } else {
+                            // The codes of 绑定玩家账户 and 创建玩家账户 are for that purpose.
+                            continueWith(link)
                         }
-                        else -> showScanSheet(ScanSheet.OtherVenue(link, found))
                     }
-                    return@launch
+                    else -> showScanSheet(ScanSheet.OtherVenue(link, found))
                 }
-                continueWith(link)
-            } finally {
-                scanBusy = false
+                return@readScan
             }
+            continueWith(link)
         }
         return true
+    }
+
+    /** Runs [work] on a code that was read, with the loading page until a page or a sheet takes over. */
+    private fun readScan(work: suspend () -> Unit) {
+        val reading = ++scanReadings
+        scanReading = true
+        scanJob = scope.launch {
+            try {
+                work()
+            } finally {
+                // Only its own: the page may have been left and another code read meanwhile.
+                if (reading == scanReadings) scanReading = false
+            }
+        }
+    }
+
+    /** 返回 and the tabs of 扫码: what the code read last leads to does not come up afterwards. */
+    fun leaveScan(to: Screen, toTab: AppTab? = null) {
+        scanReadings += 1
+        scanJob?.cancel()
+        scanJob = null
+        scanReading = false
+        scanSheet = null
+        toTab?.let { tab = it }
+        screen = to
     }
 
     /**
@@ -577,14 +607,7 @@ class AppState(private val context: Context) {
             tab = AppTab.QUEUE
             return
         }
-        scanBusy = true
-        scope.launch {
-            try {
-                continueWith(sheet.link)
-            } finally {
-                scanBusy = false
-            }
-        }
+        readScan { continueWith(sheet.link) }
     }
 
     /** The sheets are drawn over the camera only, so the camera is shown when one is not. */
@@ -725,12 +748,20 @@ class AppState(private val context: Context) {
     private suspend fun openOnSite(link: QrLink) {
         val api = api() ?: return
         val payload = com.abcccc.maimaiqueue.player.OnSiteCodeRequest.payload(java.util.UUID.randomUUID().toString(), link)
+        // Whether the player is already in the queue (U35) is read meanwhile, not afterwards.
+        val queue = scope.async { repository?.refresh() }
         val answer = try {
-            withContext(Dispatchers.IO) {
-                // The same request, with the same request_id, while it gets no answer.
-                com.abcccc.maimaiqueue.player.CommandDelivery.retryWhileConnectionLost(ThreadSleepWaiter) { api.openOnSite(payload) }
+            // Not given up half way: a check-in the server has sent on is followed to its end.
+            // (NonCancellable on the outside: a withContext that changes threads drops the result
+            // of a cancelled coroutine when it comes back.)
+            withContext(kotlinx.coroutines.NonCancellable) {
+                withContext(Dispatchers.IO) {
+                    // The same request, with the same request_id, while it gets no answer.
+                    com.abcccc.maimaiqueue.player.CommandDelivery.retryWhileConnectionLost(ThreadSleepWaiter) { api.openOnSite(payload) }
+                }
             }.let(com.abcccc.maimaiqueue.player.OnSiteAnswer::fromJson)
         } catch (error: Exception) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if ((error as? com.abcccc.maimaiqueue.player.PlayerApiException)?.status == 401) {
                 scope.launch { repository?.refresh() }
                 showScanSheet(ScanSheet.SignInFirst(link))
@@ -740,6 +771,7 @@ class AppState(private val context: Context) {
             }
             return
         }
+        if (answer !is com.abcccc.maimaiqueue.player.OnSiteAnswer.CheckIn) kotlinx.coroutines.currentCoroutineContext().ensureActive()
         when (answer) {
             is com.abcccc.maimaiqueue.player.OnSiteAnswer.Join -> openScanJoin(
                 QrLink(
@@ -747,12 +779,18 @@ class AppState(private val context: Context) {
                     token = answer.sessionToken,
                     link = answer.registrationUrl ?: link.link,
                     serverOrigin = link.serverOrigin
-                )
+                ),
+                justOpened = true,
+                queue = queue
             )
             is com.abcccc.maimaiqueue.player.OnSiteAnswer.CheckIn -> {
-                screen = Screen.Main
-                tab = AppTab.QUEUE
-                ownActions.followCheckIn(api, answer.commandId)
+                // Left meanwhile: the result comes as the banner of 排队状态 only.
+                val left = !kotlinx.coroutines.currentCoroutineContext().isActive
+                if (!left) {
+                    screen = Screen.Main
+                    tab = AppTab.QUEUE
+                }
+                ownActions.followCheckIn(api, answer.commandId, background = left)
             }
             null -> showScanSheet(ScanSheet.Failed(ON_SITE_FAILED_TITLE, ScanRegistrationFlow.SESSION_UNREADABLE))
         }
@@ -774,6 +812,8 @@ class AppState(private val context: Context) {
             val read = withContext(Dispatchers.IO) { api.readBinding(link.token) }
             binding = BindingState(link.token, read)
             screen = Screen.AccountBinding
+        } catch (left: kotlinx.coroutines.CancellationException) {
+            throw left
         } catch (error: Exception) {
             // The website's binding dialog shows the server's sentence under its title.
             showScanSheet(ScanSheet.Failed("绑定玩家账户", messageOf(error)))
@@ -816,6 +856,8 @@ class AppState(private val context: Context) {
             }
             creation = CreationState(link.token, session.venue.name)
             screen = Screen.ProfileCreation
+        } catch (left: kotlinx.coroutines.CancellationException) {
+            throw left
         } catch (error: Exception) {
             showScanSheet(ScanSheet.Failed("无法继续创建玩家账户", messageOf(error)))
         }
@@ -900,7 +942,11 @@ class AppState(private val context: Context) {
     }
 
     /** Opens the code's session; an ended one is said over the camera (C2-a), the rest on J1–J3-a. */
-    private suspend fun openScanJoin(link: QrLink) {
+    private suspend fun openScanJoin(
+        link: QrLink,
+        justOpened: Boolean = false,
+        queue: kotlinx.coroutines.Deferred<Unit?> = scope.async { repository?.refresh() }
+    ) {
         val api = api() ?: return
         val join = ScanJoinState(link)
         val flow = ScanRegistrationFlow(
@@ -910,7 +956,7 @@ class AppState(private val context: Context) {
             onConfirming = { mainThread.post { join.flow?.let { join.state = it.state } } }
         )
         join.flow = flow
-        val opened = withContext(Dispatchers.IO) { flow.open() }
+        val opened = withContext(Dispatchers.IO) { flow.open(justOpened) }
         if (opened.signInNeeded) {
             scope.launch { repository?.refresh() }
             showScanSheet(ScanSheet.SignInFirst(link))
@@ -924,7 +970,7 @@ class AppState(private val context: Context) {
         if (opened.step == ScanStep.CONFIRM || opened.step == ScanStep.COMPLETE) {
             // U35 (maintainer 2026-11-29): a player already in the queue is told so at once, with
             // the page of the online join, instead of after 完成并加入排队.
-            repository?.refresh()
+            queue.await()
             val data = repository?.state?.value
             data?.accountQueue?.registrations?.firstOrNull()?.let { own ->
                 val existing = org.json.JSONObject()
@@ -942,7 +988,7 @@ class AppState(private val context: Context) {
         }
         scanJoin = join
         screen = Screen.ScanJoin
-        followScanJoin(join)
+        scope.launch { followScanJoin(join) }
     }
 
     private fun startJoin(join: ScanJoinState, opened: com.abcccc.maimaiqueue.player.ScanState) {

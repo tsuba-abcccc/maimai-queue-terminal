@@ -392,12 +392,18 @@ class ScanRegistrationFlow(
     private val requestId = newRequestId()
     private var submittedPayload: JSONObject? = null
 
-    /** Opens the session: an ended one shows its result; an open one goes to the player's own profile. */
-    fun open(): ScanState {
+    /**
+     * Opens the session: an ended one shows its result; an open one goes to the player's own
+     * profile. [justOpened]: the server opened it a moment ago (the on-site code), so whether it
+     * has ended is not asked first; reading it says so where it has.
+     */
+    fun open(justOpened: Boolean = false): ScanState {
         state = ScanState(ScanStep.LOADING)
         state = try {
-            val result = transport.readScanResult(token)
-            if (result.string("status") != "OPEN") return applyResult(result)
+            if (!justOpened) {
+                val result = transport.readScanResult(token)
+                if (result.string("status") != "OPEN") return applyResult(result)
+            }
             val data = ScanSessionData.fromJson(transport.readScanSession(token)).withFirstMachineChosen()
             val profile = data.profiles.firstOrNull()
             when {

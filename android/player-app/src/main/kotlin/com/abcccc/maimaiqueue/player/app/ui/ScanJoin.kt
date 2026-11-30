@@ -497,10 +497,16 @@ private fun WaitingPage(state: ScanState, callbacks: ScanJoinCallbacks) {
 
 /** J2's layout: the spinner 44 at 220, the title, the text, a note, and 在后台等待 when there is one. */
 @Composable
-internal fun WaitingLayout(title: String, text: String, note: String? = null, onBackground: (() -> Unit)?) {
+internal fun WaitingLayout(
+    title: String,
+    text: String,
+    note: String? = null,
+    onBack: (() -> Unit)? = null,
+    onBackground: (() -> Unit)?
+) {
     FullPage(
         title = "",
-        onBack = null,
+        onBack = onBack,
         bottom = if (onBackground == null) null else ({ BarButton("在后台等待", onClick = onBackground, secondary = true) })
     ) {
         Spacer(Modifier.height(220.dp))

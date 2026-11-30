@@ -159,6 +159,18 @@ class ScanRegistrationTest {
     }
 
     @Test
+    fun aSessionOpenedAMomentAgoIsReadAtOnce() {
+        // No question for its result first: one request less between the scan and the page.
+        val flow = ScanRegistrationFlow(ScriptedScan("session" to { sessionPayload() }), token, noWait)
+        assertEquals(ScanStep.CONFIRM, flow.open(justOpened = true).step)
+        val ended = ScanRegistrationFlow(
+            ScriptedScan("session" to { throw PlayerApiException("二维码已过期，请在现场终端重新显示二维码。", status = 410) }), token, noWait
+        )
+        assertEquals(ScanStep.REJECTED, ended.open(justOpened = true).step)
+        assertEquals("二维码已过期，请在现场终端重新显示二维码。", ended.state.resultDetail)
+    }
+
+    @Test
     fun anEndedSessionShowsItsResult() {
         val flow = open(ScriptedScan("result" to { JSONObject().put("status", "APPLIED").put("result_detail", "已加入 机台 A。") }))
         assertEquals(ScanStep.SUCCESS, flow.state.step)

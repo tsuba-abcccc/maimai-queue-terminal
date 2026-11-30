@@ -9,7 +9,9 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.graphics.Rect
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Size
@@ -63,13 +65,16 @@ class CameraQrScanner(
         handler = workerHandler
         val imageReader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
         reader = imageReader
+        // One buffer for every frame: 2 MB each, many times a second, kept the collector busy.
+        var bytes = ByteArray(0)
         imageReader.setOnImageAvailableListener({ source ->
             val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
                 if (!decoding.compareAndSet(false, true)) return@setOnImageAvailableListener
                 val plane = image.planes[0]
                 val buffer = plane.buffer
-                val bytes = ByteArray(buffer.remaining()).also(buffer::get)
+                if (bytes.size != buffer.remaining()) bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
                 val text = try {
                     decoder.decode(bytes, image.width, image.height, plane.rowStride)
                 } finally {
@@ -90,6 +95,7 @@ class CameraQrScanner(
                         addTarget(previewSurface)
                         addTarget(imageReader.surface)
                         set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                        zoomIn(characteristics)
                     }
                     request = builder
                     @Suppress("DEPRECATION")
@@ -158,11 +164,37 @@ class CameraQrScanner(
         handler = null
     }
 
+    /** A little zoom, so that a small code is read without the phone coming too near to focus. */
+    private fun CaptureRequest.Builder.zoomIn(characteristics: CameraCharacteristics) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.let { range ->
+                set(CaptureRequest.CONTROL_ZOOM_RATIO, range.clamp(ZOOM))
+                return
+            }
+        }
+        val most = characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: return
+        val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+        val zoom = minOf(ZOOM, most)
+        if (zoom <= 1f) return
+        val width = (sensor.width() / zoom).toInt()
+        val height = (sensor.height() / zoom).toInt()
+        val left = (sensor.width() - width) / 2
+        val top = (sensor.height() - height) / 2
+        set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + width, top + height))
+    }
+
     private companion object {
-        /** About 1280 × 720 is plenty for a code held in the viewfinder, and light for the decoder. */
+        const val ZOOM = 1.6f
+
+        /**
+         * 1920 × 1080 where the camera has it. The decoder needs about 2.6 pixels a module (measured
+         * 2026-11-30): at 1280 × 720 the terminal's small home code was read only within about
+         * 11 cm, nearer than most cameras focus well; the frame's centre is read in a few
+         * milliseconds either way.
+         */
         fun chooseSize(sizes: List<Size>): Size =
             sizes.filter { it.width <= 1920 && it.height <= 1080 }
-                .minByOrNull { kotlin.math.abs(it.width * it.height - 1280 * 720) }
+                .minByOrNull { kotlin.math.abs(it.width * it.height - 1920 * 1080) }
                 ?: sizes.minByOrNull { it.width * it.height }
                 ?: Size(1280, 720)
     }

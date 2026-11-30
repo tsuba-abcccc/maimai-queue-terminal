@@ -189,17 +189,19 @@ private fun PlayerApp(state: AppState) {
         }
         is Screen.Scan -> {
             val context = LocalContext.current
-            BackHandler {
-                state.closeScanSheet(rescan = false)
-                state.screen = screen.returnTo
-            }
+            val leave = { state.leaveScan(screen.returnTo) }
+            BackHandler(onBack = leave)
             ScanScreen(
-                onBack = {
-                    state.closeScanSheet(rescan = false)
-                    state.screen = screen.returnTo
-                },
+                onBack = leave,
                 onText = state::handleScannedText,
                 rescanKey = state.scanRescan,
+                reading = state.scanReading,
+                // Not before a venue and the app itself are there (S1, S3).
+                tabBar = if (screen.returnTo == Screen.Main) {
+                    { AppTabBar(AppTab.SCAN) { tab -> if (tab != AppTab.SCAN) state.leaveScan(Screen.Main, tab) } }
+                } else {
+                    null
+                },
                 sheet = {
                     state.scanSheet?.let { sheet ->
                         ScanSheetView(

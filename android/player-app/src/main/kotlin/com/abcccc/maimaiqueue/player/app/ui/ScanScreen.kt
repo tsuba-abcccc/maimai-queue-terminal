@@ -13,6 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,6 +69,8 @@ import kotlinx.coroutines.delay
 
 private const val SCAN_TITLE = "扫描现场终端上的二维码"
 private const val SCAN_HINT = "加入排队、签到、绑定玩家账户和创建玩家账户时，现场终端会显示二维码。"
+private const val SCAN_READING_TITLE = "已识别二维码"
+private const val SCAN_READING_TEXT = "正在读取，请稍候。"
 private const val SCAN_UNREADABLE = "无法识别这张二维码。请扫描现场终端上显示的二维码。"
 
 /**
@@ -79,8 +82,27 @@ fun ScanScreen(
     onBack: () -> Unit,
     onText: (String) -> Boolean,
     rescanKey: Int = 0,
+    /** A code has been read and what it leads to is on its way: a loading page, not the camera. */
+    reading: Boolean = false,
+    /** The app's tabs, where the page was opened inside the app. */
+    tabBar: (@Composable () -> Unit)? = null,
     sheet: @Composable () -> Unit = {}
 ) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            if (reading) {
+                WaitingLayout(SCAN_READING_TITLE, SCAN_READING_TEXT, onBack = onBack, onBackground = null)
+            } else {
+                ScanCamera(onBack, onText, rescanKey, aboveTabBar = tabBar != null)
+            }
+        }
+        tabBar?.invoke()
+    }
+    sheet()
+}
+
+@Composable
+private fun ScanCamera(onBack: () -> Unit, onText: (String) -> Boolean, rescanKey: Int, aboveTabBar: Boolean) {
     val context = LocalContext.current
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -93,7 +115,7 @@ fun ScanScreen(
     LaunchedEffect(Unit) { if (!granted) request.launch(Manifest.permission.CAMERA) }
     Box(Modifier.fillMaxSize().background(Color(0xFF1C1C1E))) {
         if (granted) {
-            CameraPage(onText, rescanKey)
+            CameraPage(onText, rescanKey, aboveTabBar)
         } else if (asked) {
             // C1-a
             Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -126,7 +148,6 @@ fun ScanScreen(
             Text("返回", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, style = overCamera())
         }
     }
-    sheet()
 }
 
 /** What the sheets over the camera do. */
@@ -181,7 +202,7 @@ fun ScanSheetView(sheet: ScanSheet, callbacks: ScanSheetCallbacks) {
 }
 
 @Composable
-private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
+private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int, aboveTabBar: Boolean) {
     val context = LocalContext.current
     var unreadable by remember { mutableStateOf(false) }
     var lastText by remember { mutableStateOf<String?>(null) }
@@ -205,13 +226,20 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
         }
     }
     DisposableEffect(Unit) { onDispose { scanner.stop() } }
-    Box(Modifier.fillMaxSize()) {
+    val bottomInset = if (aboveTabBar) Modifier else Modifier.navigationBarsPadding()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The viewfinder as in the mockup (210 from the top), higher where the page is short.
+        val viewfinderTop = ((maxHeight - 250.dp - 190.dp) / 2).coerceIn(76.dp, 210.dp)
         AndroidView(
             factory = { viewContext ->
                 TextureView(viewContext).apply {
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) = scanner.start(surface)
-                        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
+                        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+                            scanner.start(surface)
+                            fillKeepingProportions(scanner.previewSize)
+                        }
+                        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) =
+                            fillKeepingProportions(scanner.previewSize)
                         override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                             scanner.stop()
                             return true
@@ -231,10 +259,10 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
         Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .45f))))
-                .navigationBarsPadding().height(150.dp)
+                .then(bottomInset).height(150.dp)
         )
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Spacer(Modifier.height(210.dp))
+            Spacer(Modifier.height(viewfinderTop))
             Viewfinder()
             Spacer(Modifier.height(20.dp))
             // The two lines on a translucent dark backing: a shadow alone is not enough over white or green.
@@ -264,7 +292,7 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
                 )
             }
         }
-        Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 46.dp)) {
+        Box(Modifier.align(Alignment.BottomCenter).then(bottomInset).padding(bottom = if (aboveTabBar) 16.dp else 46.dp)) {
             Text(
                 if (torch) "关闭手电筒" else "打开手电筒",
                 color = Color.White,
@@ -278,6 +306,23 @@ private fun CameraPage(onText: (String) -> Boolean, rescanKey: Int) {
             )
         }
     }
+}
+
+/**
+ * The camera's picture filling the view without being stretched (the view is taller than the
+ * picture on most phones). Held upright, the picture is [size] turned: its height across.
+ */
+private fun TextureView.fillKeepingProportions(size: android.util.Size?) {
+    if (size == null || width == 0 || height <= width) return
+    val picture = size.height.toFloat() / size.width
+    val view = width.toFloat() / height
+    val matrix = android.graphics.Matrix()
+    if (view < picture) {
+        matrix.setScale(picture / view, 1f, width / 2f, height / 2f)
+    } else {
+        matrix.setScale(1f, view / picture, width / 2f, height / 2f)
+    }
+    setTransform(matrix)
 }
 
 /** Text over the camera image: a soft dark shadow, so that it can be read over a bright image (U37). */

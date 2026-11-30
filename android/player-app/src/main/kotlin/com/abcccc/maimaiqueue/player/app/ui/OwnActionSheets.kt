@@ -212,9 +212,9 @@ class OwnActions(private val apiOf: () -> PlayerApi?, private val repositoryOf: 
      * 现场签到 by the terminal's on-site code (design 3.7, T2): the server has sent the check-in;
      * this waits for the terminal's answer as the other operations do, with 在后台等待.
      */
-    fun followCheckIn(api: PlayerApi, commandId: String) {
+    fun followCheckIn(api: PlayerApi, commandId: String, background: Boolean = false) {
         val title = OnSiteCheckInFollower.TITLE
-        sheet = OwnSheet.Waiting(title, "")
+        if (!background) sheet = OwnSheet.Waiting(title, "")
         scope.launch {
             val result = withContext(Dispatchers.IO) { OnSiteCheckInFollower(api).follow(commandId) }
             repositoryOf()?.refresh()
