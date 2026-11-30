@@ -47,6 +47,53 @@ class RemindersTest {
     )
 
     @Test
+    fun aTurnThatPassedWithoutPlayingDoesNotCountForTheNextOne() {
+        val next = registration { put("next_group", true).put("position_index", 1) }
+        val reminded = decide(started, listOf(next)).memory
+        fun remindedAgain(memory: ReminderMemory) =
+            decide(memory, listOf(next)).reminders.map { it.title } == listOf("即将轮到这份登记")
+        assertEquals(false, remindedAgain(reminded))
+        for (field in listOf("deferred_once", "skips_one_turn", "temporarily_away")) {
+            assertTrue(field, remindedAgain(decide(reminded, listOf(registration { put(field, true) })).memory))
+        }
+        // Postponed and still next: nothing is reminded over and over.
+        val postponedAndNext = registration { put("next_group", true).put("deferred_once", true) }
+        assertTrue(decide(reminded, listOf(postponedAndNext)).reminders.isEmpty())
+        // Marked as absent.
+        for (kind in listOf("NO_SHOW_DEFERRED", "NO_SHOW_PASSED", "NO_SHOW_MOVED")) {
+            val absent = decide(reminded, listOf(registration()), notices = listOf(notice(9, kind, "REGISTRATION", "absence")))
+            assertTrue(kind, remindedAgain(absent.memory))
+        }
+        // At another machine.
+        val moved = registration { put("next_group", true).put("machine_id", "B").put("machine_name", "右侧·机台 B") }
+        assertEquals("即将轮到这份登记", decide(reminded, listOf(moved)).reminders.single().title)
+        // Missed while not checked in, or while away: one more turn missed.
+        val missed = registration { put("next_group", true).put("temporary_away_skipped_turns", 1) }
+        val again = decide(reminded, listOf(missed))
+        assertEquals("即将轮到这份登记", again.reminders.single().title)
+        assertTrue(decide(ReminderMemory.fromJson(again.memory.toJson()), listOf(missed)).reminders.isEmpty())
+    }
+
+    @Test
+    fun theNoticeOfBeingAwayGoesWhenThePlayerIsBack() {
+        val away = registration { put("temporarily_away", true).put("temporary_away_skipped_turns", 1) }
+        val skipped = decide(started, listOf(away), notices = listOf(notice(9, "AWAY_SKIPPED", "REGISTRATION", "absence")))
+        assertEquals(ReminderButton.CANCEL_TEMPORARY_LEAVE, skipped.reminders.single().button)
+        val kept = ReminderMemory.fromJson(skipped.memory.toJson())
+        assertEquals(setOf("r1"), kept.awayShown)
+        assertTrue(decide(kept, listOf(away)).cancelled.isEmpty())
+        val back = decide(kept, listOf(registration { put("temporary_away_skipped_turns", 1) }))
+        assertEquals(setOf("r1:absence"), back.cancelled)
+        assertTrue(decide(back.memory, listOf(registration())).cancelled.isEmpty())
+        // Another notice has taken its place, which stays.
+        val replaced = decide(kept, listOf(away), notices = listOf(notice(10, "NO_SHOW_MOVED", "REGISTRATION", "absence")))
+        assertTrue(replaced.memory.awayShown.isEmpty())
+        assertTrue(decide(replaced.memory, listOf(registration())).cancelled.isEmpty())
+        // Gone from the queue.
+        assertEquals(setOf("r1:absence"), decide(kept, emptyList()).cancelled)
+    }
+
+    @Test
     fun theFirstReadingOnlyNotesWhatCameBefore() {
         val first = decide(
             ReminderMemory(), listOf(registration()),

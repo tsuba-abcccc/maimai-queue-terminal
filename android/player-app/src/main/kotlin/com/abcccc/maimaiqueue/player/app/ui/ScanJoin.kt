@@ -494,7 +494,7 @@ private fun JoinedPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJoi
         val tick = join.reminderTick
         if (tick != null) {
             RowGroup(top = 16.dp) {
-                TickRow(tick, "排队期间在这台手机上提醒", "轮到这份登记前、进入游玩位置时和登记状态变化时，在通知栏提醒。") {
+                TickRow(tick, "排队期间在这台手机上提醒", "通知栏常驻显示位置和预计时间，并按“排队通知”中的选择提醒。") {
                     join.reminderTick = !tick
                     join.reminderError = ""
                 }

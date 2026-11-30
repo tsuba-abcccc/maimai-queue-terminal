@@ -478,11 +478,16 @@ private fun MainTabs(state: AppState) {
             repository.poll(this)
         }
     }
-    // Reminders start once the player has a registration and the app is in front (design 3.5).
-    val hasRegistration = !data.accountQueue?.registrations.isNullOrEmpty()
-    LaunchedEffect(hasRegistration) {
-        if (hasRegistration && context.appGraph.preferences.remindersEnabled && ReminderService.canNotify(context)) {
-            ReminderService.start(context)
+    // Reminders start once the player has a registration and the app is in front (design 3.5), and
+    // at every return to the app: they stop when a registration ends, and a page that was not read
+    // meanwhile goes straight from that registration to the next one.
+    val registrationIds = data.accountQueue?.registrations.orEmpty().map { it.registrationId }
+    LaunchedEffect(registrationIds, lifecycle) {
+        if (registrationIds.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (context.appGraph.preferences.remindersEnabled && ReminderService.canNotify(context)) {
+                ReminderService.start(context)
+            }
         }
     }
     // One light vibration when the terminal has done what the player asked (design 1.5).

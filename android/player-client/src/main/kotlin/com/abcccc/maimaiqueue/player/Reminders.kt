@@ -46,7 +46,10 @@ data class ReminderMemory(
     val lastEventCursor: Long? = null,
     /** The latest event and notice ids handled, newest last. */
     val handledEventIds: List<String> = emptyList(),
-    /** Registrations reminded of 即将轮到 in this round (cleared once they have played). */
+    /**
+     * The turns reminded of 即将轮到: the registration, its machine and the number of turns it had
+     * missed (cleared once it plays or its turn has passed).
+     */
     val nextGroupReminded: Set<String> = emptySet(),
     /** Registrations in a playing position that were reminded (cleared when they leave it). */
     val playingReminded: Set<String> = emptySet(),
@@ -56,6 +59,8 @@ data class ReminderMemory(
     val turnShown: Set<String> = emptySet(),
     /** Online registrations whose reminder to check in stands there. */
     val checkInShown: Set<String> = emptySet(),
+    /** Registrations whose 暂时离开，已轮空 N 次 stands there, with its button. */
+    val awayShown: Set<String> = emptySet(),
     /** The terminal tells its players itself, as last heard. */
     val noticesSupported: Boolean = false
 ) {
@@ -67,6 +72,7 @@ data class ReminderMemory(
         .put("check_in_reminded", JSONArray(checkInReminded.sorted()))
         .put("turn_shown", JSONArray(turnShown.sorted()))
         .put("check_in_shown", JSONArray(checkInShown.sorted()))
+        .put("away_shown", JSONArray(awayShown.sorted()))
         .put("notices_supported", noticesSupported)
 
     companion object {
@@ -78,6 +84,7 @@ data class ReminderMemory(
             checkInReminded = source.array("check_in_reminded")?.strings().orEmpty().toSet(),
             turnShown = source.array("turn_shown")?.strings().orEmpty().toSet(),
             checkInShown = source.array("check_in_shown")?.strings().orEmpty().toSet(),
+            awayShown = source.array("away_shown")?.strings().orEmpty().toSet(),
             noticesSupported = source.flag("notices_supported")
         )
     }
@@ -106,10 +113,12 @@ object Reminders {
 
     private const val TOPIC_TURN = "turn"
     private const val TOPIC_CHECK_IN = "check_in"
+    private const val TOPIC_ABSENCE = "absence"
     private const val KIND_PLAYING = "PLAYING"
     private const val KIND_ARRIVED = "ARRIVED"
     private const val KIND_AWAY_SKIPPED = "AWAY_SKIPPED"
     private const val KIND_CHECK_IN_SKIPPED = "CHECK_IN_SKIPPED"
+    private val KINDS_NO_SHOW = setOf("NO_SHOW_DEFERRED", "NO_SHOW_PASSED", "NO_SHOW_MOVED")
 
     private fun tag(registrationId: String?, topic: String): String = "${registrationId.orEmpty()}:$topic"
 
@@ -137,20 +146,23 @@ object Reminders {
         val reminders = mutableListOf<Reminder>()
         val cancelled = mutableSetOf<String>()
         val ids = registrations.map { it.registrationId }.toSet()
-        val nextGroup = memory.nextGroupReminded.filter { it in ids }.toMutableSet()
+        val nextGroup = memory.nextGroupReminded.filter { it.substringBefore(':') in ids }.toMutableSet()
         val playing = memory.playingReminded.filter { it in ids }.toMutableSet()
         val checkIn = memory.checkInReminded.filter { it in ids }.toMutableSet()
         val turnShown = memory.turnShown.toMutableSet()
         val checkInShown = memory.checkInShown.toMutableSet()
+        val awayShown = memory.awayShown.toMutableSet()
         val fresh = if (memory.lastEventCursor == null) emptyList() else notices.filter {
             it.cursor > memory.lastEventCursor && it.noticeId !in memory.handledEventIds
         }
 
         for (registration in registrations) {
             val id = registration.registrationId
+            // Back again: there is nothing left to cancel.
+            if (!registration.temporarilyAway && awayShown.remove(id)) cancelled += tag(id, TOPIC_ABSENCE)
             if (registration.position == RegistrationPlace.PLAYING) {
                 // A round: reminded once on entering; 即将轮到 counts again after it.
-                nextGroup -= id
+                nextGroup.removeAll { it.substringBefore(':') == id }
                 if (id !in playing) {
                     playing += id
                     if (settings.wants(NotificationKind.TURN)) {
@@ -173,9 +185,16 @@ object Reminders {
                 continue
             }
             playing -= id
+            // Nor does a turn that passes without playing count for the next one: 暂缓一次, 轮空一次,
+            // 暂时离开 and 未到场. Merely pushed back, it is not reminded again.
+            val postponed = registration.deferredOnce || registration.skipsOneTurn || registration.temporarilyAway
+            if ((postponed && !registration.nextGroup) || fresh.any { it.registrationId == id && it.kind in KINDS_NO_SHOW }) {
+                nextGroup.removeAll { it.substringBefore(':') == id }
+            }
+            // At another machine, or with one more turn missed, it is another turn.
+            val turn = "$id:${registration.machineId}:${registration.temporaryAwaySkippedTurns}"
             if (registration.nextGroup && registration.position == RegistrationPlace.WAITING) {
-                if (id !in nextGroup) {
-                    nextGroup += id
+                if (nextGroup.add(turn)) {
                     // Not checked in yet: what its turn would do, for either of the two kinds
                     // (maintainer, 2026-11-30: “也要强调线上登记被轮到时仍未签到会自动移除”).
                     val unsigned = registration.onlineRegistrationPendingCheckIn
@@ -232,6 +251,7 @@ object Reminders {
         // Gone from the queue: its turn and its check-in are no more; what ended it is a notice.
         (turnShown - ids).forEach { id -> turnShown -= id; cancelled += tag(id, TOPIC_TURN) }
         (checkInShown - ids).forEach { id -> checkInShown -= id; cancelled += tag(id, TOPIC_CHECK_IN) }
+        (awayShown - ids).forEach { id -> awayShown -= id; cancelled += tag(id, TOPIC_ABSENCE) }
 
         val handled = memory.handledEventIds.toMutableList()
         for (notice in fresh.sortedBy { it.cursor }) {
@@ -240,6 +260,9 @@ object Reminders {
             // The app sees its turn by itself.
             if (notice.kind == KIND_PLAYING || notice.kind == KIND_ARRIVED || !settings.wants(kind)) continue
             if (notice.kind == KIND_CHECK_IN_SKIPPED && notice.registrationId != null) checkInShown += notice.registrationId
+            if (notice.topic == TOPIC_ABSENCE && notice.registrationId != null) {
+                if (notice.kind == KIND_AWAY_SKIPPED) awayShown += notice.registrationId else awayShown -= notice.registrationId
+            }
             reminders += Reminder(
                 "notice:${notice.noticeId}",
                 kind,
@@ -290,6 +313,7 @@ object Reminders {
                 checkInReminded = checkIn,
                 turnShown = turnShown,
                 checkInShown = checkInShown,
+                awayShown = awayShown,
                 noticesSupported = supported
             )
         )

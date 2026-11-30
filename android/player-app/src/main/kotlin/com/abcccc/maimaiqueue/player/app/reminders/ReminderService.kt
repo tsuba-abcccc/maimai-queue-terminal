@@ -46,6 +46,9 @@ class ReminderService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
 
+    /** What the ongoing notification says, until the next reading. */
+    private var lastOngoing = OngoingNotification("maimai Q", "")
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -53,7 +56,7 @@ class ReminderService : Service() {
             stopReminding(removeNotification = true)
             return START_NOT_STICKY
         }
-        startInForeground(OngoingNotification("maimai Q", ""))
+        startInForeground(lastOngoing)
         if (loop?.isActive != true) loop = scope.launch { run() }
         return START_STICKY
     }
@@ -131,7 +134,7 @@ class ReminderService : Service() {
 
     private fun build(ongoing: OngoingNotification): Notification =
         NotificationCompat.Builder(this, NotificationChannels.QUEUEING)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(ongoing.title)
             .setContentText(ongoing.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(ongoing.text))
@@ -151,6 +154,7 @@ class ReminderService : Service() {
             .build()
 
     private fun startInForeground(ongoing: OngoingNotification) {
+        lastOngoing = ongoing
         val notification = build(ongoing)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(ONGOING_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -162,7 +166,7 @@ class ReminderService : Service() {
     private fun post(reminder: Reminder) {
         if (!canNotify(this)) return
         val notification = NotificationCompat.Builder(this, NotificationChannels.of(reminder.kind))
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(reminder.title)
             .setContentText(reminder.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(reminder.text))
