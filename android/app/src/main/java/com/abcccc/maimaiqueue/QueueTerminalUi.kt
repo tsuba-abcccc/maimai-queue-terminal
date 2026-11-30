@@ -6516,7 +6516,9 @@ internal fun RegistrationApp() {
                         )
 
                         Screen.HOME -> HomeScreen(
-                            onSiteCodes = shownOnSiteCodes,
+                            // Closing clears every registration, so a code has nothing to join or
+                            // to check in to then (maintainer 2026-11-30: 可以，不显示).
+                            onSiteCodes = shownOnSiteCodes?.takeIf { registrationOpen },
                             onEnlargeOnSiteCode = { onSiteCodeEnlarged = true },
                             newRegistrationWaits = homeNewRegistrationWaits,
                             pairedArrangementNotices = { machineId -> registrationTileNotices(machineId) },
@@ -9711,7 +9713,7 @@ internal fun RegistrationApp() {
                         machineName = configuredMachineName(enlargedCodeMachine),
                         onDismiss = { onSiteCodeEnlarged = false }
                     )
-                } else if (onSiteCodeEnlarged && shownOnSiteCodes != null && screen == Screen.HOME) {
+                } else if (onSiteCodeEnlarged && shownOnSiteCodes != null && registrationOpen && screen == Screen.HOME) {
                     HomeOnSiteCodeDialog(
                         codes = shownOnSiteCodes,
                         checkInOnly = !acceptingNewRegistrations,
@@ -13277,7 +13279,7 @@ private fun AppHeader(
     onVenueDetails: () -> Unit,
     /** The on-site code beside the clock (design T1); null where the terminal shows none. */
     onSiteCodes: OnSiteCodes? = null,
-    /** While nothing can be joined, the code still checks an online registration in. */
+    /** While the queue is being finished at closing time, the code only checks in. */
     onSiteCheckInOnly: Boolean = false,
     onEnlargeOnSiteCode: () -> Unit = {}
 ) {
