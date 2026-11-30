@@ -31,21 +31,23 @@ GROUNDS = {
 def shape(small=False):
     """The shapes, back to front: (kind, numbers, role); roles are rim, ink and accent."""
     if small:  # 24 dp and below: thicker, one dot waiting
-        scale, outer, ratio = 0.95, 352, 0.69
+        scale, centre, outer, ratio = 0.97, -14, 352, 0.69
         inside = (0.30, 0.48)
         waiting = [(30, 70)]
     else:
-        # The ring is in the middle (the maintainer's wish). At this size the outermost dot stays
-        # within the 66 dp no launcher cuts into (458 of the box); larger, it would not.
-        scale, outer, ratio = 0.895, 346, 0.725
+        # Placed by eye (the maintainer's wish): the ring stands a little to the upper left of the
+        # middle, as far as the weight of the whole, tail included, is to the lower right of it.
+        # The outermost dot stays within the 66 dp no launcher cuts into (458 of the box).
+        scale, centre, outer, ratio = 0.93, -16, 346, 0.725
         inside = (0.415, 0.45)
         waiting = [(28, 48), (28 + 48 + 22 + 33, 33)]
     inner = outer * ratio
     diagonal = math.cos(math.radians(45))
-    c = 0
+    c = centre
 
     def dot(distance, radius, role):
-        return ("dot", (distance * diagonal * scale, distance * diagonal * scale, radius * scale), role)
+        at = centre + distance * diagonal * scale
+        return ("dot", (at, at, radius * scale), role)
 
     half = 11.25  # a button takes as much of the ring as the rim beside it
     parts = [("band", (c, inner * scale, outer * scale, 45 + half, 405 - half), "rim")]
