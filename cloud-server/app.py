@@ -963,6 +963,22 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             )
             """
         )
+        # Every replaced version, as it was stored, readable or not: a mistake at a terminal
+        # must not lose the venue's settings (maintainer, 2026-11-30).
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS venue_synced_settings_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                venue_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                settings_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                terminal_id TEXT NOT NULL,
+                replaced_at INTEGER NOT NULL,
+                replaced_by_terminal_id TEXT NOT NULL
+            )
+            """
+        )
         active_venue = connection.execute(
             "SELECT venue_id FROM venue WHERE profile_scope_id = ?",
             (profile_scope_id,),
@@ -6065,6 +6081,7 @@ def read_or_update_venue_settings():
 
 SYNCED_SETTINGS_FORMAT = 1
 MAX_TERMINAL_SIZE_LEVEL = 50
+MAX_SYNCED_SETTINGS_HISTORY = 50
 
 
 def normalize_synced_settings(source: Any) -> dict[str, Any]:
@@ -6151,7 +6168,8 @@ def read_or_update_synced_settings():
 
     A PUT names the number of the settings it replaces (0 for none yet). When another change
     came in between, nothing is saved and the answer holds what is kept now, so that the person
-    at the terminal decides.
+    at the terminal decides. Only the terminal whose queue is the official one may save, and
+    settings that can no longer be read are replaced only when someone confirmed it.
     """
     terminal_id = request.headers.get("X-Device-ID", "").strip()
     if not terminal_id or len(terminal_id) > 100:
@@ -6162,12 +6180,19 @@ def read_or_update_synced_settings():
         ), 409
     source = request.get_json(silent=True) if request.method == "PUT" else None
     settings = expected_revision = None
+    confirmed = False
     if request.method == "PUT":
-        if not isinstance(source, dict) or set(source) != {"expected_revision", "settings"}:
+        if not isinstance(source, dict) or set(source) != {
+            "expected_revision", "settings", "confirmed",
+        }:
             return jsonify(
-                {"ok": False, "error": "请求内容必须只包含 expected_revision 和 settings。"}
+                {
+                    "ok": False,
+                    "error": "请求内容必须只包含 expected_revision、settings 和 confirmed。",
+                }
             ), 400
         try:
+            confirmed = read_boolean(source, "confirmed")
             expected_revision = read_integer(
                 source, "expected_revision", minimum=0, maximum=2**53
             )
@@ -6183,41 +6208,89 @@ def read_or_update_synced_settings():
         current_revision = 0 if kept is None else kept["revision"]
         # The same settings again (a repeated request, or both sides changed alike) are no change.
         same = kept is not None and kept["settings"] == settings
-        conflict = (
-            request.method == "PUT" and not same and expected_revision != current_revision
-        )
-        if request.method == "PUT" and not same and not conflict:
-            connection.execute(
-                """
-                INSERT INTO venue_synced_settings
-                    (venue_id, settings_json, revision, updated_at, terminal_id)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(venue_id) DO UPDATE SET
-                    settings_json = excluded.settings_json,
-                    revision = excluded.revision,
-                    updated_at = excluded.updated_at,
-                    terminal_id = excluded.terminal_id
-                """,
-                (
-                    venue["venue_id"],
-                    json.dumps(settings, ensure_ascii=False, separators=(",", ":")),
-                    current_revision + 1,
-                    now,
-                    terminal_id,
-                ),
-            )
-            kept = read_synced_settings(connection, venue["venue_id"])
+        refusal = None
+        if request.method == "PUT" and not same:
+            if not is_official_terminal(connection, terminal_id):
+                refusal = (
+                    "NOT_SYNCING_TERMINAL",
+                    "只有当前与服务端同步的终端可以保存机厅的设置。",
+                )
+            elif expected_revision != current_revision:
+                refusal = ("SETTINGS_CHANGED", "服务端保存的设置已由其他操作修改。")
+            elif kept is not None and kept["settings"] is None and not confirmed:
+                refusal = ("SETTINGS_UNREADABLE", "服务端保存的设置无法读取，确认后才能替换。")
+            else:
+                save_synced_settings(
+                    connection, venue["venue_id"], settings, current_revision + 1, terminal_id, now
+                )
+                kept = read_synced_settings(connection, venue["venue_id"])
         connection.commit()
-    if conflict:
-        return jsonify(
-            {
-                "ok": False,
-                "code": "SETTINGS_CHANGED",
-                "error": "服务端保存的设置已由其他操作修改。",
-                "kept": kept,
-            }
-        ), 409
+    if refusal is not None:
+        code, detail = refusal
+        return jsonify({"ok": False, "code": code, "error": detail, "kept": kept}), 409
     return jsonify({"ok": True, "venue": serialize_venue(venue), "kept": kept})
+
+
+def is_official_terminal(connection: sqlite3.Connection, terminal_id: str) -> bool:
+    """Whether the queue shown to everyone is [terminal_id]'s, and not test data."""
+    row = connection.execute(
+        "SELECT device_id, payload FROM queue_snapshot WHERE id = 1"
+    ).fetchone()
+    return (
+        row is not None
+        and row["device_id"] == terminal_id
+        and not json.loads(row["payload"]).get("test_data", False)
+    )
+
+
+def save_synced_settings(
+    connection: sqlite3.Connection,
+    venue_id: str,
+    settings: dict[str, Any],
+    revision: int,
+    terminal_id: str,
+    now: int,
+) -> None:
+    """Saves the settings and keeps what they replace, in the caller's transaction."""
+    connection.execute(
+        """
+        INSERT INTO venue_synced_settings_history
+            (venue_id, revision, settings_json, updated_at, terminal_id,
+             replaced_at, replaced_by_terminal_id)
+        SELECT venue_id, revision, settings_json, updated_at, terminal_id, ?, ?
+        FROM venue_synced_settings WHERE venue_id = ?
+        """,
+        (now, terminal_id, venue_id),
+    )
+    connection.execute(
+        """
+        DELETE FROM venue_synced_settings_history
+        WHERE venue_id = ? AND id NOT IN (
+            SELECT id FROM venue_synced_settings_history
+            WHERE venue_id = ? ORDER BY id DESC LIMIT ?
+        )
+        """,
+        (venue_id, venue_id, MAX_SYNCED_SETTINGS_HISTORY),
+    )
+    connection.execute(
+        """
+        INSERT INTO venue_synced_settings
+            (venue_id, settings_json, revision, updated_at, terminal_id)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(venue_id) DO UPDATE SET
+            settings_json = excluded.settings_json,
+            revision = excluded.revision,
+            updated_at = excluded.updated_at,
+            terminal_id = excluded.terminal_id
+        """,
+        (
+            venue_id,
+            json.dumps(settings, ensure_ascii=False, separators=(",", ":")),
+            revision,
+            now,
+            terminal_id,
+        ),
+    )
 
 
 def serialize_venue(venue: sqlite3.Row) -> dict[str, Any]:

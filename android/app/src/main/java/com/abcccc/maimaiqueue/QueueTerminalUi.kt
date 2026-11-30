@@ -433,6 +433,9 @@ internal fun RegistrationApp() {
             )
         )
     }
+    val settingsSync = remember(context) {
+        SettingsSyncController(LocalSyncedSettingsRepository(context), terminalInstallationClient)
+    }
     var pendingSyncDisableSnapshot by remember(queueRuleSettingsRepository) {
         mutableStateOf(queueRuleSettingsRepository.getPendingSyncDisableSnapshot())
     }
@@ -1628,7 +1631,9 @@ internal fun RegistrationApp() {
 
     fun updateQueueRuleSettings(
         requestedSettings: QueueRuleSettings,
-        fromManagementCommand: Boolean = false
+        fromManagementCommand: Boolean = false,
+        /** Taken over from the server; not a change of this terminal to be saved there. */
+        fromServer: Boolean = false
     ): Boolean {
         val previousSettings = queueRuleSettings
         val managementControlledSettingsChanged =
@@ -1861,6 +1866,10 @@ internal fun RegistrationApp() {
         } else {
             machineStates.reset(removedMachineIds)
         }
+        val sizeLevel = TerminalSizePreference.level.intValue
+        if (!fromServer && previousSettings.toSyncedSettings(sizeLevel) != settings.toSyncedSettings(sizeLevel)) {
+            LocalSyncedSettingsRepository.markChangedHere(context)
+        }
         queueRuleSettings = settings
         queueRuleSettingsRepository.saveSettings(settings)
         if (previousSettings.businessHours != settings.businessHours) {
@@ -1920,14 +1929,68 @@ internal fun RegistrationApp() {
                 detail = changeDescriptions.takeIf { it.isNotEmpty() }
                     ?.joinToString(separator = "；", postfix = "。")
                     ?: "应用设置已更新。",
-                source = if (fromManagementCommand) {
-                    AuditLogSource.MANAGEMENT_APP
-                } else {
-                    AuditLogSource.ON_SITE_TERMINAL
+                source = when {
+                    fromManagementCommand -> AuditLogSource.MANAGEMENT_APP
+                    fromServer -> AuditLogSource.SYSTEM_AUTOMATIC
+                    else -> AuditLogSource.ON_SITE_TERMINAL
                 }
             )
         )
         return true
+    }
+
+    /** Why the server's settings cannot take this terminal's place now; null when they can. */
+    fun settingsTakeoverBlockReason(settings: SyncedSettings): String? {
+        val updated = settings.applyTo(queueRuleSettings)
+        if (updated == queueRuleSettings) return null
+        val newStableIds = updated.configuredMachineIds.mapTo(mutableSetOf(), updated::machineStableId)
+        val occupied = queueRuleSettings.configuredMachineIds.filter { machineId ->
+            val state = machineStates.state(machineId)
+            queueRuleSettings.machineStableId(machineId) !in newStableIds &&
+                (state.queue.registrationCount > 0 || !state.status.isOperational)
+        }
+        return when {
+            queueRuleSettings.managementAppBound -> "由管理端接管的设置只能从管理端修改。"
+            registrationOpen && hasRiskSensitiveMachineConfigurationChange(queueRuleSettings, updated) ->
+                "机台数量、游玩容量或计划游玩时间不同，请先关闭登记排队，再使用服务端的设置。"
+            occupied.isNotEmpty() ->
+                "请先清空并恢复${occupied.joinToString("、") { configuredMachineName(it) }}，再使用服务端的设置。"
+            remoteTerminalCommandPollMutex.isLocked -> "终端正在处理远程操作，请稍后再试。"
+            else -> null
+        }
+    }
+
+    /** The terminal's settings afterwards; null when they were refused. */
+    fun takeOverServerSettings(settings: SyncedSettings): SyncedSettings? {
+        if (settingsTakeoverBlockReason(settings) != null) return null
+        if (!updateQueueRuleSettings(settings.applyTo(queueRuleSettings), fromServer = true)) return null
+        TerminalSizePreference.set(context, settings.sizeLevel, chosenHere = false)
+        showHomeOperationFeedback(
+            title = "应用设置已更新",
+            detail = "已采用服务端保存的机厅设置。",
+            contextLabel = "与服务端同步",
+            tone = HomeSidePanelFeedbackTone.INFO
+        )
+        return queueRuleSettings.toSyncedSettings(TerminalSizePreference.level.intValue)
+    }
+
+    val terminalSizeLevel = TerminalSizePreference.level.intValue
+    val syncedSettings = remember(queueRuleSettings, terminalSizeLevel) {
+        queueRuleSettings.toSyncedSettings(terminalSizeLevel)
+    }
+    if (cloudSyncAvailable) {
+        SettingsSyncEffect(
+            controller = settingsSync,
+            connected = terminalOnlineAccessAllowed,
+            reachable = cloudSyncStatus.reachesServer(),
+            testSync = queueRuleSettings.syncMode == QueueSyncMode.TEST,
+            venueId = terminalInstallation.venueId,
+            local = syncedSettings,
+            localNow = { queueRuleSettings.toSyncedSettings(TerminalSizePreference.level.intValue) },
+            adoptKey = registrationOpen,
+            adoptBlockReason = ::settingsTakeoverBlockReason,
+            onAdopt = ::takeOverServerSettings
+        )
     }
 
     fun updateTerminalInstallationNames(venueName: String, terminalName: String): Boolean {
@@ -6809,6 +6872,7 @@ internal fun RegistrationApp() {
                             onSettingsChange = ::updateQueueRuleSettings,
                             onInstallationNamesChange = ::updateTerminalInstallationNames,
                             onRebindInstallation = ::rebindTerminalInstallationToCurrentServer,
+                            settingsSync = settingsSync.takeIf { cloudSyncAvailable },
                             onBack = { screen = Screen.HOME }
                         )
 
@@ -8603,6 +8667,17 @@ internal fun RegistrationApp() {
                     )
                 }
 
+                if (cloudSyncAvailable) {
+                    SettingsSyncDialogs(
+                        controller = settingsSync,
+                        venueId = terminalInstallation.venueId,
+                        local = syncedSettings,
+                        homeFree = !homeSidePanelOccluded,
+                        blockReason = ::settingsTakeoverBlockReason,
+                        onTakeOver = ::takeOverServerSettings
+                    )
+                }
+
                 if (cloudSyncInfoVisible) {
                     displayedCloudSyncStatus.takeIf { cloudSyncAvailable }?.let { status ->
                         CloudSyncInfoDialog(status = status, onDismiss = { cloudSyncInfoVisible = false })
@@ -10308,6 +10383,7 @@ private fun QueueRuleSettingsScreen(
     onSettingsChange: (QueueRuleSettings) -> Boolean,
     onInstallationNamesChange: (venueName: String, terminalName: String) -> Boolean,
     onRebindInstallation: () -> Boolean,
+    settingsSync: SettingsSyncController?,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -11073,21 +11149,23 @@ private fun QueueRuleSettingsScreen(
                 !settings.websiteSyncEnabled || queueConnectionConfigured -> null
                 else -> "开启与服务端同步前，请先填写有效的服务器连接。"
             }
-            Text(
-                when {
-                    validationMessage != null && settingsChanged -> validationMessage
-                    settingsChanged -> "有未保存的修改，点击“保存设置”后统一生效。"
-                    else -> "所有设置均已保存"
-                },
-                color = when {
-                    validationMessage != null && settingsChanged -> Destructive
-                    settingsChanged -> WarningText
-                    else -> TertiaryText
-                },
-                fontSize = QueueTextSize.Body,
-                lineHeight = 20.sp,
-                modifier = Modifier.weight(1f).padding(end = 16.dp)
-            )
+            Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                Text(
+                    when {
+                        validationMessage != null && settingsChanged -> validationMessage
+                        settingsChanged -> "有未保存的修改，点击“保存设置”后统一生效。"
+                        else -> "所有设置均已保存"
+                    },
+                    color = when {
+                        validationMessage != null && settingsChanged -> Destructive
+                        settingsChanged -> WarningText
+                        else -> TertiaryText
+                    },
+                    fontSize = QueueTextSize.Body,
+                    lineHeight = 20.sp
+                )
+                if (settingsSync != null) SettingsSyncLine(settingsSync, unsavedChanges = settingsChanged)
+            }
             fun saveNow() {
                     val queueSettingsSaved = !queueSettingsChanged ||
                         onSettingsChange(settingsToSave)
@@ -11218,6 +11296,230 @@ private fun QueueRuleSettingsScreen(
         )
     }
 }
+
+/** Under 所有设置均已保存: whether the server has the settings as well. */
+@Composable
+private fun SettingsSyncLine(controller: SettingsSyncController, unsavedChanges: Boolean) {
+    val context = LocalContext.current
+    val state = controller.state
+    // What is on the server is not what the page shows while it has unsaved changes.
+    if (unsavedChanges && state is SettingsSyncState.Saved) return
+    val (text, color) = when (state) {
+        SettingsSyncState.Off -> return
+        SettingsSyncState.TestSync -> "测试同步不会把设置保存到服务端" to TertiaryText
+        is SettingsSyncState.Saved -> "已保存到服务端·${formatQueueSnapshotMinute(state.atMillis)}" to TertiaryText
+        SettingsSyncState.Waiting -> "等待保存到服务端" to WarningText
+        is SettingsSyncState.WaitingToAdopt ->
+            if ("请先关闭登记排队" in state.reason) {
+                "关闭登记排队后使用服务端保存的设置" to WarningText
+            } else {
+                state.reason to WarningText
+            }
+        is SettingsSyncState.Differs -> "与服务端保存的设置不同，请选择 ›" to SystemBlue
+        is SettingsSyncState.Unreadable ->
+            if (state.kept.fromNewerTerminal) {
+                "服务端的设置由更新版本的终端保存，本机继续使用自己的设置" to WarningText
+            } else {
+                "服务端保存的设置无法读取，请选择 ›" to SystemBlue
+            }
+    }
+    val asked = state.askedAbout != null
+    Text(
+        text,
+        color = color,
+        fontSize = QueueTextSize.Body,
+        lineHeight = 20.sp,
+        modifier = if (!asked) {
+            Modifier
+        } else {
+            Modifier.clip(RoundedCornerShape(ControlRadius)).clickable {
+                if (unsavedChanges) {
+                    showDisabledActionReason(context, "选择设置", "请先保存或放弃当前页面中的其他修改。")
+                } else {
+                    controller.opened = true
+                }
+            }.padding(vertical = 6.dp)
+        }
+    )
+}
+
+/**
+ * The question which settings to use, where the server's and this terminal's differ. Shown once on
+ * the home page for each version on the server, and again from 应用设置; nothing happens until
+ * someone chooses, and giving up the server's settings takes a second confirmation (maintainer,
+ * 2026-11-30). Left alone for a minute it closes, so that the queue stays usable.
+ */
+@Composable
+private fun SettingsSyncDialogs(
+    controller: SettingsSyncController,
+    venueId: String?,
+    local: SyncedSettings,
+    homeFree: Boolean,
+    blockReason: (SyncedSettings) -> String?,
+    onTakeOver: (SyncedSettings) -> SyncedSettings?
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val kept = controller.state.askedAbout
+    var postponedRevision by remember { mutableStateOf<Long?>(null) }
+    var visible by remember { mutableStateOf(false) }
+    var confirmingReplacement by remember { mutableStateOf(false) }
+    var replacing by remember { mutableStateOf(false) }
+    LaunchedEffect(kept?.revision, homeFree, controller.opened) {
+        when {
+            kept == null -> {
+                visible = false
+                confirmingReplacement = false
+                controller.opened = false
+            }
+            controller.opened -> visible = true
+            homeFree && postponedRevision != kept.revision -> visible = true
+        }
+    }
+    if (!visible || kept == null || venueId == null) return
+    fun later() {
+        postponedRevision = kept.revision
+        controller.opened = false
+        confirmingReplacement = false
+        visible = false
+    }
+    LaunchedEffect(kept.revision, confirmingReplacement) {
+        delay(60_000L)
+        if (!replacing) later()
+    }
+    val savedBy = kept.terminalName?.let { "由“$it”" }.orEmpty()
+    val savedAt = formatQueueSnapshotMinute(kept.updatedAtMillis)
+    if (confirmingReplacement) {
+        RemoveRegistrationConfirmation(
+            title = "用本机的设置替换服务端的设置？",
+            message = "服务端${savedBy}保存于 $savedAt 的设置将被本机的设置替换，其他终端也会使用本机的设置。被替换的设置会在服务端保留一份。",
+            confirmText = if (replacing) "正在替换…" else "确认替换",
+            onDismiss = { if (!replacing) confirmingReplacement = false },
+            onConfirm = {
+                if (!replacing) {
+                    replacing = true
+                    scope.launch {
+                        val result = controller.replaceOnServer(venueId, kept, local)
+                        replacing = false
+                        confirmingReplacement = false
+                        if (result !is SyncedSettingsResult.Success) {
+                            Toast.makeText(
+                                context,
+                                panguSpacing(
+                                    when (result) {
+                                        is SyncedSettingsResult.Changed ->
+                                            "服务端保存的设置已由其他操作修改，没有替换，请重新选择。"
+                                        SyncedSettingsResult.NotSyncingTerminal ->
+                                            "只有当前与服务端同步的终端可以保存机厅的设置，没有替换。"
+                                        else -> "暂时无法连接服务端，没有替换。"
+                                    }
+                                ),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
+        )
+        return
+    }
+    val settings = kept.settings
+    ModalSurface(::later, width = 500.dp) {
+        Text(
+            if (settings == null) "服务端保存的设置无法读取" else "使用服务端保存的设置？",
+            color = PrimaryText,
+            fontSize = QueueTextSize.DialogTitle,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(7.dp))
+        Text(
+            if (settings == null) {
+                "服务端保存的设置没有被修改。选择“使用本机的设置”后，本机的设置将替换它。"
+            } else {
+                "服务端保存了这个机厅的应用设置，与本机的设置不同。选择其中一份后，另一份将被替换。"
+            },
+            color = SecondaryText,
+            fontSize = QueueTextSize.Body,
+            lineHeight = 20.sp
+        )
+        val differences = remember(settings, local) {
+            settings?.let { settingsDifferences(it, local) }.orEmpty()
+        }
+        if (settings != null) {
+            Spacer(Modifier.height(15.dp))
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PageBackground)
+                    .border(1.dp, Separator.copy(alpha = .72f), RoundedCornerShape(12.dp))
+            ) {
+                SettingsDifferenceRow("设置", "服务端", "本机", heading = true)
+                differences.take(SETTINGS_DIFFERENCES_SHOWN).forEach { difference ->
+                    HorizontalDivider(color = Separator.copy(alpha = .72f))
+                    SettingsDifferenceRow(difference.label, difference.server, difference.local)
+                }
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        val more = (differences.size - SETTINGS_DIFFERENCES_SHOWN).coerceAtLeast(0)
+        Text(
+            "服务端的设置${savedBy}保存于 $savedAt。" + if (more > 0) "另有 $more 项不同。" else "",
+            color = SecondaryText,
+            fontSize = QueueTextSize.Caption,
+            lineHeight = 17.sp
+        )
+        val reason = settings?.let(blockReason)
+        if (reason != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(reason, color = WarningText, fontSize = QueueTextSize.Caption, lineHeight = 17.sp)
+        }
+        Spacer(Modifier.height(18.dp))
+        if (settings != null) {
+            PrimaryButton(
+                text = "使用服务端的设置",
+                onClick = {
+                    if (controller.takeOver(venueId, kept, local, onTakeOver)) {
+                        controller.opened = false
+                        visible = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = reason == null,
+                disabledReason = reason.orEmpty()
+            )
+            Spacer(Modifier.height(9.dp))
+        }
+        SecondaryButton("使用本机的设置", { confirmingReplacement = true }, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(4.dp))
+        CancelAction("稍后选择", ::later)
+    }
+}
+
+private const val SETTINGS_DIFFERENCES_SHOWN = 5
+
+@Composable
+private fun SettingsDifferenceRow(label: String, server: String, local: String, heading: Boolean = false) {
+    val color = if (heading) TertiaryText else PrimaryText
+    val size = if (heading) QueueTextSize.Caption else QueueTextSize.Body
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = if (heading) 32.dp else 40.dp).padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = color, fontSize = size, modifier = Modifier.weight(1f))
+        listOf(server, local).forEach { value ->
+            Text(
+                value,
+                color = color,
+                fontSize = size,
+                textAlign = TextAlign.End,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(112.dp).padding(start = 8.dp)
+            )
+        }
+    }
+}
+
+private fun formatQueueSnapshotMinute(timestampMillis: Long): String =
+    SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(timestampMillis))
 
 @Composable
 private fun TerminalStartupCheckScreen() {

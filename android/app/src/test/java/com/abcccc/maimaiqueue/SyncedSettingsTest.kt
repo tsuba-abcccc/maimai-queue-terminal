@@ -58,8 +58,14 @@ class SyncedSettingsTest {
     private fun base(revision: Long, settings: SyncedSettings = local, venueId: String = venue) =
         SyncedSettingsBase(venueId, revision, settings)
 
-    private fun step(base: SyncedSettingsBase?, kept: KeptSettings?, now: SyncedSettings = local) =
-        decideSettingsSync(venue, base, now, kept)
+    private fun step(
+        base: SyncedSettingsBase?,
+        kept: KeptSettings?,
+        now: SyncedSettings = local,
+        changedHere: Boolean = true
+    ) = decideSettingsSync(venue, base, now, kept, changedHere)
+
+    private val factory = QueueRuleSettings().toSyncedSettings(DEFAULT_TERMINAL_SIZE_LEVEL)
 
     @Test
     fun whatIsKeptOnTheServerIsReadBackUnchanged() {
@@ -70,7 +76,6 @@ class SyncedSettingsTest {
 
     @Test
     fun theFactorySettingsAreReadBackUnchanged() {
-        val factory = QueueRuleSettings().toSyncedSettings(DEFAULT_TERMINAL_SIZE_LEVEL)
         assertEquals(factory, parseSyncedSettings(JSONObject(factory.toJson().toString())))
     }
 
@@ -116,19 +121,100 @@ class SyncedSettingsTest {
         )!!
         assertTrue(keptNewer.fromNewerTerminal)
         assertNull(keptNewer.terminalName)
-        assertEquals(SettingsSyncStep.Unreadable, step(base(2), keptNewer))
+        assertEquals(SettingsSyncStep.Unreadable(keptNewer), step(base(2), keptNewer))
     }
 
     @Test
     fun theFirstTerminalUploadsItsSettings() {
         assertEquals(SettingsSyncStep.Upload(0L), step(null, null))
-        // Kept, but the server itself could no longer read them.
-        assertEquals(SettingsSyncStep.Upload(5L), step(base(4), kept(5, null)))
+        // The server lost its copy: nothing is given up by saving again.
+        assertEquals(SettingsSyncStep.Upload(0L), step(base(4), null, changedHere = false))
+    }
+
+    @Test
+    fun aTerminalNobodyHasSetUpSavesNothing() {
+        // Otherwise it would be “the server's settings” by the time the real terminal connects.
+        assertEquals(SettingsSyncStep.NothingToSave, step(null, null, factory))
+        assertEquals(SettingsSyncStep.NothingToSave, step(null, null, factory.copy(sizeLevel = 4)))
+        assertTrue(factory.isFactorySettings())
+        assertFalse(local.isFactorySettings())
+    }
+
+    @Test
+    fun settingsTheServerCannotReadAreLeftAlone() {
+        val unreadable = kept(5, null)
+        assertEquals(SettingsSyncStep.Unreadable(unreadable), step(base(4), unreadable))
+        assertEquals(SettingsSyncStep.Unreadable(unreadable), step(null, unreadable))
+    }
+
+    @Test
+    fun aDifferenceNobodySavedIsNotPassedOn() {
+        // The stored settings were lost or damaged, and the app started with others.
+        val changed = local.copy(showCommonPlayPreview = true)
+        assertEquals(SettingsSyncStep.Ask(kept(3)), step(base(3), kept(3), changed, changedHere = false))
+        // Reset to the factory settings, whatever was marked before.
+        assertEquals(SettingsSyncStep.Ask(kept(3)), step(base(3), kept(3), factory, changedHere = true))
+    }
+
+    @Test
+    fun theServersSettingsAreNeverReplacedWithoutASavedChangeOrAnAnswer() {
+        // Every situation: a replacement on its own happens only for a change saved on this
+        // terminal, made from exactly the settings the server still has.
+        val other = local.copy(sizeLevel = 4)
+        val third = local.copy(allowOnlineRegistration = !local.allowOnlineRegistration)
+        val bases = listOf(null) + listOf(local, other, factory).flatMap { settings ->
+            listOf(1L, 2L, 3L).flatMap { revision ->
+                listOf(base(revision, settings), base(revision, settings, "22222222-2222-4222-8222-222222222222"))
+            }
+        }
+        val remotes = listOf(local, other, third, factory, null).map { kept(2, it) } +
+            kept(2, null, fromNewerTerminal = true)
+        for (base in bases) for (remote in remotes) for (now in listOf(local, other, third, factory)) {
+            for (changedHere in listOf(false, true)) {
+                val step = decideSettingsSync(venue, base, now, remote, changedHere)
+                if (step is SettingsSyncStep.Upload) {
+                    assertTrue(changedHere)
+                    assertFalse(now.isFactorySettings())
+                    assertEquals(2L, step.expectedRevision)
+                    assertEquals(2L, base!!.revision)
+                    assertEquals(venue, base.venueId)
+                    assertNotEquals(null, remote.settings)
+                }
+                if (step is SettingsSyncStep.Adopt) {
+                    assertEquals(now, base!!.settings)
+                    assertTrue(remote.revision > base.revision)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun whatDiffersIsNamed() {
+        assertEquals(emptyList<SettingsDifference>(), settingsDifferences(local, local))
+        val here = local.copy(
+            allowDeferOneRound = true,
+            sizeLevel = 0,
+            machineConfigurations = local.machineConfigurations +
+                (MachineId.C to local.machineConfigurations.getValue(MachineId.C).copy(soloRoundMinutes = 12))
+        )
+        assertEquals(
+            listOf(
+                SettingsDifference("机台 C 单人一轮计划时间", "9 分钟", "12 分钟"),
+                SettingsDifference("允许暂缓一次", "不允许", "允许"),
+                SettingsDifference("界面大小", "107%", "100%")
+            ),
+            settingsDifferences(local, here)
+        )
+        assertEquals(SettingsDifference("机台数量", "3 台", "2 台"), settingsDifferences(local, factory).first())
+        // Other machines behind the same letters still show as a difference.
+        val swapped = local.copy(
+            machineStableIds = local.machineStableIds + (MachineId.C to "9".repeat(32))
+        )
+        assertEquals(1, settingsDifferences(local, swapped).size)
     }
 
     @Test
     fun aNewOrResetTerminalAsksInsteadOfOverwriting() {
-        val factory = QueueRuleSettings().toSyncedSettings(DEFAULT_TERMINAL_SIZE_LEVEL)
         val remote = kept(3)
         assertEquals(SettingsSyncStep.Ask(remote), step(null, remote, factory))
         // What was agreed with another venue says nothing about this one.
@@ -169,6 +255,7 @@ class SyncedSettingsTest {
         // The server kept another spelling of what this terminal sent: same number, so agreed.
         val spelled = kept(3, local.copy(sizeLevel = 9))
         assertEquals(SettingsSyncStep.UpToDate, step(base(3), spelled))
+        assertEquals(SettingsSyncStep.UpToDate, step(base(3), spelled, changedHere = false))
     }
 
     @Test
@@ -187,6 +274,21 @@ class SyncedSettingsTest {
         assertEquals(
             SyncedSettingsResult.Changed(KeptSettings(2, 5L, "入口终端", local)),
             answer(409, JSONObject().put("code", "SETTINGS_CHANGED").put("kept", keptJson))
+        )
+        assertEquals(
+            SyncedSettingsResult.Changed(KeptSettings(2, 5L, null, null)),
+            answer(
+                409,
+                JSONObject().put("code", "SETTINGS_UNREADABLE").put(
+                    "kept",
+                    JSONObject().put("revision", 2).put("updated_at", 5L)
+                        .put("terminal_name", JSONObject.NULL).put("settings", JSONObject.NULL)
+                )
+            )
+        )
+        assertEquals(
+            SyncedSettingsResult.NotSyncingTerminal,
+            answer(409, JSONObject().put("code", "NOT_SYNCING_TERMINAL").put("kept", keptJson))
         )
         assertEquals(SyncedSettingsResult.UnsupportedServer, answer(404, JSONObject()))
         assertEquals(

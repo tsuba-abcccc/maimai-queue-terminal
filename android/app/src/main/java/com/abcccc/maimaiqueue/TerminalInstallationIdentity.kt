@@ -86,8 +86,10 @@ internal sealed interface VenueSettingsFetchResult {
 internal sealed interface SyncedSettingsResult {
     /** [kept] is null when the server has none yet. */
     data class Success(val kept: KeptSettings?) : SyncedSettingsResult
-    /** Not saved: other settings came in between, [kept]. */
+    /** Not saved: the server has other settings now, or some that cannot be read, [kept]. */
     data class Changed(val kept: KeptSettings?) : SyncedSettingsResult
+    /** Not saved: another terminal's queue is the official one, or this one's is test data. */
+    data object NotSyncingTerminal : SyncedSettingsResult
     /** The server is older than this, or does not take this format; the terminal keeps its own. */
     data object UnsupportedServer : SyncedSettingsResult
     data class Failure(val detail: String, val venueMismatch: Boolean = false) : SyncedSettingsResult
@@ -356,15 +358,20 @@ internal class HttpTerminalInstallationClient(
     suspend fun fetchSyncedSettings(expectedVenueId: String): SyncedSettingsResult =
         requestSyncedSettings(body = null, expectedVenueId = expectedVenueId)
 
-    /** Replaces the settings numbered [expectedRevision] (0 for none yet), or nothing. */
+    /**
+     * Replaces the settings numbered [expectedRevision] (0 for none yet), or nothing. [confirmed]:
+     * the person at the terminal confirmed that the server's settings are given up.
+     */
     suspend fun putSyncedSettings(
         settings: SyncedSettings,
         expectedRevision: Long,
-        expectedVenueId: String
+        expectedVenueId: String,
+        confirmed: Boolean = false
     ): SyncedSettingsResult = requestSyncedSettings(
         body = JSONObject()
             .put("expected_revision", expectedRevision)
-            .put("settings", settings.toJson()),
+            .put("settings", settings.toJson())
+            .put("confirmed", confirmed),
         expectedVenueId = expectedVenueId
     )
 
@@ -548,7 +555,8 @@ internal fun parseSyncedSettingsResponse(responseCode: Int, body: String): Synce
         }
     }
     val code = payload?.optString("code")
-    if (code == "SETTINGS_CHANGED") {
+    if (code == "NOT_SYNCING_TERMINAL" || code == "TEST_DATA") return SyncedSettingsResult.NotSyncingTerminal
+    if (code == "SETTINGS_CHANGED" || code == "SETTINGS_UNREADABLE") {
         return runCatching {
             SyncedSettingsResult.Changed(parseKeptSettings(payload.optJSONObject("kept")))
         }.getOrElse { SyncedSettingsResult.Failure("服务器返回的内容无法识别。") }

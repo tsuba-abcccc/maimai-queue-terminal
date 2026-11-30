@@ -241,14 +241,29 @@ class QueueStatusApiTest(unittest.TestCase):
         settings.update(changes)
         return settings
 
-    def put_synced_settings(self, settings, expected_revision, headers=None):
+    def put_synced_settings(self, settings, expected_revision, headers=None, confirmed=False):
         return self.client.put(
             "/api/queue-terminal/synced-settings",
-            json={"expected_revision": expected_revision, "settings": settings},
+            json={
+                "expected_revision": expected_revision,
+                "settings": settings,
+                "confirmed": confirmed,
+            },
             headers=headers or self.schema_eight_terminal_headers(),
         )
 
+    def synced_settings_history(self):
+        connection = sqlite3.connect(self.database_path)
+        try:
+            return connection.execute(
+                "SELECT revision, settings_json, replaced_by_terminal_id"
+                " FROM venue_synced_settings_history ORDER BY id"
+            ).fetchall()
+        finally:
+            connection.close()
+
     def test_a_replaced_terminal_gets_the_settings_of_the_venue_back(self):
+        self.publish(self.remote_ready_snapshot())
         headers = self.schema_eight_terminal_headers()
         empty = self.client.get("/api/queue-terminal/synced-settings", headers=headers)
         self.assertEqual(200, empty.status_code, empty.get_json())
@@ -269,6 +284,7 @@ class QueueStatusApiTest(unittest.TestCase):
             self.assertEqual(settings[key], read["settings"][key], key)
 
     def test_settings_changed_elsewhere_are_not_overwritten(self):
+        self.publish(self.remote_ready_snapshot())
         first = self.synced_venue_settings()
         self.assertEqual(200, self.put_synced_settings(first, 0).status_code)
         second = self.synced_venue_settings(show_common_play_preview=False)
@@ -284,6 +300,7 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(2, again.get_json()["kept"]["revision"])
 
     def test_synced_settings_take_nothing_that_is_not_one_of_the_settings(self):
+        self.publish(self.remote_ready_snapshot())
         headers = self.schema_eight_terminal_headers()
         for settings in (
             self.synced_venue_settings(queue_sync_token="x" * 32),
@@ -313,7 +330,8 @@ class QueueStatusApiTest(unittest.TestCase):
         read = self.client.get("/api/queue-terminal/synced-settings", headers=headers).get_json()
         self.assertIsNone(read["kept"])
 
-    def test_settings_that_can_no_longer_be_read_are_replaced_by_the_next_save(self):
+    def test_settings_that_can_no_longer_be_read_are_replaced_only_when_confirmed(self):
+        self.publish(self.remote_ready_snapshot())
         self.put_synced_settings(self.synced_venue_settings(), 0)
         connection = sqlite3.connect(self.database_path)
         try:
@@ -326,9 +344,62 @@ class QueueStatusApiTest(unittest.TestCase):
         ).get_json()["kept"]
         self.assertEqual(1, read["revision"])
         self.assertIsNone(read["settings"])
-        replaced = self.put_synced_settings(self.synced_venue_settings(), 1)
+        # Replaced only when someone confirmed it, and kept as it was even then.
+        refused = self.put_synced_settings(self.synced_venue_settings(), 1)
+        self.assertEqual(409, refused.status_code)
+        self.assertEqual("SETTINGS_UNREADABLE", refused.get_json()["code"])
+        self.assertEqual([], self.synced_settings_history())
+        replaced = self.put_synced_settings(self.synced_venue_settings(), 1, confirmed=True)
         self.assertEqual(200, replaced.status_code)
         self.assertEqual(2, replaced.get_json()["kept"]["revision"])
+        self.assertEqual([(1, "{}", "terminal-1")], self.synced_settings_history())
+
+    def test_only_the_terminal_whose_queue_is_official_may_save_the_settings(self):
+        before = self.put_synced_settings(self.synced_venue_settings(), 0)
+        self.assertEqual("NOT_SYNCING_TERMINAL", before.get_json()["code"])
+        self.publish(self.remote_ready_snapshot())
+        self.assertEqual(200, self.put_synced_settings(self.synced_venue_settings(), 0).status_code)
+
+        self.app.config["ALLOWED_DEVICE_ID"] = ""
+        headers = {**self.schema_eight_terminal_headers(), "X-Device-ID": "terminal-2"}
+        other = self.put_synced_settings(
+            self.synced_venue_settings(size_level=5), 1, headers=headers, confirmed=True
+        )
+        self.assertEqual(409, other.status_code)
+        self.assertEqual("NOT_SYNCING_TERMINAL", other.get_json()["code"])
+        # It may read them, and the same settings again are no change.
+        read = self.client.get("/api/queue-terminal/synced-settings", headers=headers)
+        self.assertEqual(1, read.get_json()["kept"]["revision"])
+        self.assertEqual(
+            200,
+            self.put_synced_settings(self.synced_venue_settings(), 1, headers=headers).status_code,
+        )
+        self.assertEqual([], self.synced_settings_history())
+
+    def test_a_terminal_in_test_sync_cannot_touch_the_settings(self):
+        self.publish(self.remote_ready_snapshot())
+        self.assertEqual(200, self.put_synced_settings(self.synced_venue_settings(), 0).status_code)
+        started = self.client.post(
+            "/api/queue-status",
+            json=self.remote_ready_snapshot(revision=9),
+            headers={**self.headers, "X-Queue-Sync-Mode": "test"},
+        )
+        self.assertEqual(204, started.status_code, started.get_json())
+        # Even a request that leaves the header out.
+        saved = self.put_synced_settings(self.synced_venue_settings(size_level=1), 1, confirmed=True)
+        self.assertEqual("NOT_SYNCING_TERMINAL", saved.get_json()["code"])
+
+    def test_every_replaced_version_is_kept(self):
+        self.publish(self.remote_ready_snapshot())
+        with patch("app.MAX_SYNCED_SETTINGS_HISTORY", 3):
+            for level in range(6):
+                answer = self.put_synced_settings(
+                    self.synced_venue_settings(size_level=level), level
+                )
+                self.assertEqual(200, answer.status_code, answer.get_json())
+            history = self.synced_settings_history()
+        self.assertEqual([3, 4, 5], [revision for revision, _, _ in history])
+        self.assertEqual([2, 3, 4], [json.loads(text)["size_level"] for _, text, _ in history])
 
     def test_player_account_binding_profile_update_and_password_change(self):
         snapshot = self.remote_ready_snapshot()

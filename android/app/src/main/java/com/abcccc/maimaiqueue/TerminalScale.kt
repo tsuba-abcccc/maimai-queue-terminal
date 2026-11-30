@@ -52,7 +52,7 @@ internal fun terminalScaleFactor(
     return (fit * level).coerceIn(MIN_TERMINAL_SCALE, MAX_TERMINAL_SCALE)
 }
 
-/** The size level chosen on this terminal, kept on the device only (not synced, not managed). */
+/** The size level chosen on this terminal; the server keeps it with the other settings of the venue. */
 internal object TerminalSizePreference {
     private const val PREFERENCES = "terminal_display"
     private const val KEY_LEVEL = "size_level"
@@ -65,7 +65,9 @@ internal object TerminalSizePreference {
             .coerceIn(0, TERMINAL_SIZE_LEVELS.lastIndex)
     }
 
-    fun set(context: Context, value: Int) {
+    /** [chosenHere]: by the person at this terminal, and not taken over from the server. */
+    fun set(context: Context, value: Int, chosenHere: Boolean = true) {
+        if (chosenHere) LocalSyncedSettingsRepository.markChangedHere(context)
         val chosen = value.coerceIn(0, TERMINAL_SIZE_LEVELS.lastIndex)
         level.intValue = chosen
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
@@ -88,15 +90,14 @@ internal fun TerminalProportionalScale(content: @Composable () -> Unit) {
         configuration.screenHeightDp,
         TerminalSizePreference.level.intValue
     )
-    if (factor == 1f) {
-        content()
-        return
-    }
+    // Always through the provider, also at 1: a branch of its own for 1 put the content in another
+    // place of the composition, and choosing another size level started the whole terminal anew
+    // (it asked 继续使用上次的队列？ in the middle of use; found 2026-11-30).
     val scaledDensity = remember(density, factor) {
-        Density(density.density * factor, density.fontScale)
+        if (factor == 1f) density else Density(density.density * factor, density.fontScale)
     }
     val scaledConfiguration = remember(configuration, factor) {
-        Configuration(configuration).apply {
+        if (factor == 1f) configuration else Configuration(configuration).apply {
             screenWidthDp = (configuration.screenWidthDp / factor).toInt()
             screenHeightDp = (configuration.screenHeightDp / factor).toInt()
             smallestScreenWidthDp = (configuration.smallestScreenWidthDp / factor).toInt()
