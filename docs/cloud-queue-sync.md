@@ -516,7 +516,7 @@ Content-Type: application/json; charset=utf-8
 - `public_player_id`：六位玩家编号，是保留前导零的六位数字字符串，可以为 `null`。编号以服务端保存的为准，见下文“上传与合并”。
 - `nickname`、`gender`、`default_preference`：昵称去除首尾空白后为 `1` 至 `18` 个字符；`gender` 为 `MALE`、`FEMALE` 或 `UNDISCLOSED`；`default_preference` 为 `SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`。
 - `qq_number`、`qq_visibility`：`qq_number` 对尚未补充资料的旧记录可以为 `null`；在现场终端创建和编辑资料时必须填写 `5` 至 `12` 位 QQ。`qq_visibility` 为 `TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`，控制当前有效登记是否向公开网站提供 QQ，以及移动设备登记页面的资料列表是否返回 QQ，不影响完整 QQ 在私有接口中的保存和 Bot 身份识别。
-- `usage_count`、`last_used_at`、`recent_usage_at`：使用记录。用这份资料建立登记时，终端把 `usage_count` 加 `1` 并更新 `last_used_at`。`recent_usage_at` 是最近几次使用的毫秒时间戳，按升序排列，最多 `16` 条，其中包含 `last_used_at`。从未使用过的资料 `last_used_at` 为 `null`。
+- `usage_count`、`last_used_at`、`recent_usage_at`：使用记录。用这份资料建立登记时，终端把 `usage_count` 加 `1` 并更新 `last_used_at`。`recent_usage_at` 是最近使用的毫秒时间戳，按升序排列，最多 `16` 条；下个版本起每个营业日（从 5:00 起算）只留第一次，同一天的最后一次在 `last_used_at`。从未使用过的资料 `last_used_at` 为 `null`。
 - `notification_enabled`、`notify_queue_changes`、`notify_playing_position`、`notify_online_check_in`、`notify_absence`、`notify_machine_status`：六个通知字段，依次表示总开关、队列状态、游玩位置、线上登记与签到、暂缓一次/暂时离开/未到场、机台及营业状态。总开关关闭时所有分项均不投递；分项值仍保留，以便重新开启总开关后恢复原选择。
 - `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`web_profile_revision`：头像和玩家账户状态，取值由服务端决定，终端保存取回的值并在快照中回显，见“玩家账户字段”。
 - `setup_version`、`profile_revision`：`setup_version` 用于判断旧资料是否已经确认本版必填设置，当前版本为 `1`。`profile_revision` 是不小于 `1` 的整数，每次资料变更递增，用于拒绝过期修改；记录一次使用也会让它递增。
@@ -548,7 +548,7 @@ Content-Type: application/json; charset=utf-8
 另有三组字段不完全由上传决定：
 
 - `public_player_id`：服务端始终保留已保存的编号。终端会为本机还没有编号的资料先分配一个，并随快照上传；资料在服务端尚无编号时，上传的编号只有在作用域内没有被任何资料或历史编号占用时才被采用，否则由服务端另行分配。
-- `recent_usage_at`：与已保存的记录合并，保留最新的 `16` 条。快照中没有这个字段时，已保存的记录保持不变。
+- `recent_usage_at`：与已保存的记录合并，每个营业日（北京时间 5:00 起算）留第一次，保留最新的 `16` 天。已保存的是以前按次记的时，按天看没有新的一天就不算变化。快照中没有这个字段时，已保存的记录保持不变。
 - 头像和玩家账户字段：已绑定玩家账户的资料受保护，未绑定和首次出现的资料会被恢复为默认值，见“玩家账户字段”。
 
 服务端改写过的内容（版本号、六位玩家编号和受保护的字段）通过“同步云端资料”回到终端。

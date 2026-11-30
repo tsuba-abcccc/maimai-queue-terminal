@@ -2440,6 +2440,46 @@ class QueueStatusApiTest(unittest.TestCase):
         ).get_json()["profiles"][0]
         self.assertEqual(kept, preserved["recent_usage_at"])
 
+    def test_a_history_from_before_is_not_saved_again_until_there_is_a_new_day(self):
+        day = 86_400_000
+        snapshot = self.remote_ready_snapshot(revision=4)
+        self.upgrade_snapshot_to_schema_v7(snapshot)
+        snapshot["schema_version"] = 8
+        headers = self.schema_eight_terminal_headers()
+        snapshot["venue"] = {"id": headers["X-Queue-Venue-ID"]}
+        profile = snapshot["private_player_profiles"][0]
+        raw = [2 * day, 2 * day + 3_600_000, 3 * day, 3 * day + 3_600_000]
+        profile.update(recent_usage_at=raw, last_used_at=raw[-1])
+
+        def upload(history, revision, last_used_at=raw[-1]):
+            snapshot["revision"] = revision
+            profile.update(recent_usage_at=history, last_used_at=last_used_at)
+            answer = self.client.post("/api/queue-status", json=snapshot, headers=headers)
+            self.assertEqual(204, answer.status_code, answer.get_json())
+            stored = self.client.get(
+                "/api/queue-terminal/profiles", headers=headers
+            ).get_json()["profiles"][0]
+            return stored["profile_revision"], stored["recent_usage_at"]
+
+        first_revision, _ = upload(raw, 4)
+        # As the server kept it before.
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.execute(
+                "UPDATE player_profile SET recent_usage_at = ? WHERE profile_id = ?",
+                (json.dumps(raw, separators=(",", ":")), profile["profile_id"]),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        # An older terminal sends every registration, a newer one the days: no new revision.
+        self.assertEqual(first_revision, upload(raw, 5)[0])
+        self.assertEqual(first_revision, upload([2 * day, 3 * day], 6)[0])
+        # A new day is one, and from then on the days are kept.
+        revision, history = upload([2 * day, 3 * day, 5 * day], 7, last_used_at=5 * day)
+        self.assertEqual(first_revision + 1, revision)
+        self.assertEqual([2 * day, 3 * day, 5 * day], history)
+
     def test_usage_history_keeps_days_and_not_registrations(self):
         day = 86_400_000
         # 01:30 in China belongs to the day before, 05:30 to the new one.

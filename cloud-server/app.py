@@ -5721,8 +5721,13 @@ def upsert_player_profiles(
                             or profile["last_used_at"] > current["last_used_at"]
                         )
                     )
-                    or encode_recent_usage_history(profile["recent_usage_at"])
-                    != current["recent_usage_at"]
+                    # A stored history from before it was kept by day says the same as the days of
+                    # it; only a day that is new is news, or every profile would be saved once
+                    # more, as a new revision, with the first snapshot after the update.
+                    or profile["recent_usage_at"]
+                    != first_usage_of_each_day(
+                        decode_recent_usage_history(current["recent_usage_at"])
+                    )
                 )
                 if not operational_values_changed:
                     continue
