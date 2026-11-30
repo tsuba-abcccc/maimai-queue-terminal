@@ -949,6 +949,7 @@ object QueueSnapshot {
             return OnlineCheckInCopy.limitText(
                 restarted = hasRestartedOnlineCheckInWindow(registration),
                 tellsHowToCheckIn = true,
+                signedIn = state.accountSessionActive,
                 rule = state.onlineCheckIn,
                 skippedTurns = registration.temporaryAwaySkippedTurns
             )

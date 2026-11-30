@@ -94,16 +94,17 @@ export function temporaryLeaveRetainedTurnsNotice(skippedTurns, subject = '这�
     : ''
 }
 
-// How long an online registration may wait for its check-in, and how many turns it may miss
-// before it is removed, as the terminal carries it out (online_check_in of the snapshot and of
-// the account's registrations). Terminals before 1.1.0 do not say so: 30 minutes, and none.
-export const ONLINE_CHECK_IN_BEFORE_1_1_0 = Object.freeze({ minutes: 30, skippedTurns: 0 })
+// How long an online registration may wait for its check-in, how many turns it may miss before it
+// is removed, and whether it is checked in by scanning only, as the terminal carries it out
+// (online_check_in of the snapshot and of the account's registrations). Terminals before 1.1.0 do
+// not say so: 30 minutes, none, and 已到场 on the terminal.
+export const ONLINE_CHECK_IN_BEFORE_1_1_0 = Object.freeze({ minutes: 30, skippedTurns: 0, scan: false })
 
 export function normalizeOnlineCheckIn(source) {
   const minutes = source?.minutes
   const skippedTurns = source?.skipped_turns ?? source?.skippedTurns
   return Number.isInteger(minutes) && minutes > 0 && Number.isInteger(skippedTurns) && skippedTurns >= 0
-    ? { minutes, skippedTurns }
+    ? { minutes, skippedTurns, scan: source.scan === true }
     : ONLINE_CHECK_IN_BEFORE_1_1_0
 }
 
@@ -119,8 +120,21 @@ export function onlineCheckInTurnNotice(rule = ONLINE_CHECK_IN_BEFORE_1_1_0, ski
     : `即使未满 ${rule.minutes} 分钟，轮到进入游玩位置时仍未签到，这份登记也会自动移除。`
 }
 
-// Where and how to check in, for a player who is not at the venue.
-export const ONLINE_CHECK_IN_HOW = '请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。'
+// Where and how to check in, for a player who is not at the venue. [signedIn]: said to the player
+// in their own account, which the scan needs; otherwise to anybody.
+export function onlineCheckInHow(rule = ONLINE_CHECK_IN_BEFORE_1_1_0, signedIn = true) {
+  if (!rule.scan) return '请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。'
+  return signedIn
+    ? '请到现场扫描终端首页的二维码完成签到。'
+    : '请到现场扫描终端首页的二维码，登录玩家账户后完成签到；还没有玩家账户时，请在现场终端点击本人的登记，先绑定玩家账户。'
+}
+
+// 为他人创建线上登记: who checks the registration in.
+export function onlineCheckInForOtherText(rule = ONLINE_CHECK_IN_BEFORE_1_1_0) {
+  return rule.scan
+    ? '请先取得本人同意。登记创建后，必须由本人到现场登录自己的玩家账户完成签到；创建者不能代替签到，也不能代替他人操作登记。'
+    : '请先取得本人同意。登记创建后，必须由本人到现场完成签到；创建者不能代替签到，也不能代替他人操作登记。'
+}
 
 // The title of the notice in the online join.
 export function onlineCheckInNoticeTitle(rule) {
@@ -146,6 +160,7 @@ export function onlineCheckInExistingText(rule) {
 export function onlineCheckInLimitParts({
   restarted = false,
   tellsHowToCheckIn = false,
+  signedIn = true,
   rule = ONLINE_CHECK_IN_BEFORE_1_1_0,
   skippedTurns = 0
 } = {}) {
@@ -154,7 +169,7 @@ export function onlineCheckInLimitParts({
       ? `这份登记的 ${rule.minutes} 分钟签到时限已重新开始计时。请在本次时限内完成现场签到，超过时限仍未签到的登记会自动移除。`
       : `请在创建线上登记后的 ${rule.minutes} 分钟内完成现场签到，超过时限仍未签到的登记会自动移除。`,
     highlighted: onlineCheckInTurnNotice(rule, skippedTurns),
-    after: tellsHowToCheckIn ? ONLINE_CHECK_IN_HOW : ''
+    after: tellsHowToCheckIn ? onlineCheckInHow(rule, signedIn) : ''
   }
 }
 

@@ -557,6 +557,9 @@ internal fun RegistrationApp() {
     var playerAccountBindingLoading by remember { mutableStateOf(false) }
     var playerAccountBindingFailureDetail by remember { mutableStateOf<String?>(null) }
     var playerAccountBindingProfileId by remember { mutableStateOf<String?>(null) }
+    // 扫码签到 of an online registration, open over the home page.
+    var scanCheckIn by remember { mutableStateOf<ScanCheckInTarget?>(null) }
+    var roundEndCheckInChoice by remember { mutableStateOf<RoundEndCheckInChoice?>(null) }
     var profileJoinPreference by remember { mutableStateOf<PlayPreference?>(null) }
     var rememberProfileJoinPreference by remember { mutableStateOf(false) }
     // The tick box of the registration being created: let the system arrange it between the
@@ -4176,7 +4179,20 @@ internal fun RegistrationApp() {
         }
     }
 
-    fun requestPlayerAccountBinding(profile: PlayerProfile) {
+    fun requestPlayerAccountBinding(profile: PlayerProfile, checkIn: Boolean = false) {
+        if (BuildConfig.DEBUG && OnSiteCodes.debugPreview) {
+            // As the made-up on-site codes: the dialog to look at without a server.
+            playerAccountBindingProfileId = profile.id
+            playerAccountBindingSession = PlayerAccountBindingSession(
+                bindingId = "debug-preview",
+                bindingUrl = "https://queue.example.test/queue-status?account_binding=debug-preview",
+                expiresAtMillis = System.currentTimeMillis() + 10 * 60_000L,
+                profileNickname = profile.nickname,
+                publicPlayerId = profile.publicPlayerId,
+                qqNumber = profile.qqNumber.orEmpty()
+            )
+            return
+        }
         if (
             playerAccountBindingLoading ||
             !profile.hasValidContact ||
@@ -4194,7 +4210,8 @@ internal fun RegistrationApp() {
             try {
                 val session = queueCommandClient.createPlayerAccountBindingSession(
                     expectedVenueId = terminalInstallation.expectedServerVenueId,
-                    profileId = profile.id
+                    profileId = profile.id,
+                    checkIn = checkIn
                 )
                 if (playerProfiles.none { it.id == profile.id }) return@launch
                 // A slow answer must not put the QR code over the home screen or over the next
@@ -6095,6 +6112,8 @@ internal fun RegistrationApp() {
         playerAccountBindingSession = null
         playerAccountBindingFailureDetail = null
         playerAccountBindingProfileId = null
+        scanCheckIn = null
+        roundEndCheckInChoice = null
         pairedMachineQueueIntroduction = null
         passingIntroduction = null
         pairedPreviewTarget = null
@@ -6204,6 +6223,8 @@ internal fun RegistrationApp() {
         playerProfileCreationLoading ||
         playerAccountBindingSession != null ||
         playerAccountBindingFailureDetail != null ||
+        scanCheckIn != null ||
+        roundEndCheckInChoice != null ||
         pairedMachineQueueIntroduction != null ||
         passingIntroduction != null ||
         pairedPreviewTarget != null ||
@@ -6243,10 +6264,11 @@ internal fun RegistrationApp() {
 
     // The on-site codes (S7, design T1): shown where 使用移动设备 can be used, once the server has
     // said what they need; asked again every half hour (every minute until it answers).
+    // Asked for whether or not online registrations can be made now: those already in the queue
+    // still check in by scanning.
     val onSiteCodesUsable = cloudSyncAvailable &&
         queueRuleSettings.websiteSyncEnabled &&
         queueCommandClient.isConfigured &&
-        queueRuleSettings.allowOnlineRegistration &&
         terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint)
     LaunchedEffect(queueCommandClient, onSiteCodesUsable, terminalInstallation.expectedServerVenueId) {
         if (!onSiteCodesUsable) {
@@ -6262,7 +6284,66 @@ internal fun RegistrationApp() {
     val debugOnSiteCodes = remember {
         if (BuildConfig.DEBUG && OnSiteCodes.debugPreview) OnSiteCodes.debugCodes() else null
     }
-    val shownOnSiteCodes = debugOnSiteCodes ?: onSiteCodes?.takeIf { onSiteCodesUsable }
+    val checkInCodes = debugOnSiteCodes ?: onSiteCodes?.takeIf { onSiteCodesUsable }
+    val shownOnSiteCodes = checkInCodes?.takeIf { queueRuleSettings.allowOnlineRegistration }
+    fun checkInWay(profile: PlayerProfile?): OnlineCheckInWay = onlineCheckInWay(
+        codesAvailable = checkInCodes != null,
+        // The made-up codes of a debug build are looked at without a server.
+        reachesServer = debugOnSiteCodes != null || displayedCloudSyncStatus.reachesServer(),
+        accountBound = profile?.webAccountBound == true,
+        testSync = queueRuleSettings.syncMode == QueueSyncMode.TEST
+    )
+
+    /**
+     * 扫码签到 or 已到场 of an online registration. [resumesRoundEnd]: from 结束本轮, which is asked
+     * again when the registration has checked in (maintainer, 2026-11-30: “签到完成后，再弹窗询问是否
+     * 进入游玩位置”).
+     */
+    fun startOnlineCheckIn(machineId: MachineId, registration: Registration, resumesRoundEnd: Boolean = false) {
+        val profile = registration.playerProfileId?.let { id -> playerProfiles.firstOrNull { it.id == id } }
+        val way = checkInWay(profile)
+        when {
+            profile?.hasValidContact != true || !profile.hasCompleteRequiredDetails ->
+                incompleteCheckInProfileId = registration.playerProfileId.orEmpty()
+            way == OnlineCheckInWay.ON_TERMINAL -> {
+                updateQueueByAction(
+                    action = QueueAction.CheckIn(machineId.name, registration.key),
+                    soundCue = QueueSoundCue.CONFIRM,
+                    publicEventTypeOverride = PublicQueueEventType.ONLINE_CHECK_IN_COMPLETED,
+                    affectedRegistrationKeysOverride = listOf(registration.key),
+                    surfaceHomeFeedback = true,
+                    homeFeedbackTitle = "现场签到已完成"
+                )
+                if (resumesRoundEnd) {
+                    finishConfirmation = queueOperationConfirmation(machineId)
+                        .copy(checkedInName = registration.displayId)
+                }
+            }
+            else -> {
+                val binds = way == OnlineCheckInWay.BIND_THEN_CHECK_IN
+                scanCheckIn = ScanCheckInTarget(
+                    machineId = machineId,
+                    registrationKey = registration.key,
+                    profileId = profile.id,
+                    binding = binds,
+                    resumesRoundEnd = resumesRoundEnd
+                )
+                if (binds) requestPlayerAccountBinding(profile, checkIn = true)
+            }
+        }
+    }
+
+    /** 扫码签到 ends; [checkedInName] is the registration's nickname when it has checked in. */
+    fun leaveScanCheckIn(checkedInName: String? = null) {
+        val target = scanCheckIn
+        scanCheckIn = null
+        playerAccountBindingSession = null
+        playerAccountBindingFailureDetail = null
+        playerAccountBindingProfileId = null
+        if (target?.resumesRoundEnd == true) {
+            finishConfirmation = queueOperationConfirmation(target.machineId).copy(checkedInName = checkedInName)
+        }
+    }
 
     val inactivityNeedsFormWarning = when (screen) {
         Screen.ONBOARDING,
@@ -6283,7 +6364,8 @@ internal fun RegistrationApp() {
         scanningQrCode = mobileRegistrationSession != null ||
             onSiteCodeEnlarged ||
             playerProfileCreationSession != null ||
-            playerAccountBindingSession != null
+            playerAccountBindingSession != null ||
+            scanCheckIn != null
     )
     // A QR code that is answered from the phone closes without a touch here; what follows it
     // gets the whole shorter time.
@@ -7701,28 +7783,9 @@ internal fun RegistrationApp() {
                                 }
                                 selectedRegistration = null
                             },
+                            checkInWay = checkInWay(linkedPlayerProfile),
                             onCheckIn = {
-                                if (
-                                    linkedPlayerProfile?.hasValidContact == true &&
-                                    linkedPlayerProfile.hasCompleteRequiredDetails
-                                ) {
-                                    updateQueueByAction(
-                                        action = QueueAction.CheckIn(
-                                            selection.machineId.name,
-                                            registration.key
-                                        ),
-                                        soundCue = QueueSoundCue.CONFIRM,
-                                        publicEventTypeOverride =
-                                            PublicQueueEventType.ONLINE_CHECK_IN_COMPLETED,
-                                        affectedRegistrationKeysOverride =
-                                            listOf(registration.key),
-                                        surfaceHomeFeedback = true,
-                                        homeFeedbackTitle = "现场签到已完成"
-                                    )
-                                } else {
-                                    incompleteCheckInProfileId =
-                                        registration.playerProfileId.orEmpty()
-                                }
+                                startOnlineCheckIn(selection.machineId, registration)
                                 selectedRegistration = null
                             },
                             onExit = {
@@ -8149,7 +8212,25 @@ internal fun RegistrationApp() {
                         )
                     )
                     val removalPreview = removalPlan.impact.roundPreview
+                    // The online registrations this round would go past because they have not
+                    // checked in; they can do so here, before the round ends.
+                    val unsignedNow = (if (activeClosingGracePeriod) removalPreview else finishPreview)
+                        ?.unavailableRegistrations.orEmpty()
+                        .filter { it.requiresOnSiteCheckIn }
+                        .mapNotNull { unsigned -> sourceQueue.waiting.firstOrNull { it.key == unsigned.key } }
                     RoundEndConfirmation(
+                        checkedInName = request.checkedInName,
+                        onCheckInNow = unsignedNow.takeIf { it.isNotEmpty() }?.let {
+                            {
+                                finishConfirmation = null
+                                if (unsignedNow.size == 1) {
+                                    startOnlineCheckIn(machineId, unsignedNow.single(), resumesRoundEnd = true)
+                                } else {
+                                    roundEndCheckInChoice =
+                                        RoundEndCheckInChoice(machineId, unsignedNow.map(Registration::key))
+                                }
+                            }
+                        },
                         machineName = configuredMachineName(machineId),
                         playingPositionLabel = playingPositionName(machineId),
                         playingRegistrationNames = playingRegistrations.joinToString("、") {
@@ -9797,20 +9878,82 @@ internal fun RegistrationApp() {
                     )
                 }
 
+                roundEndCheckInChoice?.let { choice ->
+                    val choices = queueFor(choice.machineId).waiting
+                        .filter { it.key in choice.registrationKeys && it.requiresOnSiteCheckIn }
+                    fun backToRoundEnd() {
+                        roundEndCheckInChoice = null
+                        finishConfirmation = queueOperationConfirmation(choice.machineId)
+                    }
+                    if (choices.isEmpty()) {
+                        LaunchedEffect(choice) { backToRoundEnd() }
+                    } else {
+                        RoundEndCheckInChoiceDialog(
+                            registrations = choices,
+                            onPick = { registration ->
+                                roundEndCheckInChoice = null
+                                startOnlineCheckIn(choice.machineId, registration, resumesRoundEnd = true)
+                            },
+                            onDismiss = ::backToRoundEnd
+                        )
+                    }
+                }
+
+                scanCheckIn?.let { target ->
+                    val held = queueFor(target.machineId).allRegistrations
+                        .firstOrNull { it.key == target.registrationKey }
+                    val registration = held?.takeIf { it.requiresOnSiteCheckIn }
+                    val profile = playerProfiles.firstOrNull { it.id == target.profileId }
+                    fun closeScanCheckIn() = leaveScanCheckIn()
+                    when {
+                        // Checked in, or gone from the queue: the banner of the home page says so.
+                        registration == null || profile == null ->
+                            LaunchedEffect(target) { leaveScanCheckIn(checkedInName = held?.displayId) }
+                        // The account was bound here: its check-in is on the way. If it does not
+                        // come, the code to check in with follows.
+                        profile.webAccountBound && target.binding -> {
+                            LaunchedEffect(target) {
+                                playerAccountBindingSession = null
+                                delay(SCAN_CHECK_IN_AFTER_BINDING_WAIT_MILLIS)
+                                scanCheckIn = target.copy(binding = false)
+                            }
+                            ScanCheckInWaitingDialog("玩家账户已绑定", "正在完成签到，请稍候。", ::closeScanCheckIn)
+                        }
+                        profile.webAccountBound -> if (checkInCodes == null) {
+                            LaunchedEffect(target) { closeScanCheckIn() }
+                        } else {
+                            ScanCheckInDialog(checkInCodes, registration.displayId, ::closeScanCheckIn)
+                        }
+                        playerAccountBindingSession == null && playerAccountBindingFailureDetail == null ->
+                            if (playerAccountBindingLoading) {
+                                ScanCheckInWaitingDialog(
+                                    "签到前需要绑定玩家账户",
+                                    "正在生成二维码，请稍候。",
+                                    ::closeScanCheckIn
+                                )
+                            } else {
+                                LaunchedEffect(target) { closeScanCheckIn() }
+                            }
+                    }
+                }
+
                 playerAccountBindingSession?.let { session ->
+                    val checkIn = scanCheckIn != null
                     PlayerAccountBindingDialog(
                         session = session,
                         nowMillis = nowMillis,
+                        checkIn = checkIn,
                         onDismiss = {
                             playerAccountBindingSession = null
                             playerAccountBindingProfileId = null
+                            if (checkIn) leaveScanCheckIn()
                         },
                         onRefresh = {
                             val profile = playerAccountBindingProfileId?.let { profileId ->
                                 playerProfiles.firstOrNull { it.id == profileId }
                             }
                             playerAccountBindingSession = null
-                            if (profile != null) requestPlayerAccountBinding(profile)
+                            if (profile != null) requestPlayerAccountBinding(profile, checkIn)
                         }
                     )
                 }
@@ -9822,13 +9965,14 @@ internal fun RegistrationApp() {
                         onDismiss = {
                             playerAccountBindingFailureDetail = null
                             playerAccountBindingProfileId = null
+                            if (scanCheckIn != null) leaveScanCheckIn()
                         },
                         onRetry = {
                             val profile = playerAccountBindingProfileId?.let { profileId ->
                                 playerProfiles.firstOrNull { it.id == profileId }
                             }
                             playerAccountBindingFailureDetail = null
-                            if (profile != null) requestPlayerAccountBinding(profile)
+                            if (profile != null) requestPlayerAccountBinding(profile, scanCheckIn != null)
                         }
                     )
                 }
@@ -9844,6 +9988,7 @@ internal fun RegistrationApp() {
                     val profile = playerProfiles.firstOrNull { it.id == profileId }
                     IncompleteCheckInProfileDialog(
                         profile = profile,
+                        checkInAction = OnlineCheckInCopy.actionLabel(checkInWay(profile)),
                         onDismiss = { incompleteCheckInProfileId = null },
                         onEditProfile = profile?.let {
                             {
@@ -19261,6 +19406,7 @@ private fun RegistrationActions(
     onEditPlayerProfile: () -> Unit,
     onTransfer: () -> Unit,
     onNoShow: () -> Unit,
+    checkInWay: OnlineCheckInWay = OnlineCheckInWay.ON_TERMINAL,
     onCheckIn: () -> Unit,
     onExit: () -> Unit
 ) {
@@ -19689,6 +19835,16 @@ private fun RegistrationActions(
                             .background(OnlineRegistrationStatusBackground)
                             .padding(horizontal = 13.dp, vertical = 10.dp)
                     )
+                    if (checkInWay == OnlineCheckInWay.ON_TERMINAL) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            OnlineCheckInCopy.ON_TERMINAL_NOTE,
+                            color = SecondaryText,
+                            fontSize = QueueTextSize.Caption,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                        )
+                    }
                     Spacer(Modifier.height(14.dp))
                     Row(
                         Modifier.fillMaxWidth().height(IntrinsicSize.Min),
@@ -19696,7 +19852,7 @@ private fun RegistrationActions(
                     ) {
                         MenuActionButton(
                             MenuAction(
-                                "已到场",
+                                OnlineCheckInCopy.actionLabel(checkInWay),
                                 if (!machineOperational) {
                                     stoppedActionReason
                                 } else if (registration.hasRestartedOnSiteCheckInWindow) {
@@ -19708,9 +19864,12 @@ private fun RegistrationActions(
                                 enabled = machineOperational,
                                 accented = true,
                                 accentColor = OnlineRegistrationStatusColor,
-                                accentBackgroundColor = OnlineRegistrationStatusBackground
+                                accentBackgroundColor = OnlineRegistrationStatusBackground,
+                                icon = OperationIcon.CHECK_IN
                             ),
-                            Modifier.weight(1f).fillMaxHeight()
+                            // Twice as wide as 退出排队: it is what the player came for
+                            // (maintainer, 2026-11-30).
+                            Modifier.weight(2f).fillMaxHeight()
                         )
                         MenuActionButton(
                             MenuAction(
@@ -20127,6 +20286,10 @@ private fun RoundEndConfirmation(
     /** The small lines the home screen shows on these tiles, such as 将越过“小王”. */
     nextGroupTileNotices: Map<Int, String> = emptyMap(),
     closingGracePeriod: Boolean,
+    /** Asked again after 立即为线上登记签到: the registration that has checked in. */
+    checkedInName: String? = null,
+    /** 立即为线上登记签到, while the next group would go past an unsigned online registration. */
+    onCheckInNow: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     onEndOnly: () -> Unit,
@@ -20195,10 +20358,18 @@ private fun RoundEndConfirmation(
                 Spacer(Modifier.height(8.dp))
                 CancelAction { confirmEndOnly = false }
         } else {
-                OperationDialogTitle("结束本轮游玩", OperationIcon.END_ROUND)
+                OperationDialogTitle(
+                    when {
+                        checkedInName == null -> "结束本轮游玩"
+                        nextGroup?.registrations?.any { it.displayId == checkedInName } == true ->
+                            "签到已完成，是否进入游玩位置？"
+                        else -> "签到已完成，是否结束本轮？"
+                    },
+                    OperationIcon.END_ROUND
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    when {
+                    checkedInName?.let { "“$it”已完成现场签到。" }.orEmpty() + when {
                         closingGracePeriod -> "闭店收尾期间，请确认如何结束当前玩家的排队登记。"
                         nextGroup == null ->
                             "本轮玩家的登记会回到队尾。当前没有可以进入游玩位置的登记，" +
@@ -20273,6 +20444,10 @@ private fun RoundEndConfirmation(
                         Modifier.fillMaxWidth(),
                         icon = OperationIcon.REMOVE_REGISTRATION
                     )
+                    if (onCheckInNow != null) {
+                        Spacer(Modifier.height(9.dp))
+                        OnlineCheckInButton(OnlineCheckInCopy.AT_ROUND_END, onCheckInNow, Modifier.fillMaxWidth())
+                    }
                 } else {
                     // Neither way of ending the round carries the icon: the same arrow on both would not
                     // tell them apart (maintainer, 2026-11-28: “几种不同的内容如果logo不能表达清楚他们的意思，
@@ -20282,6 +20457,11 @@ private fun RoundEndConfirmation(
                         onConfirm,
                         Modifier.fillMaxWidth()
                     )
+                    // In the second place, on a line of its own (maintainer, 2026-11-30).
+                    if (onCheckInNow != null) {
+                        Spacer(Modifier.height(9.dp))
+                        OnlineCheckInButton(OnlineCheckInCopy.AT_ROUND_END, onCheckInNow, Modifier.fillMaxWidth())
+                    }
                     Spacer(Modifier.height(9.dp))
                     // The longer label gets the wider share so that both stay on one line.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -20301,6 +20481,52 @@ private fun RoundEndConfirmation(
                 Spacer(Modifier.height(12.dp))
                 CancelAction(onDismiss)
         }
+    }
+}
+
+/** A secondary button in the teal of online registrations, as 扫码签到 of their menu. */
+@Composable
+private fun OnlineCheckInButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: OperationIcon? = OperationIcon.CHECK_IN
+) {
+    val shape = RoundedCornerShape(ControlRadius)
+    Box(
+        modifier.height(52.dp).clip(shape).background(OnlineRegistrationStatusBackground)
+            .border(1.dp, OnlineRegistrationStatusColor.copy(alpha = .4f), shape)
+            .clickable(onClick = onClick).padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        ButtonIconAndText(text, icon, OnlineRegistrationStatusColor, QueueTextSize.Control, singleLine = true)
+    }
+}
+
+/** 立即为线上登记签到 with more than one registration to choose from. */
+@Composable
+private fun RoundEndCheckInChoiceDialog(
+    registrations: List<Registration>,
+    onPick: (Registration) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalSurface(onDismiss, width = 500.dp) {
+        Text("选择要签到的线上登记", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(7.dp))
+        Text(
+            "下一轮会轮到 ${registrations.size} 份未签到的线上登记，请选择其中一份。签到后可以继续为其他登记签到。",
+            color = SecondaryText,
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        )
+        Spacer(Modifier.height(16.dp))
+        registrations.forEachIndexed { index, registration ->
+            if (index > 0) Spacer(Modifier.height(9.dp))
+            // A choice of names, not the operation: without the icon.
+            OnlineCheckInButton(registration.displayId, { onPick(registration) }, Modifier.fillMaxWidth(), icon = null)
+        }
+        Spacer(Modifier.height(12.dp))
+        CancelAction(onDismiss)
     }
 }
 
@@ -22413,13 +22639,15 @@ private fun MobileRegistrationFailureDialog(
 private fun PlayerAccountBindingDialog(
     session: PlayerAccountBindingSession,
     nowMillis: Long,
+    /** Opened by 扫码签到 of a registration whose profile has no account yet. */
+    checkIn: Boolean = false,
     onDismiss: () -> Unit,
     onRefresh: () -> Unit
 ) {
     val expired = nowMillis >= session.expiresAtMillis
     ModalSurface(onDismiss, width = 500.dp) {
         Text(
-            "绑定玩家账户",
+            if (checkIn) "签到前需要绑定玩家账户" else "绑定玩家账户",
             color = PrimaryText,
             fontSize = 22.sp,
             fontWeight = FontWeight.SemiBold
@@ -22428,6 +22656,8 @@ private fun PlayerAccountBindingDialog(
         Text(
             if (expired) {
                 "这张二维码已过期，请重新生成后再扫码。"
+            } else if (checkIn) {
+                "“${session.profileNickname}”还没有绑定玩家账户。请本人使用手机扫码绑定，绑定后自动完成签到。"
             } else {
                 "请让“${session.profileNickname}”本人使用手机扫码，并在网页中设置账户密码。"
             },
@@ -22473,16 +22703,18 @@ private fun PlayerAccountBindingDialog(
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "这次绑定只适用于当前玩家资料。网页不会凭 QQ、昵称或玩家编号直接绑定其他资料。重新生成二维码后，旧二维码不能再使用。",
-                color = SecondaryText,
-                fontSize = 12.sp,
-                lineHeight = 19.sp,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(PageBackground)
-                    .padding(horizontal = 13.dp, vertical = 11.dp)
-            )
+            if (!checkIn) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "这次绑定只适用于当前玩家资料。网页不会凭 QQ、昵称或玩家编号直接绑定其他资料。重新生成二维码后，旧二维码不能再使用。",
+                    color = SecondaryText,
+                    fontSize = 12.sp,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(PageBackground)
+                        .padding(horizontal = 13.dp, vertical = 11.dp)
+                )
+            }
             Spacer(Modifier.height(17.dp))
             SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
         } else {
@@ -22493,6 +22725,58 @@ private fun PlayerAccountBindingDialog(
         }
     }
 }
+
+/** 扫码签到 of a registration whose profile has an account: the home page's code (mockup scan-check-in, 2). */
+@Composable
+private fun ScanCheckInDialog(codes: OnSiteCodes, displayId: String, onDismiss: () -> Unit) {
+    ModalSurface(onDismiss, width = 500.dp) {
+        OperationDialogTitle(OnlineCheckInCopy.SCAN, OperationIcon.CHECK_IN)
+        Spacer(Modifier.height(7.dp))
+        Text(
+            "请“$displayId”本人使用手机扫描二维码，登录玩家账户后完成签到。",
+            color = SecondaryText,
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        )
+        Spacer(Modifier.height(16.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            QrCodeImage(
+                content = rememberOnSiteLink(codes, null),
+                contentDescription = "现场签到二维码",
+                size = 224.dp
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "二维码每分钟更换，请扫描终端上正在显示的二维码。",
+            color = TertiaryText,
+            fontSize = 11.sp,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(17.dp))
+        SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
+    }
+}
+
+/** Between two codes of 扫码签到: the binding's code is being made, or its check-in is on the way. */
+@Composable
+private fun ScanCheckInWaitingDialog(title: String, detail: String, onDismiss: () -> Unit) {
+    ModalSurface(onDismiss, width = 500.dp) {
+        Text(title, color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(7.dp))
+        Text(detail, color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp)
+        Spacer(Modifier.height(28.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(36.dp), color = SystemBlue, strokeWidth = 3.dp)
+        }
+        Spacer(Modifier.height(28.dp))
+        SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
+    }
+}
+
+/** How long the check-in of an account bound by 扫码签到 is waited for before the code is shown. */
+private const val SCAN_CHECK_IN_AFTER_BINDING_WAIT_MILLIS = 12_000L
 
 @Composable
 private fun PlayerAccountBindingFailureDialog(
@@ -22595,6 +22879,7 @@ private fun BotFriendQrDialog(qqNumber: String, onDismiss: () -> Unit) {
 @Composable
 private fun IncompleteCheckInProfileDialog(
     profile: PlayerProfile?,
+    checkInAction: String,
     onDismiss: () -> Unit,
     onEditProfile: (() -> Unit)?
 ) {
@@ -22610,7 +22895,7 @@ private fun IncompleteCheckInProfileDialog(
             if (profile == null) {
                 "这份线上登记关联的玩家资料暂时不可用，因此不能完成签到。请等待资料同步后重试，或联系管理员。"
             } else {
-                "“${profile.nickname}”还需要确认 QQ 显示范围和排队通知设置。补全资料期间，签到时限照常计算；超过时限仍未签到的登记会自动移除，轮到进入游玩位置时仍未签到也会轮空或移除。保存资料后，请再次点击这份登记并选择“已到场”完成签到。"
+                "“${profile.nickname}”还需要确认 QQ 显示范围和排队通知设置。补全资料期间，签到时限照常计算；超过时限仍未签到的登记会自动移除，轮到进入游玩位置时仍未签到也会轮空或移除。保存资料后，请再次点击这份登记并选择“$checkInAction”完成签到。"
             },
             color = SecondaryText,
             fontSize = 14.sp,

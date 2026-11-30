@@ -30,6 +30,11 @@ const ICONS = {
       'M15 3v4h4M9 12h6M9 16h4'
     ]
   },
+  // 签到: a person and a check.
+  'check-in': {
+    circles: [[9, 8, 3.4]],
+    paths: ['M2.8 20v-.8a5.2 5.2 0 0 1 5.2-5.2h2a5.2 5.2 0 0 1 5.2 5.2v.8M15.8 10.8l2.3 2.3 4.1-4.6']
+  },
   // 组成固定组合: two links of a chain.
   'form-pair': {
     paths: ['M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1']

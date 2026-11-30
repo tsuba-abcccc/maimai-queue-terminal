@@ -1,10 +1,11 @@
 <script setup>
-import { Bell, Camera, ChevronDown, ChevronRight, CircleCheck, LogIn, LogOut, Pencil, Save, ShieldCheck, UserRound, X } from '@lucide/vue'
+import { Bell, Camera, ChevronDown, ChevronRight, CircleCheck, Clock3, LogIn, LogOut, Pencil, Save, ShieldCheck, TriangleAlert, UserRound, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FriendPairFlow from './FriendPairFlow.vue'
 import OperationCircleButton from './OperationCircleButton.vue'
 import OperationCircleRow from './OperationCircleRow.vue'
 import OperationIcon from './OperationIcon.vue'
+import { followOnSiteCheckIn } from './onSiteCheckIn.js'
 import OperationTitle from './OperationTitle.vue'
 import PairedQueueTickBox from './PairedQueueTickBox.vue'
 import PostponeChoiceCards from './PostponeChoiceCards.vue'
@@ -122,6 +123,9 @@ const loginStep = ref('QQ')
 const lookupState = ref(null)
 const forgotPasswordVisible = ref(false)
 const bindingCompleted = ref(false)
+// The check-in of the online registration whose 扫码签到 on the terminal opened this binding:
+// null, or { kind: 'WAITING' | 'DONE' | 'FAILED' | 'PENDING', title, detail }.
+const bindingCheckIn = ref(null)
 const activeSection = ref('overview')
 const profileDraft = ref(null)
 const originalProfile = ref(null)
@@ -171,6 +175,7 @@ const queueNoticeText = computed(() => (
 
 const title = computed(() => {
   if (props.bindingToken && !bindingCompleted.value) return '绑定玩家账户'
+  if (bindingCheckIn.value) return '现场签到'
   return account.value ? '玩家账户' : '登录玩家账户'
 })
 
@@ -349,12 +354,33 @@ async function completeBinding() {
     password.value = ''
     passwordConfirmation.value = ''
     emit('bound')
+    if (response.check_in) followBindingCheckIn(response.check_in)
     await loadQueueState()
   } catch (bindingError) {
     error.value = bindingError.message
   } finally {
     submitting.value = false
   }
+}
+
+// The server has sent the check-in on, or says why it could not; the account is bound either way.
+async function followBindingCheckIn(checkIn) {
+  const commandId = checkIn.command?.command_id
+  if (!commandId) {
+    bindingCheckIn.value = { kind: 'FAILED', title: '签到没有完成', detail: checkIn.error || '' }
+    return
+  }
+  bindingCheckIn.value = { kind: 'WAITING' }
+  bindingCheckIn.value = await followOnSiteCheckIn(async () => {
+    const response = await fetch(`${QUEUE_COMMAND_STATUS_API_URL}/${encodeURIComponent(commandId)}`, {
+      cache: 'no-store',
+      credentials: 'include',
+      headers: { Accept: 'application/json' }
+    })
+    if (!response.ok) throw new Error('unreadable')
+    return response.json()
+  })
+  await loadQueueState()
 }
 
 async function logout() {
@@ -1026,6 +1052,7 @@ onBeforeUnmount(() => {
              titles (maintainer, 2026-11-28). -->
         <h2>
           <ShieldCheck v-if="bindingToken && !bindingCompleted" class="account-title-icon" :size="22" aria-hidden="true" />
+          <OperationIcon v-else-if="bindingCheckIn" name="check-in" class="account-title-icon" :size="22" />
           <UserRound v-else class="account-title-icon" :size="22" aria-hidden="true" />{{ title }}
         </h2>
         <button
@@ -1053,7 +1080,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p class="account-explanation">
-          请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 和密码登录。
+          请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 和密码登录。{{ binding?.check_in ? '绑定后自动完成现场签到。' : '' }}
         </p>
         <form v-if="binding" @submit.prevent="completeBinding">
           <label>
@@ -1073,6 +1100,26 @@ onBeforeUnmount(() => {
         </form>
         <p v-else-if="error" class="account-error account-error-block" role="alert">{{ error }}</p>
       </template>
+
+      <!-- The check-in that follows a binding opened by 扫码签到 on the terminal. -->
+      <section v-else-if="bindingCheckIn" class="account-check-in" :class="`is-${bindingCheckIn.kind.toLowerCase()}`" aria-live="polite">
+        <CircleCheck v-if="bindingCheckIn.kind === 'DONE'" :size="34" aria-hidden="true" />
+        <TriangleAlert v-else-if="bindingCheckIn.kind === 'FAILED'" :size="34" aria-hidden="true" />
+        <Clock3 v-else :size="34" aria-hidden="true" />
+        <template v-if="bindingCheckIn.kind === 'WAITING'">
+          <h3>正在等待现场终端确认</h3>
+          <p>玩家账户已绑定，正在完成现场签到。请保持页面打开。</p>
+        </template>
+        <template v-else-if="bindingCheckIn.kind === 'DONE'">
+          <h3>现场签到已完成</h3>
+          <p>玩家账户已绑定，这份线上登记已完成现场签到。</p>
+        </template>
+        <template v-else>
+          <h3>{{ bindingCheckIn.title }}</h3>
+          <p>玩家账户已绑定。{{ bindingCheckIn.detail }}<template v-if="bindingCheckIn.kind === 'FAILED'">请扫描现场终端首页的二维码完成签到。</template></p>
+        </template>
+        <button v-if="bindingCheckIn.kind !== 'WAITING'" class="account-primary" type="button" @click="requestClose">查看排队状态</button>
+      </section>
 
       <template v-else-if="account">
         <div class="account-success">
@@ -1645,6 +1692,13 @@ onBeforeUnmount(() => {
 .account-queue-summary strong { font-size: 12px; }
 .account-queue-summary span { margin-top: 3px; color: var(--queue-secondary, #6e6e73); font-size: 10px; }
 .account-queue-warning { margin: 11px 0 0; padding: 9px 10px; border-left: 3px solid #ff9500; color: var(--queue-secondary, #6e6e73); background: #fff7e9; font-size: 10px; line-height: 1.55; }
+.account-check-in { display: grid; margin-top: 22px; justify-items: center; gap: 8px; text-align: center; }
+.account-check-in > svg { color: var(--queue-blue); }
+.account-check-in.is-done > svg { color: var(--queue-green); }
+.account-check-in.is-failed > svg { color: var(--queue-red); }
+.account-check-in h3 { margin: 4px 0 0; font-size: 18px; font-weight: 650; }
+.account-check-in p { margin: 0; color: var(--queue-secondary); font-size: 13px; line-height: 1.6; }
+.account-check-in .account-primary { width: 100%; margin-top: 14px; }
 .account-queue-warning strong { color: var(--queue-text); font-weight: 640; }
 .account-confirm-actions button { min-height: 42px; padding: 0 9px; border: 0; border-radius: 7px; color: var(--queue-text); background: var(--queue-soft); cursor: pointer; font-size: 10px; font-weight: 620; }
 .account-confirm-actions button:disabled { color: var(--queue-tertiary, #8e8e93); cursor: default; }

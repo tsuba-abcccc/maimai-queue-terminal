@@ -334,9 +334,11 @@ internal interface QueueCommandClient {
      * or cannot be reached; the join flow then falls back to the server's mobile sessions.
      */
     suspend fun fetchOnSiteCodes(expectedVenueId: String?): OnSiteCodes? = null
+    /** [checkIn]: opened from 扫码签到, so that completing it also checks the registration in. */
     suspend fun createPlayerAccountBindingSession(
         expectedVenueId: String?,
-        profileId: String
+        profileId: String,
+        checkIn: Boolean = false
     ): PlayerAccountBindingSession?
     suspend fun complete(
         expectedVenueId: String?,
@@ -1046,13 +1048,15 @@ internal class HttpQueueCommandClient(
 
     override suspend fun createPlayerAccountBindingSession(
         expectedVenueId: String?,
-        profileId: String
+        profileId: String,
+        checkIn: Boolean
     ): PlayerAccountBindingSession? = withContext(Dispatchers.IO) {
         runCatching {
             val requestConfiguration = configuration
             withSchemaFallback(requestConfiguration, expectedVenueId) { schemaVersion ->
                 val body = JSONObject().apply {
                     put("profile_id", profileId)
+                    if (checkIn) put("check_in", true)
                 }.toString().toByteArray(Charsets.UTF_8)
                 val connection = openConnection(
                     terminalEndpoint(requestConfiguration, "/queue-terminal/player-bindings"),
@@ -2651,6 +2655,8 @@ internal fun buildPublicQueueSnapshot(
         JSONObject()
             .put("minutes", ONLINE_REGISTRATION_CHECK_IN_MINUTES)
             .put("skipped_turns", ONLINE_REGISTRATION_UNSIGNED_SKIPPED_TURNS)
+            // Checked in by scanning; 已到场 is left only while the server cannot be reached.
+            .put("scan", true)
     )
     put("onebot_sync_enabled", displaySettings.oneBotSyncEnabled)
     put("management_policy_supported", displaySettings.managementPolicySupported)

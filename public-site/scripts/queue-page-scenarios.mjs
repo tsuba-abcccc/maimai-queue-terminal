@@ -218,7 +218,7 @@ export const snapshots = {
   busy: snapshot({
     machine_groups: [{ id: GROUP_ONE, name: '前厅' }, { id: GROUP_TWO, name: '里间' }],
     default_machine_group_id: GROUP_ONE,
-    online_check_in: { minutes: 45, skipped_turns: 1 },
+    online_check_in: { minutes: 45, skipped_turns: 1, scan: true },
     machines: { A: busyA, B: busyB, C: stoppedC, D: emptyD }
   }),
   // Previews that do not add up: B keeps its own order.

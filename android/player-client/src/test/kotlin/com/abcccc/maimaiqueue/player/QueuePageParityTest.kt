@@ -453,7 +453,7 @@ class QueuePageParityTest {
         "queueId" to fields.queueId,
         "machineConfigurationRevision" to fields.machineConfigurationRevision,
         "registrationOpen" to fields.registrationOpen,
-        "onlineCheckIn" to json("minutes" to fields.onlineCheckIn.minutes, "skippedTurns" to fields.onlineCheckIn.skippedTurns),
+        "onlineCheckIn" to json("minutes" to fields.onlineCheckIn.minutes, "skippedTurns" to fields.onlineCheckIn.skippedTurns, "scan" to fields.onlineCheckIn.scan),
         "businessHours" to businessHoursJson(fields.businessHours),
         "terminalReportsOffline" to fields.terminalReportsOffline,
         "venue" to fields.venue?.let { json("name" to it.name, "code" to it.code) },

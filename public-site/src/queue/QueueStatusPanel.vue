@@ -101,7 +101,8 @@ import {
   onlineCheckInStateText,
   onlineCheckInTurnNotice,
   ONLINE_CHECK_IN_BEFORE_1_1_0,
-  ONLINE_CHECK_IN_HOW,
+  onlineCheckInForOtherText,
+  onlineCheckInHow,
   postponeChoiceCards,
   postponeChooserHeading,
   postponeConfirmation,
@@ -2005,6 +2006,7 @@ function detailCheckInLimitParts(detail) {
   return onlineCheckInLimitParts({
     restarted: hasRestartedOnlineCheckInWindow(detail.registration),
     tellsHowToCheckIn: isMarkedRegistration(detail.registration),
+    signedIn: accountSessionActive.value,
     rule: onlineCheckIn.value,
     skippedTurns: detail.registration.temporaryAwaySkippedTurns
   })
@@ -3692,7 +3694,7 @@ onBeforeUnmount(() => {
                 <TriangleAlert :size="18" aria-hidden="true" />
                 <p>
                   <strong>为他人创建线上登记</strong>
-                  <span>请先取得本人同意。登记创建后，必须由本人到现场完成签到；创建者不能代替签到，也不能代替他人操作登记。</span>
+                  <span>{{ onlineCheckInForOtherText(onlineCheckIn) }}</span>
                 </p>
               </div>
               <label class="queue-online-field">
@@ -3835,7 +3837,7 @@ onBeforeUnmount(() => {
                 <TriangleAlert :size="18" aria-hidden="true" />
                 <p>
                   <strong>{{ onlineCheckInNoticeTitle(onlineCheckIn) }}</strong>
-                  <span>创建后，这份登记会显示为“线上登记·待签到”。{{ ONLINE_CHECK_IN_HOW }}{{ onlineCheckInExpiryText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</b>完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
+                  <span>创建后，这份登记会显示为“线上登记·待签到”。{{ onlineCheckInHow(onlineCheckIn, onlineJoinAudience === 'SELF') }}{{ onlineCheckInExpiryText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</b>完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
                   <span v-if="!onlineJoinProfile.setupComplete">这份玩家资料尚未补全排队通知设置和 QQ 显示范围。线上登记可以先创建；到场后须先在终端补全资料，才能签到。</span>
                 </p>
               </div>
@@ -3921,7 +3923,7 @@ onBeforeUnmount(() => {
                 <TriangleAlert :size="18" aria-hidden="true" />
                 <p>
                   <strong>{{ onlineCheckInNoticeTitle(onlineCheckIn) }}</strong>
-                  <span>{{ ONLINE_CHECK_IN_HOW }}{{ onlineCheckInExpiryText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</b>完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
+                  <span>{{ onlineCheckInHow(onlineCheckIn, onlineJoinAudience === 'SELF') }}{{ onlineCheckInExpiryText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</b>完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
                   <span v-if="!onlineJoinProfile?.setupComplete">到场后须先在终端补全玩家资料，才能签到。</span>
                 </p>
               </div>

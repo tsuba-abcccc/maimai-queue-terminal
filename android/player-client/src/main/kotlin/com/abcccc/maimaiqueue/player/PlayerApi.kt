@@ -135,7 +135,17 @@ data class AccountStatus(
 }
 
 /** What the terminal shows when it opens 绑定玩家账户 for a profile. */
-data class AccountBinding(val nickname: String, val publicPlayerId: String?, val qqNumber: String?, val venue: Venue)
+data class AccountBinding(
+    val nickname: String,
+    val publicPlayerId: String?,
+    val qqNumber: String?,
+    val venue: Venue,
+    /** Opened by 扫码签到 of an online registration: completing it also checks that registration in. */
+    val checkIn: Boolean = false
+)
+
+/** A binding done: the app's session and, from 扫码签到, the check-in that was sent on. */
+data class CompletedBinding(val session: PlayerSession, val checkInCommandId: String?, val checkInError: String?)
 
 /** The answer of the sign-in's first step. */
 data class LoginLookup(val bound: Boolean, val state: String?)
@@ -305,18 +315,25 @@ class PlayerApi(
             nickname = profile.string("nickname").orEmpty(),
             publicPlayerId = profile.string("public_player_id"),
             qqNumber = profile.string("qq_number"),
-            venue = Venue.fromJson(payload.obj("venue"))
+            venue = Venue.fromJson(payload.obj("venue")),
+            checkIn = payload.flag("check_in")
         )
     }
 
     /** Sets the password of the account being bound and signs the app in. */
-    fun completeBinding(bindingToken: String, password: String): PlayerSession = session(
-        requestJson(
+    fun completeBinding(bindingToken: String, password: String): CompletedBinding {
+        val payload = requestJson(
             "POST",
             "/player-account/bindings/${encode(bindingToken)}/complete",
             JSONObject().put("password", password).put("client", MOBILE_CLIENT)
         )
-    )
+        val checkIn = payload.obj("check_in")
+        return CompletedBinding(
+            session = session(payload),
+            checkInCommandId = checkIn?.obj("command")?.string("command_id"),
+            checkInError = checkIn?.string("error")
+        )
+    }
 
     /** The session of a 创建玩家账户 code of the terminal (MobileProfileCreationFlow.vue). */
     fun readProfileCreation(token: String): ProfileCreationSession {

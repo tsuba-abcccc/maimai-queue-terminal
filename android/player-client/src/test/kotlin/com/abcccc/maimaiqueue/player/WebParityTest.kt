@@ -155,13 +155,14 @@ class WebParityTest {
         "actions.onlineCheckInLimitText" ->
             OnlineCheckInCopy.limitText(
                 a.getBoolean("restarted"), a.getBoolean("tellsHowToCheckIn"),
-                OnlineCheckInRule.fromJson(a.obj("rule")), a.getInt("skippedTurns")
+                OnlineCheckInRule.fromJson(a.obj("rule")), a.getInt("skippedTurns"), a.getBoolean("signedIn")
             )
         "actions.onlineCheckInTexts" -> OnlineCheckInRule.fromJson(a.obj("rule")).let { rule ->
             JSONArray(
                 listOf(
                     OnlineCheckInCopy.noticeTitle(rule), OnlineCheckInCopy.expiryText(rule), OnlineCheckInCopy.existingText(rule),
-                    OnlineCheckInCopy.HOW, OnlineCheckInCopy.stateText(0), OnlineCheckInCopy.stateText(1)
+                    OnlineCheckInCopy.how(rule), OnlineCheckInCopy.how(rule, signedIn = false), OnlineCheckInCopy.forOther(rule),
+                    OnlineCheckInCopy.stateText(0), OnlineCheckInCopy.stateText(1)
                 )
             )
         }

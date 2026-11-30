@@ -34,6 +34,17 @@ object OnlineCheckInCopy {
             "线上登记·待签到"
         }
 
+    /** In 结束本轮, while the next group would go past a registration that has not checked in. */
+    const val AT_ROUND_END = "立即为线上登记签到"
+
+    const val SCAN = "扫码签到"
+    const val ON_TERMINAL = "已到场"
+
+    /** Under the time limit while the phone cannot check in. */
+    const val ON_TERMINAL_NOTE = "当前不能扫码签到。本人到场后，请点击“已到场”。"
+
+    internal fun actionLabel(way: OnlineCheckInWay): String = if (way == OnlineCheckInWay.ON_TERMINAL) ON_TERMINAL else SCAN
+
     /** The outcome of a turn that was skipped because the registration had not checked in. */
     fun skippedOutcome(names: String): String =
         "${names}尚未完成现场签到，本次已轮空并移至队尾；再次轮到时仍未签到，登记将自动移除。"

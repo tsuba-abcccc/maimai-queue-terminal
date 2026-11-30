@@ -168,6 +168,17 @@ enum class OperationIcon(val paths: List<OperationIconPath>, val red: Boolean = 
         red = true
     ),
 
+    /**
+     * 签到 (扫码签到, 已到场, 立即为线上登记签到): a person and a check, the opposite of 未到场. The
+     * candidates are in docs/mockups/check-in-icon-mockup.html (maintainer, 2026-11-30).
+     */
+    CHECK_IN(
+        listOf(
+            OperationIconPath(circlePath(9f, 8f, 3.4f)),
+            OperationIconPath("M2.8 20 v-0.8 a5.2 5.2 0 0 1 5.2 -5.2 h2 a5.2 5.2 0 0 1 5.2 5.2 v0.8 M15.8 10.8 l2.3 2.3 l4.1 -4.6")
+        )
+    ),
+
     /** 推进至此位置: skip to the next. */
     ADVANCE_TO_POSITION(
         listOf(

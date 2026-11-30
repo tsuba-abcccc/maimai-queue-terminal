@@ -785,24 +785,24 @@ class QueueStatusApiTest(unittest.TestCase):
         bearer = self.mobile_bearer_for_bound_profile()
         app_client = self.app.test_client()
         before = app_client.get("/api/player-account/status", headers=bearer).get_json()
-        self.assertEqual({"minutes": 30, "skipped_turns": 0}, before["registrations"][0]["online_check_in"])
+        self.assertEqual({"minutes": 30, "skipped_turns": 0, "scan": False}, before["registrations"][0]["online_check_in"])
         self.assertEqual(
-            {"minutes": 30, "skipped_turns": 0},
+            {"minutes": 30, "skipped_turns": 0, "scan": False},
             self.client.get("/api/queue-status").get_json()["online_check_in"],
         )
 
         newer = self.remote_ready_snapshot(revision=5, with_registration=True, pending_check_in=True)
-        newer["online_check_in"] = {"minutes": 45, "skipped_turns": 1}
+        newer["online_check_in"] = {"minutes": 45, "skipped_turns": 1, "scan": True}
         registration = newer["machines"]["A"]["waiting_positions"][0]["registrations"][0]
         # It has skipped its first turn and still waits for its check-in.
         registration["temporary_away_skipped_turns"] = 1
         self.publish(newer)
         after = app_client.get("/api/player-account/status", headers=bearer).get_json()
-        self.assertEqual({"minutes": 45, "skipped_turns": 1}, after["registrations"][0]["online_check_in"])
+        self.assertEqual({"minutes": 45, "skipped_turns": 1, "scan": True}, after["registrations"][0]["online_check_in"])
         self.assertEqual(1, after["registrations"][0]["temporary_away_skipped_turns"])
         self.assertTrue(after["registrations"][0]["online_registration_pending_check_in"])
         page = self.client.get("/api/queue-status").get_json()
-        self.assertEqual({"minutes": 45, "skipped_turns": 1}, page["online_check_in"])
+        self.assertEqual({"minutes": 45, "skipped_turns": 1, "scan": True}, page["online_check_in"])
 
     def test_a_check_in_rule_that_makes_no_sense_is_refused(self):
         for rule in ([], {"minutes": 0, "skipped_turns": 1}, {"minutes": 45}, {"minutes": 45, "skipped_turns": 9}):
@@ -1048,6 +1048,66 @@ class QueueStatusApiTest(unittest.TestCase):
         )
         self.assertEqual(409, answer.status_code)
         self.assertEqual("TERMINAL_OUTDATED", answer.get_json()["code"])
+
+    def bind_from_the_check_in(self, check_in=True, client="MOBILE"):
+        binding = self.client.post(
+            "/api/queue-terminal/player-bindings",
+            json={"profile_id": self.profile_id, "check_in": check_in},
+            headers=self.headers,
+        )
+        self.assertEqual(201, binding.status_code, binding.get_json())
+        token = binding.get_json()["binding_token"]
+        read = self.app.test_client().get(f"/api/player-account/bindings/{token}").get_json()
+        self.assertIs(check_in, read["check_in"])
+        phone = self.app.test_client()
+        bound = phone.post(
+            f"/api/player-account/bindings/{token}/complete",
+            json={"password": "app-password", "client": client},
+        )
+        self.assertEqual(201, bound.status_code, bound.get_json())
+        return phone, bound.get_json()
+
+    def test_binding_from_the_check_in_also_checks_the_registration_in(self):
+        for client in ("MOBILE", "WEB"):
+            with self.subTest(client):
+                snapshot = self.remote_ready_snapshot(with_registration=True, pending_check_in=True)
+                snapshot["on_site_code_supported"] = True
+                self.publish(snapshot)
+                phone, bound = self.bind_from_the_check_in(client=client)
+                self.assertEqual("CHECK_IN", bound["check_in"]["kind"])
+                payload = self.pending_command_payloads()[-1]
+                self.assertEqual("CHECK_IN", payload["operation"])
+                self.assertEqual("a" * 24, payload["registration_id"])
+                self.assertTrue(payload["on_site"])
+                self.assertEqual("MOBILE" if client == "MOBILE" else None, payload.get("operation_client"))
+                # The player who was bound reads the result, and nobody else.
+                command_id = bound["check_in"]["command"]["command_id"]
+                headers = (
+                    {"Authorization": f"Bearer {bound['session_token']}"} if client == "MOBILE" else {}
+                )
+                self.assertEqual(
+                    200, phone.get(f"/api/queue-online/commands/{command_id}", headers=headers).status_code
+                )
+                self.assertEqual(404, self.client.get(f"/api/queue-online/commands/{command_id}").status_code)
+            self.tearDown()
+            self.setUp()
+
+    def test_a_binding_opened_elsewhere_checks_nothing_in(self):
+        snapshot = self.remote_ready_snapshot(with_registration=True, pending_check_in=True)
+        snapshot["on_site_code_supported"] = True
+        self.publish(snapshot)
+        _, bound = self.bind_from_the_check_in(check_in=False)
+        self.assertNotIn("check_in", bound)
+        self.assertEqual([], self.pending_command_payloads())
+
+    def test_a_binding_from_the_check_in_is_done_even_when_there_is_nothing_to_check_in(self):
+        snapshot = self.remote_ready_snapshot(with_registration=True, pending_check_in=False)
+        snapshot["on_site_code_supported"] = True
+        self.publish(snapshot)
+        _, bound = self.bind_from_the_check_in()
+        self.assertTrue(bound["ok"])
+        self.assertNotIn("check_in", bound)
+        self.assertEqual([], self.pending_command_payloads())
 
     def test_a_signed_in_player_without_a_registration_to_check_in_gets_a_session(self):
         self.publish(self.remote_ready_snapshot())

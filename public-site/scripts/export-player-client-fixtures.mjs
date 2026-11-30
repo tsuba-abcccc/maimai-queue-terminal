@@ -385,19 +385,22 @@ for (const turns of [0, 1, 2, 3, 4]) {
 }
 for (const restarted of [false, true]) {
   for (const tellsHowToCheckIn of [false, true]) {
-    for (const rule of [null, { minutes: 45, skippedTurns: 1 }]) {
+    for (const rule of [null, { minutes: 45, skippedTurns: 1, scan: true }, { minutes: 45, skippedTurns: 1 }]) {
       for (const skippedTurns of rule ? [0, 1] : [0]) {
-        add('actions.onlineCheckInLimitText', { restarted, tellsHowToCheckIn, rule, skippedTurns },
-          actions.onlineCheckInLimitText({ restarted, tellsHowToCheckIn, rule: actions.normalizeOnlineCheckIn(rule), skippedTurns }))
+        for (const signedIn of [true, false]) {
+          add('actions.onlineCheckInLimitText', { restarted, tellsHowToCheckIn, rule, skippedTurns, signedIn },
+            actions.onlineCheckInLimitText({ restarted, tellsHowToCheckIn, signedIn, rule: actions.normalizeOnlineCheckIn(rule), skippedTurns }))
+        }
       }
     }
   }
 }
-for (const source of [null, { minutes: 45, skipped_turns: 1 }, { minutes: 0, skipped_turns: 1 }, { minutes: 45 }]) {
+for (const source of [null, { minutes: 45, skipped_turns: 1, scan: true }, { minutes: 45, skipped_turns: 1 }, { minutes: 0, skipped_turns: 1 }, { minutes: 45 }]) {
   const rule = actions.normalizeOnlineCheckIn(source)
   add('actions.onlineCheckInTexts', { rule: source }, [
     actions.onlineCheckInNoticeTitle(rule), actions.onlineCheckInExpiryText(rule), actions.onlineCheckInExistingText(rule),
-    actions.ONLINE_CHECK_IN_HOW, actions.onlineCheckInStateText(0), actions.onlineCheckInStateText(1)
+    actions.onlineCheckInHow(rule), actions.onlineCheckInHow(rule, false), actions.onlineCheckInForOtherText(rule),
+    actions.onlineCheckInStateText(0), actions.onlineCheckInStateText(1)
   ])
 }
 for (const [operation, mode] of Object.entries(actions.QUEUE_ACTION_MODE_BY_OPERATION)) {

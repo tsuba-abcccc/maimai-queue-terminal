@@ -438,6 +438,7 @@ REQUIRED_DATABASE_COLUMNS = {
         "expires_at",
         "consumed_at",
         "invalidated_at",
+        "check_in",
     },
     "player_profile_creation_session": {
         "session_id",
@@ -1278,10 +1279,19 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
                 created_at INTEGER NOT NULL,
                 expires_at INTEGER NOT NULL,
                 consumed_at INTEGER,
-                invalidated_at INTEGER
+                invalidated_at INTEGER,
+                check_in INTEGER NOT NULL DEFAULT 0
             )
             """
         )
+        player_binding_session_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(player_binding_session)")
+        }
+        if "check_in" not in player_binding_session_columns:
+            connection.execute(
+                "ALTER TABLE player_binding_session "
+                "ADD COLUMN check_in INTEGER NOT NULL DEFAULT 0"
+            )
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS player_binding_session_profile
@@ -2576,6 +2586,11 @@ def create_player_binding_session():
     profile_id = parse_uuid_text(source.get("profile_id"))
     if profile_id is None:
         return jsonify({"ok": False, "error": "玩家资料编号无效。"}), 400
+    # The terminal opened the binding from 扫码签到 of an online registration without an account:
+    # completing it also checks that registration in (maintainer, 2026-11-30: “绑定后自动完成本次签到”).
+    check_in = source.get("check_in", False)
+    if type(check_in) is not bool:
+        return jsonify({"ok": False, "error": "check_in 必须是布尔值。"}), 400
     site_url = current_app.config["PLAYER_ACCOUNT_SITE_URL"] or current_app.config[
         "PUBLIC_SITE_URL"
     ]
@@ -2693,8 +2708,8 @@ def create_player_binding_session():
             INSERT INTO player_binding_session
                 (binding_id, profile_scope_id, profile_id, token_hash,
                  created_by_terminal, created_at, expires_at, consumed_at,
-                 invalidated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                 invalidated_at, check_in)
+            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
             """,
             (
                 binding_id,
@@ -2704,6 +2719,7 @@ def create_player_binding_session():
                 device_id,
                 now,
                 expires_at,
+                int(check_in),
             ),
         )
         connection.commit()
@@ -2804,6 +2820,8 @@ def read_player_binding_session(binding_token: str):
         {
             "binding_id": binding["binding_id"],
             "expires_at": binding["expires_at"] * 1000,
+            # Completing it also checks the player's online registration in.
+            "check_in": bool(binding["check_in"]),
             "profile": {
                 "profile_id": binding["profile_id"],
                 "public_player_id": binding["public_player_id"],
@@ -2911,16 +2929,77 @@ def complete_player_binding_session(binding_token: str):
         clear_player_auth_failures(
             connection, action="binding", subject_hash=subject_hash
         )
+        check_in = (
+            check_in_after_binding(connection, binding, client, now)
+            if binding["check_in"]
+            else None
+        )
         connection.commit()
         session_account = current_player_account_session_for_id(connection, account_id)
     return player_session_response(
-        {"ok": True, "account": serialize_player_account(session_account)},
+        {
+            "ok": True,
+            "account": serialize_player_account(session_account),
+            **({"check_in": check_in} if check_in is not None else {}),
+        },
         client=client,
         session_token=session_token,
         csrf_token=csrf_token,
         ttl_seconds=ttl_seconds,
         now=now,
     ), 201
+
+
+def check_in_after_binding(
+    connection: sqlite3.Connection, binding: sqlite3.Row, client: str, now: int
+) -> dict[str, Any] | None:
+    """The check-in of the online registration whose 扫码签到 opened this binding: the code of the
+    binding stood on the terminal, so whoever completes it stands in front of it. None when the
+    registration no longer waits for a check-in; the binding itself is done either way."""
+    snapshot_row = connection.execute(
+        "SELECT queue_id, device_id, payload, received_at FROM queue_snapshot WHERE id = 1"
+    ).fetchone()
+    if snapshot_row is None:
+        return None
+    snapshot = json.loads(snapshot_row["payload"])
+    queue_storage_id, profile_scope_id = snapshot_storage_context(snapshot_row, snapshot)
+    if binding["profile_scope_id"] != profile_scope_id:
+        return None
+    pending = waiting_for_check_in(
+        connection, queue_storage_id, snapshot, binding["profile_id"]
+    )
+    if pending is None:
+        return None
+    if not snapshot_is_online(snapshot_row):
+        return {"error": "现场终端暂时离线，请稍后重试。"}
+    payload, _ = create_on_site_check_in_command(
+        connection,
+        str(uuid4()),
+        snapshot_row,
+        snapshot,
+        pending,
+        binding["profile_id"],
+        client,
+        now,
+    )
+    return payload
+
+
+def waiting_for_check_in(
+    connection: sqlite3.Connection,
+    queue_storage_id: str,
+    snapshot: dict[str, Any],
+    profile_id: str,
+) -> dict[str, Any] | None:
+    """The online registration of the profile that waits in line and for its check-in."""
+    for context in find_profile_registration_contexts(
+        connection, queue_storage_id, snapshot, profile_id
+    ):
+        if context["position"] == "WAITING" and context["registration"].get(
+            "online_registration_pending_check_in", False
+        ):
+            return context
+    return None
 
 
 def cleanup_player_profile_creation_sessions(
@@ -10916,31 +10995,26 @@ def open_on_site_code():
                 snapshot_row, snapshot
             )
             if account["profile_scope_id"] == profile_scope_id:
-                pending = [
-                    context
-                    for context in find_profile_registration_contexts(
-                        connection, queue_storage_id, snapshot, account["profile_id"]
-                    )
-                    if context["position"] == "WAITING"
-                    and context["registration"].get("online_registration_pending_check_in", False)
-                ]
-                if pending:
+                pending = waiting_for_check_in(
+                    connection, queue_storage_id, snapshot, account["profile_id"]
+                )
+                if pending is not None:
                     csrf_error = require_player_account_csrf(session_row)
                     if csrf_error is not None:
                         connection.commit()
                         return csrf_error
-                    result = create_on_site_check_in_command(
+                    payload, status_code = create_on_site_check_in_command(
                         connection,
                         request_id,
                         snapshot_row,
                         snapshot,
-                        pending[0],
-                        account,
-                        session_row,
+                        pending,
+                        account["profile_id"],
+                        session_row["client"],
                         now,
                     )
                     connection.commit()
-                    return result
+                    return jsonify(payload), status_code
 
         refusal = mobile_join_refusal(snapshot)
         if refusal is not None:
@@ -11003,16 +11077,18 @@ def create_on_site_check_in_command(
     snapshot_row: sqlite3.Row,
     snapshot: dict[str, Any],
     context: dict[str, Any],
-    account: sqlite3.Row,
-    session_row: sqlite3.Row,
+    profile_id: str,
+    client: str,
     now: float,
-):
-    """The check-in of the signed-in player's own online registration (T2): carried out by the
-    terminal as 已到场, because the code proves that the player stands in front of it."""
+) -> tuple[dict[str, Any], int]:
+    """The check-in of the player's own online registration (T2): carried out by the terminal as
+    已到场, because the code proves that the player stands in front of it."""
     if not snapshot.get("on_site_code_supported", False):
-        return jsonify(
-            {"ok": False, "code": "TERMINAL_OUTDATED", "error": "现场终端版本过旧，请在终端上点击“已到场”。"}
-        ), 409
+        return {
+            "ok": False,
+            "code": "TERMINAL_OUTDATED",
+            "error": "现场终端版本过旧，请在终端上点击“已到场”。",
+        }, 409
     registration = context["registration"]
     registration_id = registration["registration_id"]
     machine_id = context["machine_id"]
@@ -11020,10 +11096,10 @@ def create_on_site_check_in_command(
     queue_storage_id, profile_scope_id = snapshot_storage_context(snapshot_row, snapshot)
     profile = connection.execute(
         "SELECT * FROM player_profile WHERE device_id = ? AND profile_id = ?",
-        (profile_scope_id, account["profile_id"]),
+        (profile_scope_id, profile_id),
     ).fetchone()
     if profile is None or not profile["qq_number"]:
-        return jsonify({"ok": False, "error": "玩家资料尚未完成 QQ 关联。"}), 409
+        return {"ok": False, "error": "玩家资料尚未完成 QQ 关联。"}, 409
     pending = connection.execute(
         """
         SELECT 1 FROM terminal_command
@@ -11035,13 +11111,11 @@ def create_on_site_check_in_command(
         (snapshot_row["device_id"], QUEUE_OPERATION_COMMAND, registration_id, profile["profile_id"]),
     ).fetchone()
     if pending is not None:
-        return jsonify(
-            {
-                "ok": False,
-                "code": "PLAYER_OPERATION_PENDING",
-                "error": "这份登记已有一项操作正在等待终端处理。",
-            }
-        ), 409
+        return {
+            "ok": False,
+            "code": "PLAYER_OPERATION_PENDING",
+            "error": "这份登记已有一项操作正在等待终端处理。",
+        }, 409
     payload = {
         "_queue_storage_id": queue_storage_id,
         "queue_id": snapshot_row["queue_id"],
@@ -11065,7 +11139,7 @@ def create_on_site_check_in_command(
         # Only this player reads the result (read_website_command).
         "_request": {"actor_profile_id": profile["profile_id"], "operation": "CHECK_IN", "on_site": True},
     }
-    if session_row["client"] == PLAYER_SESSION_CLIENT_MOBILE:
+    if client == PLAYER_SESSION_CLIENT_MOBILE:
         payload["operation_client"] = "MOBILE"
     connection.execute(
         """
@@ -11084,14 +11158,12 @@ def create_on_site_check_in_command(
     command = connection.execute(
         "SELECT * FROM terminal_command WHERE command_id = ?", (command_id,)
     ).fetchone()
-    return jsonify(
-        {
-            "kind": "CHECK_IN",
-            "registration_id": registration_id,
-            "machine_id": machine_id,
-            "command": serialize_command(command),
-        }
-    ), 202
+    return {
+        "kind": "CHECK_IN",
+        "registration_id": registration_id,
+        "machine_id": machine_id,
+        "command": serialize_command(command),
+    }, 202
 
 
 def serialize_mobile_session(row: sqlite3.Row) -> dict[str, Any]:
@@ -14434,12 +14506,13 @@ def normalize_venue_business_hours(source: Any) -> dict[str, Any]:
 
 # Terminals before 1.1.0 remove an online registration that has not checked in after 30 minutes
 # or at its first turn; they do not say so in their snapshots.
-ONLINE_CHECK_IN_BEFORE_1_1_0 = {"minutes": 30, "skipped_turns": 0}
+ONLINE_CHECK_IN_BEFORE_1_1_0 = {"minutes": 30, "skipped_turns": 0, "scan": False}
 
 
 def normalize_online_check_in(source: Any) -> dict[str, int]:
-    """How long an online registration may wait for its check-in, and how many turns it may miss
-    before it is removed, as the terminal carries it out."""
+    """How long an online registration may wait for its check-in, how many turns it may miss
+    before it is removed, and whether the player checks in by scanning only, as the terminal
+    carries it out."""
     if source is None:
         return dict(ONLINE_CHECK_IN_BEFORE_1_1_0)
     if not isinstance(source, dict):
@@ -14447,6 +14520,7 @@ def normalize_online_check_in(source: Any) -> dict[str, int]:
     return {
         "minutes": read_integer(source, "minutes", minimum=1, maximum=24 * 60),
         "skipped_turns": read_integer(source, "skipped_turns", minimum=0, maximum=3),
+        "scan": read_optional_flag(source, "scan"),
     }
 
 

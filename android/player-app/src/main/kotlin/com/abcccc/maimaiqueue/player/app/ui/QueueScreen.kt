@@ -320,7 +320,7 @@ private fun MyQueueCard(
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().height(44.dp)
                     .clip(RoundedCornerShape(12.dp)).background(SystemBlue).clickable(onClick = onScanCheckIn),
                 contentAlignment = Alignment.Center
-            ) { Text("扫码签到", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            ) { com.abcccc.maimaiqueue.ButtonIconAndText("扫码签到", OperationIcon.CHECK_IN, Color.White, 15.sp) }
             val why = ownActionUnavailableReason(view, QueueActionMode.LEAVE)
             Box(
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).fillMaxWidth().height(44.dp)

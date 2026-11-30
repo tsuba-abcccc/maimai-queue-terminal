@@ -59,7 +59,8 @@ fun BindingScreen(state: BindingState, signedInNickname: String?, onBack: () -> 
     val binding = state.binding
     FullPage(
         title = "绑定玩家账户",
-        subtitle = "请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 和密码登录。",
+        subtitle = "请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 和密码登录。" +
+            if (binding.checkIn) "绑定后自动完成现场签到。" else "",
         onBack = onBack,
         bottom = {
             BarButton(

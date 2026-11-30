@@ -109,7 +109,7 @@ class RemindersTest {
     /** Maintainer, 2026-11-30: 45 minutes, the first turn is skipped, the second removes. */
     @Test
     fun theTerminalsOwnCheckInRuleIsFollowed() {
-        val rule = JSONObject().put("minutes", 45).put("skipped_turns", 1)
+        val rule = JSONObject().put("minutes", 45).put("skipped_turns", 1).put("scan", true)
         fun pending(minutesAgo: Int, fields: JSONObject.() -> Unit = {}) = registration {
             put("online_registration_pending_check_in", true)
             put("online_check_in_started_at", now - minutesAgo * 60_000)
@@ -120,7 +120,7 @@ class RemindersTest {
         assertTrue(decide(started, listOf(pending(34))).first.isEmpty())
         val late = decide(started, listOf(pending(36))).first.single()
         assertEquals("线上登记·请在 18:51 前签到", late.title)
-        assertTrue(late.text.startsWith("轮到进入游玩位置时仍未签到，这份登记将轮空一次并移至队尾。"))
+        assertEquals("轮到进入游玩位置时仍未签到，这份登记将轮空一次并移至队尾。请到现场扫描终端首页的二维码完成签到。", late.text)
         val next = decide(started, listOf(pending(5) { put("next_group", true) })).first.single()
         assertEquals("ONLINE_CHECK_IN", next.category)
         assertEquals("北川·即将轮到这份登记", next.title)

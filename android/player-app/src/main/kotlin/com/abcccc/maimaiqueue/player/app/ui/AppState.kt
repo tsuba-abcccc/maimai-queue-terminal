@@ -834,11 +834,21 @@ class AppState(private val context: Context) {
         state.error = ""
         scope.launch {
             try {
-                val session = withContext(Dispatchers.IO) { api.completeBinding(state.token, state.password) }
+                val done = withContext(Dispatchers.IO) { api.completeBinding(state.token, state.password) }
                 binding = null
-                signedInWith(session)
-                // The website's title once the account is bound.
-                ownActions.banner = ResultBanner(BannerKind.SUCCESS, "玩家账户已绑定", "")
+                signedInWith(done.session)
+                val checkIn = done.checkInCommandId
+                when {
+                    // From 扫码签到 on the terminal: the check-in is on its way there.
+                    checkIn != null -> api()?.let { ownActions.followCheckIn(it, checkIn) }
+                    done.checkInError != null -> ownActions.banner = ResultBanner(
+                        BannerKind.FAILURE,
+                        com.abcccc.maimaiqueue.player.OnSiteCheckInFollower.AFTER_BINDING_FAILED_TITLE,
+                        com.abcccc.maimaiqueue.player.OnSiteCheckInFollower.afterBindingFailed(done.checkInError.orEmpty())
+                    )
+                    // The website's title once the account is bound.
+                    else -> ownActions.banner = ResultBanner(BannerKind.SUCCESS, "玩家账户已绑定", "")
+                }
             } catch (error: Exception) {
                 state.error = messageOf(error)
             } finally {

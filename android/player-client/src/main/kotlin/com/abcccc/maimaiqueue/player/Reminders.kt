@@ -161,7 +161,7 @@ object Reminders {
                         "check-in:$id:$deadline",
                         "ONLINE_CHECK_IN",
                         "线上登记·请在 ${PairedQueueCopy.clockTime(deadline, zone)} 前签到",
-                        unsignedTurnText(registration) + OnlineCheckInCopy.HOW,
+                        unsignedTurnText(registration) + OnlineCheckInCopy.how(registration.onlineCheckIn),
                         id
                     )
                 }
@@ -287,7 +287,7 @@ object Reminders {
             val limit = registration.onlineCheckIn.millis
             return OngoingNotification(
                 if (registration.nextGroup) "线上登记·即将轮到，请尽快签到" else "线上登记·请在 $clock 前签到",
-                unsignedTurnText(registration) + OnlineCheckInCopy.HOW,
+                unsignedTurnText(registration) + OnlineCheckInCopy.how(registration.onlineCheckIn),
                 progress = ((nowMillis - (deadline - limit)).toDouble() / limit).coerceIn(0.0, 1.0),
                 progressEnd = "$clock 签到截止"
             )

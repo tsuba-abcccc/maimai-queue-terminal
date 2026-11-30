@@ -151,8 +151,8 @@ data class Registration(
         get() = allowsPassing && (fixedPartnerKey != null || preference == PlayPreference.SOLO)
 
     /**
-     * Anybody on site can check an online registration in, so the check-in alone does not show
-     * that the player has arrived. Until such a registration has played a round, a no-show can
+     * A check-in does not fully show that the player has arrived: a photo of the code still works
+     * for a few minutes, and without the server anybody on site can check in. Until such a registration has played a round, a no-show can
      * therefore only be settled by removing it: neither deferring nor moving it to the tail
      * keeps a place for somebody who was never there.
      */

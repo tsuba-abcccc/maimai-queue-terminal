@@ -238,12 +238,12 @@ class OnlineJoinCallbacks(
 
 /** The website's notice about the check-in, before the registration is created and after. */
 @Composable
-private fun CheckInNotice(rule: OnlineCheckInRule, created: Boolean, top: Dp = 12.dp, end: String = "") {
+private fun CheckInNotice(rule: OnlineCheckInRule, created: Boolean, self: Boolean, top: Dp = 12.dp, end: String = "") {
     val turn = OnlineCheckInCopy.turnNotice(rule)
     NoticeBox(
         OnlineCheckInCopy.noticeTitle(rule),
         (if (created) "" else "创建后，这份登记会显示为“线上登记·待签到”。") +
-            OnlineCheckInCopy.HOW + OnlineCheckInCopy.expiryText(rule) + turn +
+            OnlineCheckInCopy.how(rule, signedIn = self) + OnlineCheckInCopy.expiryText(rule) + turn +
             "完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。" + end,
         NoticeTone.ONLINE,
         top = top,
@@ -324,6 +324,7 @@ fun OnlineJoinScreen(join: OnlineJoinController, view: QueueView?, callbacks: On
             CheckInNotice(
                 view.checkInRule(),
                 created = true,
+                self = self,
                 top = 18.dp,
                 end = if (state.lookup?.profile?.setupComplete == false) "到场后须先在终端补全玩家资料，才能签到。" else ""
             )
@@ -366,7 +367,7 @@ private fun LookupPage(join: OnlineJoinController, callbacks: OnlineJoinCallback
     ) {
         NoticeBox(
             "为他人创建线上登记",
-            "请先取得本人同意。登记创建后，必须由本人到现场完成签到；创建者不能代替签到，也不能代替他人操作登记。",
+            OnlineCheckInCopy.forOther(context?.state?.onlineCheckIn ?: OnlineCheckInRule.BEFORE_1_1_0),
             NoticeTone.ABSENCE,
             top = 16.dp
         )
@@ -420,7 +421,7 @@ private fun ConfirmOnlinePage(join: OnlineJoinController, view: QueueView?, call
             view.ownAvatarUrl(profile.profileId, profile.publicPlayerId)
         )
         MachineChoices(join, context, "排队机台")
-        CheckInNotice(context.state.onlineCheckIn, created = false)
+        CheckInNotice(context.state.onlineCheckIn, created = false, self = self)
         if (!profile.setupComplete) {
             PageNote("这份玩家资料尚未补全排队通知设置和 QQ 显示范围。线上登记可以先创建；到场后须先在终端补全资料，才能签到。")
         }

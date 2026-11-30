@@ -649,6 +649,7 @@ class QueueCloudSnapshotTest {
 
         assertEquals(45, rule.getInt("minutes"))
         assertEquals(1, rule.getInt("skipped_turns"))
+        assertTrue(rule.getBoolean("scan"))
     }
 
     @Test

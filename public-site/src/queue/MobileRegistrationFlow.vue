@@ -13,6 +13,8 @@ import {
 } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import MobileProfileSettings from './MobileProfileSettings.vue'
+import OperationIcon from './OperationIcon.vue'
+import { followOnSiteCheckIn } from './onSiteCheckIn.js'
 import PairedQueueTickBox from './PairedQueueTickBox.vue'
 import SoloPassTickBox from './SoloPassTickBox.vue'
 import { formatMiddleDots, normalizeMachineConfiguration } from './machineConfiguration.js'
@@ -117,6 +119,9 @@ const searchOnly = ref(false)
 const machineChosenOnPhone = ref(false)
 const chosenMachineId = ref(null)
 const checkInFailureTitle = ref('')
+// 登录并签到: the account signed in to on this page, with the code still at hand.
+const signInForm = reactive({ qq: '', password: '', submitting: false, error: '' })
+let signInReturnStep = 'SELECT'
 // The warning that the new registration may not play before closing time, asked once before
 // the registration is submitted; 仍然继续 is not asked again.
 const closingWarningVisible = ref(false)
@@ -135,7 +140,7 @@ const sessionEndpoint = computed(() => (
 // The machines to choose from, as the online join lists them: what waits there and the wait of
 // a new registration, or why a machine cannot be chosen.
 // The page's title while a scan checks an online registration in.
-const checkingIn = computed(() => ['CHECKING_IN', 'CHECKED_IN', 'CHECK_IN_FAILED'].includes(step.value))
+const checkingIn = computed(() => ['SIGN_IN', 'CHECKING_IN', 'CHECKED_IN', 'CHECK_IN_FAILED'].includes(step.value))
 
 const machineChoices = computed(() => sessionMachines.value.map((machine) => {
   const count = Number(machine?.registration_count) || 0
@@ -912,6 +917,8 @@ async function openOnSiteCode() {
   url.searchParams.delete('on_site')
   url.searchParams.delete('machine')
   if (payload.kind === 'CHECK_IN') {
+    // 登录并签到: the session opened before signing in is not continued by a reload.
+    url.searchParams.delete('mobile_registration')
     window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
     await followCheckIn(payload.command?.command_id)
     return
@@ -925,28 +932,49 @@ async function openOnSiteCode() {
 
 async function followCheckIn(commandId) {
   step.value = 'CHECKING_IN'
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    await new Promise((resolve) => { window.setTimeout(resolve, RESULT_POLL_INTERVAL) })
-    try {
-      const command = await requestJson(`${COMMAND_API_BASE}/${encodeURIComponent(commandId)}`, {
-        credentials: 'include'
-      })
-      if (command.status === 'PENDING') continue
-      if (command.status === 'APPLIED') {
-        step.value = 'CHECKED_IN'
-        return
-      }
-      checkInFailureTitle.value = '操作未完成'
-      resultDetail.value = command.result_detail || '现场终端没有执行这次操作。'
-      step.value = 'CHECK_IN_FAILED'
-      return
-    } catch {
-      // Read again a little later.
-    }
+  const result = await followOnSiteCheckIn(() => (
+    requestJson(`${COMMAND_API_BASE}/${encodeURIComponent(commandId)}`, { credentials: 'include' })
+  ))
+  if (result.kind === 'DONE') {
+    step.value = 'CHECKED_IN'
+    return
   }
-  checkInFailureTitle.value = '等待现场终端处理'
-  resultDetail.value = '操作仍在等待现场终端处理，请稍后刷新查看。'
+  checkInFailureTitle.value = result.title
+  resultDetail.value = result.detail
   step.value = 'CHECK_IN_FAILED'
+}
+
+function beginSignIn() {
+  signInReturnStep = step.value
+  signInForm.error = ''
+  step.value = 'SIGN_IN'
+}
+
+// Signs in and opens the code again: the player's waiting online registration is checked in, and
+// without one the page goes on as for a signed-in player (the code is accepted for a few minutes).
+async function signInAndCheckIn() {
+  if (signInForm.submitting) return
+  if (!/^\d{5,12}$/.test(signInForm.qq)) {
+    signInForm.error = '请输入 5 至 12 位数字的 QQ 号。'
+    return
+  }
+  signInForm.submitting = true
+  signInForm.error = ''
+  try {
+    await requestJson(`${PLAYER_ACCOUNT_API_URL}/login`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ qq: signInForm.qq, password: signInForm.password })
+    })
+  } catch (error) {
+    signInForm.error = error?.message || '暂时无法登录，请稍后重试。'
+    return
+  } finally {
+    signInForm.submitting = false
+  }
+  signInForm.password = ''
+  await openOnSiteCode()
 }
 
 onMounted(() => (props.onSiteCode ? openOnSiteCode() : initialize()))
@@ -1001,6 +1029,11 @@ onBeforeUnmount(() => {
               <span v-if="machine.wait" class="mobile-machine-wait"><small>{{ NEW_REGISTRATION_WAIT_LABEL }}</small><strong>{{ machine.wait }}</strong></span>
             </button>
           </div>
+          <div v-if="searchOnly && onSiteCode" class="mobile-check-in-offer">
+            <p>已有线上登记的玩家，登录玩家账户后即可完成签到。</p>
+            <button class="mobile-primary" type="button" @click="beginSignIn"><OperationIcon name="check-in" :size="18" />登录并签到</button>
+            <p>还没有玩家账户时，请在现场终端点击本人的登记。</p>
+          </div>
         </template>
 
         <template v-else-if="step === 'SELECT'">
@@ -1022,7 +1055,11 @@ onBeforeUnmount(() => {
             <RefreshCw v-if="searching" :size="16" class="is-spinning" aria-label="正在搜索" />
           </label>
           <p v-if="searchOnly && !searchText.trim()" class="mobile-search-hint">输入昵称、QQ 号或玩家编号，搜索本人的玩家资料。</p>
-          <p v-if="searchOnly && onSiteCode" class="mobile-information"><Smartphone :size="17" aria-hidden="true" /><span>已有线上登记的玩家，请先登录玩家账户，<span class="mobile-keep">再扫码签到。</span></span></p>
+          <div v-if="searchOnly && onSiteCode" class="mobile-check-in-offer">
+            <p>已有线上登记的玩家，登录玩家账户后即可完成签到。</p>
+            <button class="mobile-primary" type="button" @click="beginSignIn"><OperationIcon name="check-in" :size="18" />登录并签到</button>
+            <p>还没有玩家账户时，请在现场终端点击本人的登记。</p>
+          </div>
           <p v-if="errorDetail" class="mobile-form-error" role="alert">{{ errorDetail }}</p>
           <div v-if="displayedProfiles.length" class="mobile-profile-grid">
             <button v-for="profile in displayedProfiles" :key="profile.profileId" type="button"
@@ -1166,6 +1203,19 @@ onBeforeUnmount(() => {
           <p class="mobile-information"><Smartphone :size="17" aria-hidden="true" />这份登记在现场扫码创建，无需签到。</p>
           <button class="mobile-primary" type="button" @click="leaveFlow">查看排队状态</button>
         </section>
+
+        <template v-else-if="step === 'SIGN_IN'">
+          <section class="mobile-step-heading">
+            <button type="button" aria-label="返回" @click="step = signInReturnStep"><ArrowLeft :size="19" /></button>
+            <div><span>现场签到</span><h2>登录玩家账户</h2><p>登录后，为本人待签到的线上登记完成签到。</p></div>
+          </section>
+          <form class="mobile-form" @submit.prevent="signInAndCheckIn">
+            <label><span>QQ 号</span><input v-model="signInForm.qq" inputmode="numeric" maxlength="12" autocomplete="username" placeholder="5 至 12 位数字" @input="signInForm.qq = signInForm.qq.replace(/\D/g, '').slice(0, 12)" /></label>
+            <label><span>密码</span><input v-model="signInForm.password" type="password" maxlength="128" autocomplete="current-password" placeholder="输入玩家账户的密码" /></label>
+            <p v-if="signInForm.error" class="mobile-form-error" role="alert">{{ signInForm.error }}</p>
+            <button class="mobile-primary" type="submit" :disabled="signInForm.submitting || !signInForm.qq || !signInForm.password"><OperationIcon name="check-in" :size="18" />{{ signInForm.submitting ? '正在登录' : '登录并签到' }}</button>
+          </form>
+        </template>
 
         <section v-else-if="step === 'CHECKING_IN'" class="mobile-registration-result" aria-live="polite">
           <span class="is-progress" aria-hidden="true"><Clock3 :size="25" /></span>
@@ -1321,6 +1371,9 @@ onBeforeUnmount(() => {
 .mobile-preference-recommended { display: inline-block; margin-left: 7px; padding: 1px 8px; border-radius: 100px; color: var(--mobile-blue); background: color-mix(in srgb, var(--mobile-blue) 13%, transparent); font-size: 11px; font-style: normal; font-weight: 650; line-height: 1.5; vertical-align: 1px; }
 .mobile-information { display: flex; margin: 0; padding: 11px 12px; align-items: flex-start; gap: 8px; border-left: 3px solid var(--mobile-blue); color: var(--mobile-secondary); background: var(--mobile-soft-blue); font-size: 12px; line-height: 1.6; }
 .mobile-information > svg { margin-top: 1px; flex: 0 0 auto; color: var(--mobile-blue); }
+.mobile-check-in-offer { display: grid; margin-top: 18px; padding: 14px; gap: 10px; border-radius: 10px; color: var(--mobile-secondary); background: var(--mobile-soft-blue); font-size: 13px; line-height: 1.55; }
+.mobile-check-in-offer p { margin: 0; }
+.mobile-primary { gap: 8px; }
 .mobile-form-error { margin: 0; padding: 10px 11px; border-radius: 8px; color: var(--mobile-red); background: #fff0ef; font-size: 12px; line-height: 1.5; }
 .mobile-primary, .mobile-secondary { display: flex; width: 100%; min-height: 46px; padding: 0 14px; align-items: center; justify-content: center; border: 0; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 620; }
 .mobile-primary { color: #fff; background: var(--mobile-blue); }
@@ -1366,5 +1419,4 @@ onBeforeUnmount(() => {
 .mobile-chosen-machine > button { margin-left: auto; border: 0; color: var(--mobile-blue); background: transparent; cursor: pointer; font: inherit; font-weight: 620; }
 .mobile-search-hint { margin: 12px 0 0; color: var(--mobile-secondary); font-size: 13px; line-height: 1.6; }
 /* Keeps the end of a sentence together, so that no line holds only one or two characters. */
-.mobile-keep { white-space: nowrap; }
 </style>

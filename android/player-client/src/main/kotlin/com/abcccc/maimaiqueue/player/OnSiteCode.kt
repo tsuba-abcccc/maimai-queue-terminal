@@ -87,6 +87,10 @@ class OnSiteCheckInFollower(
         const val NOT_DONE_TITLE = "操作未完成"
         const val STILL_PENDING_TITLE = "等待现场终端处理"
         const val STILL_PENDING_DETAIL = "操作仍在等待现场终端处理，请稍后刷新查看。"
+
+        /** An account bound from 扫码签到 of the terminal, the check-in not sent on. */
+        const val AFTER_BINDING_FAILED_TITLE = "签到没有完成"
+        fun afterBindingFailed(detail: String): String = "玩家账户已绑定。${detail}请扫描现场终端首页的二维码完成签到。"
         private const val RESULT_UNREADABLE = "暂时无法读取现场处理结果。"
         private const val LOGIN_EXPIRED = "登录状态已失效，请重新登录。"
     }

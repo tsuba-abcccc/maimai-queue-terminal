@@ -3,11 +3,12 @@ package com.abcccc.maimaiqueue.player
 import org.json.JSONObject
 
 /**
- * How long an online registration may wait for its check-in, and how many turns it may miss before
- * it is removed, as the terminal carries it out (online_check_in of the snapshot and of the
- * account's registrations). Terminals before 1.1.0 do not say so: 30 minutes, and none.
+ * How long an online registration may wait for its check-in, how many turns it may miss before it
+ * is removed, and whether it is checked in by scanning only, as the terminal carries it out
+ * (online_check_in of the snapshot and of the account's registrations). Terminals before 1.1.0 do
+ * not say so: 30 minutes, none, and 已到场 on the terminal.
  */
-data class OnlineCheckInRule(val minutes: Int, val skippedTurns: Int) {
+data class OnlineCheckInRule(val minutes: Int, val skippedTurns: Int, val scan: Boolean = false) {
     val millis: Long get() = minutes * 60_000L
 
     companion object {
@@ -16,7 +17,7 @@ data class OnlineCheckInRule(val minutes: Int, val skippedTurns: Int) {
         fun fromJson(source: JSONObject?): OnlineCheckInRule {
             val minutes = source?.int("minutes")?.takeIf { it > 0 }
             val skippedTurns = (source?.int("skipped_turns") ?: source?.int("skippedTurns"))?.takeIf { it >= 0 }
-            return if (minutes != null && skippedTurns != null) OnlineCheckInRule(minutes, skippedTurns) else BEFORE_1_1_0
+            return if (minutes != null && skippedTurns != null) OnlineCheckInRule(minutes, skippedTurns, source.flag("scan")) else BEFORE_1_1_0
         }
     }
 }
@@ -35,8 +36,22 @@ object OnlineCheckInCopy {
         else -> "即使未满 ${rule.minutes} 分钟，轮到进入游玩位置时仍未签到，这份登记也会自动移除。"
     }
 
-    /** Where and how to check in, for a player who is not at the venue. */
-    const val HOW = "请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。"
+    /**
+     * Where and how to check in, for a player who is not at the venue. [signedIn]: said to the
+     * player in their own account, which the scan needs; otherwise to anybody.
+     */
+    fun how(rule: OnlineCheckInRule, signedIn: Boolean = true): String = when {
+        !rule.scan -> "请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。"
+        signedIn -> "请到现场扫描终端首页的二维码完成签到。"
+        else -> "请到现场扫描终端首页的二维码，登录玩家账户后完成签到；还没有玩家账户时，请在现场终端点击本人的登记，先绑定玩家账户。"
+    }
+
+    /** 为他人创建线上登记: who checks the registration in. */
+    fun forOther(rule: OnlineCheckInRule): String = if (rule.scan) {
+        "请先取得本人同意。登记创建后，必须由本人到现场登录自己的玩家账户完成签到；创建者不能代替签到，也不能代替他人操作登记。"
+    } else {
+        "请先取得本人同意。登记创建后，必须由本人到现场完成签到；创建者不能代替签到，也不能代替他人操作登记。"
+    }
 
     /** The title of the notice in the online join. */
     fun noticeTitle(rule: OnlineCheckInRule): String = "须在 ${rule.minutes} 分钟内、轮到游玩之前完成签到"
@@ -53,14 +68,15 @@ object OnlineCheckInCopy {
         restarted: Boolean,
         tellsHowToCheckIn: Boolean,
         rule: OnlineCheckInRule,
-        skippedTurns: Int = 0
+        skippedTurns: Int = 0,
+        signedIn: Boolean = true
     ): String {
         val limit = if (restarted) {
             "这份登记的 ${rule.minutes} 分钟签到时限已重新开始计时。请在本次时限内完成现场签到，超过时限仍未签到的登记会自动移除。"
         } else {
             "请在创建线上登记后的 ${rule.minutes} 分钟内完成现场签到，超过时限仍未签到的登记会自动移除。"
         }
-        return limit + turnNotice(rule, skippedTurns) + if (tellsHowToCheckIn) HOW else ""
+        return limit + turnNotice(rule, skippedTurns) + if (tellsHowToCheckIn) how(rule, signedIn) else ""
     }
 
     /** 线上登记·待签到, with the turn it has missed. */

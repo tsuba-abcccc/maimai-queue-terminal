@@ -977,6 +977,7 @@ export function queueSelfStatusDetail(state) {
     return onlineCheckInLimitText({
       restarted: hasRestartedOnlineCheckInWindow(registration),
       tellsHowToCheckIn: true,
+      signedIn: state.accountSessionActive === true,
       rule: state.onlineCheckIn,
       skippedTurns: registration.temporaryAwaySkippedTurns
     })

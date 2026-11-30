@@ -270,8 +270,13 @@ internal class HeldNewRegistrationArrivals {
 
 internal data class QueueOperationConfirmationRequest(
     val machineId: MachineId,
-    val queueSnapshot: MachineQueue
+    val queueSnapshot: MachineQueue,
+    /** 结束本轮 asked again after 立即为线上登记签到: the nickname of the registration checked in. */
+    val checkedInName: String? = null
 )
+
+/** More than one unsigned online registration would come up at the end of the round. */
+internal data class RoundEndCheckInChoice(val machineId: MachineId, val registrationKeys: List<Int>)
 
 internal data class ReorderSession(
     val machineId: MachineId,
