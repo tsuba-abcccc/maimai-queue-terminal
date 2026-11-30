@@ -13214,11 +13214,12 @@ private fun HomeScreen(
                             Spacer(Modifier.height(QueueSpacing.M))
                             MachineGroupPageSelector(
                                 groups = activeMachineGroups,
-                                currentPage = groupPagerState.currentPage,
+                                // Where the turn is going: the groups passed on the way are not lit up.
+                                currentPage = groupPagerState.targetPage,
                                 onPageSelected = { targetPage ->
                                     if (
                                         targetPage in activeMachineGroups.indices &&
-                                        targetPage != groupPagerState.currentPage
+                                        targetPage != groupPagerState.targetPage
                                     ) {
                                         groupPagerScope.launch {
                                             // During a drag the pager holds its scrolling for
@@ -13298,8 +13299,10 @@ private fun MachineGroupPageSelector(
         ) {
             itemsIndexed(groups, key = { _, group -> group.first.id }) { index, group ->
                 val selected = index == activePage
+                // Not Color.Transparent, which is a transparent black: on the way to white it went
+                // through a dark grey, and the bar flickered with every tap (maintainer, 2026-11-30).
                 val backgroundColor by animateColorAsState(
-                    if (selected) CardBackground else Color.Transparent,
+                    if (selected) CardBackground else CardBackground.copy(alpha = 0f),
                     animationSpec = tween(durationMillis = 160),
                     label = "machine-group-background"
                 )
@@ -13312,8 +13315,11 @@ private fun MachineGroupPageSelector(
                     Modifier.width(itemWidth).fillMaxHeight()
                         .clip(RoundedCornerShape(11.dp))
                         .background(backgroundColor)
+                        // No ripple: it darkened the tab that had just turned white.
                         .selectable(
                             selected = selected,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
                             role = Role.Tab,
                             onClick = { onPageSelected(index) }
                         )
