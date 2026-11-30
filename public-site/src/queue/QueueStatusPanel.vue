@@ -5056,6 +5056,7 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
   .queue-self { grid-template-columns: 38px minmax(0, 1fr); padding: 15px; }
   .queue-self-icon { width: 38px; height: 38px; }
   .queue-self-clear { grid-column: 2; justify-self: start; padding: 4px 0; }
+  .queue-self-account-badge { grid-column: 2; justify-self: start; }
   .queue-logs { padding: 15px; }
   /* Stale data: the warning below says 队列数据已过期, so the top row does not repeat it and
      leaves the room to the time (maintainer, 2026-11-29: “去掉重复的状态”). */
