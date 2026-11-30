@@ -122,7 +122,7 @@ function page({ path, title, description, body, active, image: og }) {
 <body><header class="top"><div class="wrap"><a class="brand" href="${up || './'}"><img src="${up}assets/logo.svg" alt="">${site.name}</a><nav class="seg" aria-label="页面">${
     NAV.map(([p, label]) => `<a href="${up}${p || (up ? '' : './')}"${p === active ? ' class="on" aria-current="page"' : ''}>${label}</a>`).join('')}</nav></div></header>
 <main><div class="wrap">${body(up)}</div></main>
-<footer class="foot"><div class="wrap"><p>${esc(site.statement)}</p><div class="links"><a href="${site.repository}">GitHub</a><a href="${up}guide/">使用指南</a><a href="${site.repository}/blob/main/LICENSE">GPL-3.0</a><a href="https://beian.miit.gov.cn/" rel="nofollow">${site.icp}</a></div></div></footer></body></html>
+<footer class="foot"><div class="wrap"><a class="btn second back" href="${site.home}">返回 ${new URL(site.home).host}</a><p>${esc(site.statement)}</p><div class="links"><a href="${site.repository}">GitHub</a><a href="${up}guide/">使用指南</a><a href="${site.repository}/blob/main/LICENSE">GPL-3.0</a><a href="https://beian.miit.gov.cn/" rel="nofollow">${site.icp}</a></div></div></footer></body></html>
 `
   const file = join(DIST, path, 'index.html')
   mkdirSync(dirname(file), { recursive: true })
