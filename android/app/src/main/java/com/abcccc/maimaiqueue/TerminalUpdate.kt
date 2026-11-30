@@ -6,11 +6,13 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
@@ -321,7 +323,12 @@ internal object TerminalUpdater {
 internal fun TerminalUpdateRow(endpoint: String) {
     val directory = remember(endpoint) { terminalUpdateDirectory(endpoint) }
     if (directory == null) {
-        Text("请先在设置中填写有效的 HTTPS 服务器地址。", color = SecondaryText, fontSize = 12.sp)
+        Text(
+            "请先在设置中填写有效的 HTTPS 服务器地址。",
+            color = SecondaryText,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(vertical = 10.dp)
+        )
         return
     }
     val context = LocalContext.current

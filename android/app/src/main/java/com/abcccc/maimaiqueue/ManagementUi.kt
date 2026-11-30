@@ -1089,7 +1089,6 @@ private fun ManagementMachineCard(
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
-                Text(machine.id, color = TertiaryText, style = MaterialTheme.typography.labelMedium)
                 Box {
                     IconButton(
                         onClick = { machineMenuOpen = true },

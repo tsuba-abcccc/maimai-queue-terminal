@@ -6087,6 +6087,7 @@ internal fun RegistrationApp() {
         joinClosingWarningRequest = null
         mobileRegistrationSession = null
         mobileRegistrationFailureDetail = null
+        onSiteCodeEnlarged = false
         // The other QR codes and the explanations go as well: they used to stay on top of the
         // home screen, the account-binding one with a nickname and QQ on it (review 2026-11-27).
         playerProfileCreationSession = null
@@ -6197,6 +6198,7 @@ internal fun RegistrationApp() {
         closeQueueConfirmation ||
         mobileRegistrationSession != null ||
         mobileRegistrationFailureDetail != null ||
+        onSiteCodeEnlarged ||
         playerProfileCreationSession != null ||
         playerProfileCreationFailureDetail != null ||
         playerProfileCreationLoading ||
@@ -6279,6 +6281,7 @@ internal fun RegistrationApp() {
     val inactivityTimeoutMillis = inactivityTimeoutFor(
         fillingForm = inactivityNeedsFormWarning,
         scanningQrCode = mobileRegistrationSession != null ||
+            onSiteCodeEnlarged ||
             playerProfileCreationSession != null ||
             playerAccountBindingSession != null
     )
@@ -6514,6 +6517,7 @@ internal fun RegistrationApp() {
 
                         Screen.HOME -> HomeScreen(
                             onSiteCodes = shownOnSiteCodes,
+                            onEnlargeOnSiteCode = { onSiteCodeEnlarged = true },
                             newRegistrationWaits = homeNewRegistrationWaits,
                             pairedArrangementNotices = { machineId -> registrationTileNotices(machineId) },
                             pairedPreview = { machineId, queue ->
@@ -9707,6 +9711,12 @@ internal fun RegistrationApp() {
                         machineName = configuredMachineName(enlargedCodeMachine),
                         onDismiss = { onSiteCodeEnlarged = false }
                     )
+                } else if (onSiteCodeEnlarged && shownOnSiteCodes != null && screen == Screen.HOME) {
+                    HomeOnSiteCodeDialog(
+                        codes = shownOnSiteCodes,
+                        checkInOnly = !acceptingNewRegistrations,
+                        onDismiss = { onSiteCodeEnlarged = false }
+                    )
                 } else if (onSiteCodeEnlarged) {
                     LaunchedEffect(Unit) { onSiteCodeEnlarged = false }
                 }
@@ -10362,7 +10372,7 @@ private fun QueueRuleSettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
+                SettingsTextField(
                     value = venueNameDraft,
                     onValueChange = {
                         venueNameEdited = true
@@ -10372,19 +10382,13 @@ private fun QueueRuleSettingsScreen(
                         )
                         hostActivity?.recordUserInteraction()
                     },
-                    label = { Text("机厅名称") },
-                    placeholder = { Text("例如：星海游戏厅") },
-                    singleLine = true,
+                    label = "机厅名称",
+                    placeholder = "例如：星海游戏厅",
                     isError = normalizedVenueNameDraft.isEmpty(),
-                    supportingText = {
-                        Text("用于玩家辨认机厅。")
-                    },
-                    shape = RoundedCornerShape(ControlRadius),
-                    colors = playerProfileTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    help = "用于玩家辨认机厅。"
                 )
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(
+                Spacer(Modifier.height(14.dp))
+                SettingsTextField(
                     value = terminalNameDraft,
                     onValueChange = {
                         terminalNameEdited = true
@@ -10394,16 +10398,10 @@ private fun QueueRuleSettingsScreen(
                         )
                         hostActivity?.recordUserInteraction()
                     },
-                    label = { Text("终端名称") },
-                    placeholder = { Text(DEFAULT_TERMINAL_NAME) },
-                    singleLine = true,
+                    label = "终端名称",
+                    placeholder = DEFAULT_TERMINAL_NAME,
                     isError = normalizedTerminalNameDraft.isEmpty(),
-                    supportingText = {
-                        Text("用于区分同一机厅内的现场终端。")
-                    },
-                    shape = RoundedCornerShape(ControlRadius),
-                    colors = playerProfileTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    help = "用于区分同一机厅内的现场终端。"
                 )
                 if (terminalInstallation.pendingServerNameUpdate) {
                     Spacer(Modifier.height(7.dp))
@@ -10480,67 +10478,51 @@ private fun QueueRuleSettingsScreen(
                             lineHeight = 16.sp
                         )
                         Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
+                        SettingsTextField(
                             value = queueSyncEndpointDraft,
                             onValueChange = {
                                 queueSyncEndpointDraft = it.filterNot(Char::isISOControl)
                                     .take(MAX_QUEUE_SYNC_ENDPOINT_CHARACTERS)
                                 hostActivity?.recordUserInteraction()
                             },
-                            modifier = Modifier.fillMaxWidth(),
                             enabled = queueConnectionEditable,
-                            label = { Text("服务器地址") },
-                            placeholder = { Text("https://example.com") },
-                            singleLine = true,
+                            label = "服务器地址",
+                            placeholder = "https://example.com",
                             isError = queueConnectionEditable && queueSyncEndpointDraft.isNotBlank() &&
                                 !queueSyncEndpointValid,
-                            supportingText = {
-                                Text(
-                                    when {
+                            help = when {
                                         queueSyncEndpointDraft.isBlank() -> "请输入服务器的 HTTPS 地址。"
                                         !queueSyncEndpointValid ->
                                             "地址必须使用 HTTPS，且不能包含账号、参数或片段。"
                                         normalizedQueueSyncEndpointDraft != queueSyncEndpointDraft.trim() ->
                                             "将连接到 $normalizedQueueSyncEndpointDraft"
                                         else -> "可填写站点地址或完整的队列接口地址。"
-                                    }
-                                )
-                            },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            shape = RoundedCornerShape(ControlRadius),
-                            colors = playerProfileTextFieldColors()
+                                    },
+                            keyboardType = KeyboardType.Uri
                         )
-                        Spacer(Modifier.height(4.dp))
-                        OutlinedTextField(
+                        Spacer(Modifier.height(14.dp))
+                        SettingsTextField(
                             value = queueSyncTokenDraft,
                             onValueChange = {
                                 queueSyncTokenDraft = it.filterNot(Char::isISOControl)
                                     .take(MAX_QUEUE_SYNC_TOKEN_CHARACTERS)
                                 hostActivity?.recordUserInteraction()
                             },
-                            modifier = Modifier.fillMaxWidth(),
                             enabled = queueConnectionEditable,
-                            label = { Text("终端同步令牌") },
-                            placeholder = { Text("至少 $MIN_QUEUE_SYNC_TOKEN_BYTES 个字节") },
-                            singleLine = true,
+                            label = "终端同步令牌",
+                            placeholder = "至少 $MIN_QUEUE_SYNC_TOKEN_BYTES 个字节",
                             isError = queueConnectionEditable && queueSyncTokenDraft.isNotBlank() &&
                                 !queueSyncTokenValid,
-                            supportingText = {
-                                Text(
-                                    when {
+                            help = when {
                                         queueSyncTokenDraft.isBlank() -> "请输入服务器配置的终端同步令牌。"
                                         !queueSyncTokenValid ->
                                             "令牌至少 $MIN_QUEUE_SYNC_TOKEN_BYTES 个字节，最多 $MAX_QUEUE_SYNC_TOKEN_CHARACTERS 个字符。"
                                         else -> "令牌仅保存在本机，并以隐藏形式显示。"
-                                    }
-                                )
-                            },
+                                    },
                             visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            shape = RoundedCornerShape(ControlRadius),
-                            colors = playerProfileTextFieldColors()
+                            keyboardType = KeyboardType.Password
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(12.dp))
                         Text(
                             "服务器连接与本页其他设置会在页面底部一并保存。",
                             color = TertiaryText,
@@ -12106,6 +12088,41 @@ private fun <T> MachineConfigurationOptionGrid(
     }
 }
 
+/**
+ * A text field of 应用设置 in the style of the step pages (docs/ui-guide.md, 输入框): its name above
+ * it, as the other settings name theirs, and a hint or the problem below.
+ */
+@Composable
+private fun SettingsTextField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    help: String,
+    isError: Boolean = false,
+    enabled: Boolean = true,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier.fillMaxWidth()) {
+        MachineConfigurationFieldLabel(label)
+        Spacer(Modifier.height(7.dp))
+        FlowTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = placeholder,
+            isError = isError,
+            height = 60.dp,
+            fontSize = 17.sp,
+            keyboardType = keyboardType,
+            enabled = enabled,
+            visualTransformation = visualTransformation
+        )
+        FlowFieldHelp(help, isError)
+    }
+}
+
 @Composable
 private fun MachineConfigurationTextField(
     label: String,
@@ -12117,19 +12134,13 @@ private fun MachineConfigurationTextField(
     disabledReason: String = "当前不能修改这项设置。"
 ) {
     val context = LocalContext.current
-    OutlinedTextField(
+    SettingsTextField(
+        label = label,
         value = value,
         onValueChange = { if (enabled) onValueChange(it) else showDisabledActionReason(context, label, disabledReason) },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(label) },
-        placeholder = placeholder?.let { { Text(it) } },
-        singleLine = true,
-        supportingText = {
-            Text(if (enabled) "最多 $maximumCharacters 个字符。" else disabledReason)
-        },
-        enabled = enabled,
-        shape = RoundedCornerShape(ControlRadius),
-        colors = playerProfileTextFieldColors()
+        placeholder = placeholder.orEmpty(),
+        help = if (enabled) "最多 $maximumCharacters 个字符。" else disabledReason,
+        enabled = enabled
     )
 }
 
@@ -12222,40 +12233,19 @@ private fun MachineRemarkField(
 ) {
     val context = LocalContext.current
     val isBlank = value.isBlank()
-    OutlinedTextField(
+    SettingsTextField(
+        label = "$machineLabel 备注",
         value = value,
         onValueChange = { if (enabled) onValueChange(it) else showDisabledActionReason(context, "$machineLabel 备注", disabledReason) },
-        modifier = modifier,
-        label = { Text("$machineLabel 备注") },
-        placeholder = { Text("例如：入口侧") },
-        singleLine = true,
+        placeholder = "例如：入口侧",
         isError = isBlank,
-        supportingText = {
-            Text(
-                when {
-                    !enabled -> disabledReason
-                    isBlank -> "请输入备注。"
-                    else -> "最多 $MAX_MACHINE_REMARK_CHARACTERS 个字符。"
-                }
-            )
+        help = when {
+            !enabled -> disabledReason
+            isBlank -> "请输入备注。"
+            else -> "最多 $MAX_MACHINE_REMARK_CHARACTERS 个字符。"
         },
         enabled = enabled,
-        shape = RoundedCornerShape(ControlRadius),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = PrimaryText,
-            unfocusedTextColor = PrimaryText,
-            focusedBorderColor = SystemBlue,
-            unfocusedBorderColor = InputBorder,
-            focusedLabelColor = SystemBlue,
-            unfocusedLabelColor = SecondaryText,
-            focusedPlaceholderColor = SecondaryText,
-            unfocusedPlaceholderColor = SecondaryText,
-            focusedSupportingTextColor = SecondaryText,
-            unfocusedSupportingTextColor = SecondaryText,
-            focusedContainerColor = CardBackground,
-            unfocusedContainerColor = CardBackground,
-            cursorColor = SystemBlue
-        )
+        modifier = modifier
     )
 }
 
@@ -12608,6 +12598,7 @@ private fun terminalContentMaxWidth(
 private fun HomeScreen(
     /** The on-site code of the top bar (S7, design T1); null where the terminal shows none. */
     onSiteCodes: OnSiteCodes? = null,
+    onEnlargeOnSiteCode: () -> Unit = {},
     /** Waits for a new registration on machines of a pair, from the forecast over both. */
     newRegistrationWaits: Map<MachineId, Long?> = emptyMap(),
     pairedPreview: (MachineId, MachineQueue) -> Pair<MachineQueue, Set<Int>> = { _, queue -> queue to emptySet() },
@@ -12864,7 +12855,9 @@ private fun HomeScreen(
                 onJoin = onJoin,
                 onMore = onMore,
                 onVenueDetails = onVenueDetails,
-                onSiteCodes = onSiteCodes
+                onSiteCodes = onSiteCodes,
+                onSiteCheckInOnly = !acceptingNewRegistrations,
+                onEnlargeOnSiteCode = onEnlargeOnSiteCode
             )
             Spacer(Modifier.height(QueueSpacing.M))
             if (!registrationOpen && !hasStoppedMachine) {
@@ -13283,7 +13276,10 @@ private fun AppHeader(
     onMore: () -> Unit,
     onVenueDetails: () -> Unit,
     /** The on-site code beside the clock (design T1); null where the terminal shows none. */
-    onSiteCodes: OnSiteCodes? = null
+    onSiteCodes: OnSiteCodes? = null,
+    /** While nothing can be joined, the code still checks an online registration in. */
+    onSiteCheckInOnly: Boolean = false,
+    onEnlargeOnSiteCode: () -> Unit = {}
 ) {
     Row(Modifier.fillMaxWidth().height(HomeHeaderHeight), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(
@@ -13353,7 +13349,7 @@ private fun AppHeader(
                     if (onSiteCodes != null) {
                         // Next to the clock, with the same thin line as between the clock and
                         // the buttons (mockup join-qr 一).
-                        HomeOnSiteCode(onSiteCodes)
+                        HomeOnSiteCode(onSiteCodes, onSiteCheckInOnly, onEnlargeOnSiteCode)
                         Spacer(Modifier.width(QueueSpacing.L))
                         Box(Modifier.width(1.dp).height(28.dp).background(Separator))
                         Spacer(Modifier.width(QueueSpacing.L))
@@ -16493,8 +16489,6 @@ private fun FlowListGroup(modifier: Modifier = Modifier, content: @Composable Co
     )
 }
 
-/** Inset of the hairline above a row that starts with a 42 dp tile. */
-private val FlowTileDividerInset = 72.dp
 @Composable
 private fun FlowChevron(tint: Color = FaintMarkColor, size: Dp = 24.dp) {
     Icon(
@@ -16800,12 +16794,7 @@ private fun MachineSelectionScreen(
                         else -> "$waitingPositions 个等待位置·${queue.registrationCount} 份登记"
                     },
                     onClick = { onSelect(machine.machineId) },
-                    leading = {
-                        FlowIconTile(enabled = available) { color ->
-                            Text(machine.machineId.name, color = color, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    },
-                    dividerInset = FlowTileDividerInset.takeIf { index > 0 },
+                    dividerInset = FlowTextDividerInset.takeIf { index > 0 },
                     enabled = available,
                     disabledReason = unavailableReason,
                     trailing = {
@@ -20461,17 +20450,7 @@ private fun MachineTransferDestinationChooser(
                             "$waitingPositions 个等待位置·${queue.registrationCount} 份登记"
                         },
                         onClick = { onSelect(destination.machineId) },
-                        leading = {
-                            FlowIconTile(enabled = available) { color ->
-                                Text(
-                                    destination.machineId.name,
-                                    color = color,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        },
-                        dividerInset = FlowTileDividerInset.takeIf { index > 0 },
+                        dividerInset = FlowTextDividerInset.takeIf { index > 0 },
                         enabled = available,
                         disabledReason = unavailableReason,
                         disabledActionTitle = "转至 ${destination.name}",
@@ -22726,16 +22705,19 @@ private fun OnSiteQrImage(codes: OnSiteCodes, machineId: MachineId?, size: Dp, p
     }
 }
 
-/** The on-site code of the home page's top bar (design T1, mockup join-qr 一). */
+/** The on-site code of the home page's top bar (design T1, mockup join-qr 一); a tap enlarges it. */
 @Composable
-private fun HomeOnSiteCode(codes: OnSiteCodes) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun HomeOnSiteCode(codes: OnSiteCodes, checkInOnly: Boolean, onEnlarge: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(ControlRadius)).clickable(onClick = onEnlarge),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         OnSiteQrImage(codes, machineId = null, size = 68.dp, padding = 4.dp)
         Spacer(Modifier.width(12.dp))
         Column {
             Text("使用移动设备扫码", color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(2.dp))
-            Text("加入排队或签到", color = SecondaryText, fontSize = 12.sp)
+            Text(if (checkInOnly) "签到" else "加入排队或签到", color = SecondaryText, fontSize = 12.sp)
         }
     }
 }
@@ -22846,6 +22828,39 @@ private fun OnSiteCodeDialog(codes: OnSiteCodes, machineId: MachineId, machineNa
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                 .background(PageBackground)
                 .padding(horizontal = 13.dp, vertical = 11.dp)
+        )
+        Spacer(Modifier.height(17.dp))
+        SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
+    }
+}
+
+/** The home page's code enlarged: for no machine, as it stands in the top bar (usability U41). */
+@Composable
+private fun HomeOnSiteCodeDialog(codes: OnSiteCodes, checkInOnly: Boolean, onDismiss: () -> Unit) {
+    ModalSurface(onDismiss, width = 500.dp) {
+        Text("使用移动设备扫码", color = PrimaryText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(7.dp))
+        Text(
+            if (checkInOnly) "使用手机扫描二维码，完成签到。" else "使用手机扫描二维码，加入排队或签到。",
+            color = SecondaryText,
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        )
+        Spacer(Modifier.height(16.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            QrCodeImage(
+                content = rememberOnSiteLink(codes, null),
+                contentDescription = "移动设备登记二维码",
+                size = 224.dp
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "二维码每分钟更换，请扫描终端上正在显示的二维码。",
+            color = TertiaryText,
+            fontSize = 11.sp,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(17.dp))
         SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
@@ -23283,6 +23298,14 @@ private fun AppDetailsDialog(
             divider()
             AppDetailRowCompact("签名证书", fingerprint)
         }
+        // Every part's version, as the website's and the management app's 版本信息 (user
+        // 2026-11-30, docs/plans/version-api-plan.md): the terminal, the player app, the server,
+        // the website and the QQ Bot, from /api/versions of this venue.
+        terminalUpdateDirectory(queueSyncEndpoint)?.takeIf { BuildConfig.CLOUD_SYNC_AVAILABLE }?.let { directory ->
+            Spacer(Modifier.height(12.dp))
+            AppDetailSectionTitle("各端版本")
+            AppVersionRows(directory, divider)
+        }
         Spacer(Modifier.height(12.dp))
         AppDetailSectionTitle("机厅与终端")
         AppDetailRowCompact("机厅", terminalInstallation.venueName.ifBlank { "尚未填写" })
@@ -23295,14 +23318,6 @@ private fun AppDetailsDialog(
         syncSummary?.let { summary ->
             divider()
             AppDetailRowCompact("与服务端同步", summary)
-        }
-        // Every part's version, as the website's and the management app's 版本信息 (user
-        // 2026-11-30, docs/plans/version-api-plan.md): the terminal, the player app, the server,
-        // the website and the QQ Bot, from /api/versions of this venue.
-        terminalUpdateDirectory(queueSyncEndpoint)?.takeIf { BuildConfig.CLOUD_SYNC_AVAILABLE }?.let { directory ->
-            Spacer(Modifier.height(12.dp))
-            AppDetailSectionTitle("各端版本")
-            AppVersionRows(directory, divider)
         }
         Spacer(Modifier.height(12.dp))
         AppDetailSectionTitle("设备与数据")
@@ -24049,12 +24064,7 @@ private fun StopMachineChooser(
                         else -> "$waitingPositions 个等待位置·${queue.registrationCount} 份登记"
                     },
                     onClick = { onSelect(machine.machineId) },
-                    leading = {
-                        FlowIconTile(enabled = status.isOperational) { color ->
-                            Text(machine.machineId.name, color = color, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    },
-                    dividerInset = FlowTileDividerInset.takeIf { index > 0 },
+                    dividerInset = FlowTextDividerInset.takeIf { index > 0 },
                     enabled = status.isOperational,
                     disabledReason = stoppedReason,
                     disabledActionTitle = "停止使用 ${machine.name}",
