@@ -3,7 +3,6 @@ package com.abcccc.maimaiqueue.player.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,12 +11,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,12 +128,15 @@ fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: 
         lineHeight = 17.sp,
         modifier = Modifier.padding(top = 4.dp)
     )
-    ChipLabel("范围")
-    Chips(listOf("ALL" to "全部") + machines.map { (it.stableId ?: it.id) to "机台 ${it.id}" } + ("SYSTEM" to "机厅"), state.machineFilter) {
-        state.machineFilter = it
+    // One row of two filters; a tap opens its choices (U54).
+    Row(Modifier.padding(top = 12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LogFilter(
+            "范围",
+            listOf("ALL" to "全部") + machines.map { (it.stableId ?: it.id) to "机台 ${it.id}" } + ("SYSTEM" to "机厅"),
+            state.machineFilter
+        ) { state.machineFilter = it }
+        LogFilter("来源", LOG_SOURCES, state.sourceFilter) { state.sourceFilter = it }
     }
-    ChipLabel("来源")
-    Chips(LOG_SOURCES, state.sourceFilter) { state.sourceFilter = it }
     val shown = state.filtered(machines)
     when {
         state.loading && state.logs.isEmpty() -> EmptyLog(null, "正在读取操作日志")
@@ -157,27 +163,41 @@ fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: 
     Spacer(Modifier.height(16.dp))
 }
 
+/** A filter of 操作日志: its name and choice, blue while it filters; a tap opens the choices. */
 @Composable
-private fun ChipLabel(text: String) {
-    Text(text, color = TertiaryText, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp))
-}
-
-@Composable
-private fun Chips(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+private fun LogFilter(name: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    // A machine that is gone from the venue leaves its filter without a choice: shown as the first.
+    val choice = options.firstOrNull { it.first == selected } ?: options.first()
+    val filtering = choice != options.first()
     Row(
-        Modifier.padding(top = 8.dp).fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(if (filtering) SoftBlue else CardBackground)
+            .then(if (filtering) Modifier else Modifier.border(1.dp, Separator, RoundedCornerShape(18.dp)))
+            .clickable { open = true }.padding(start = 14.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        options.forEach { (value, label) ->
-            val on = value == selected
-            Box(
-                Modifier.height(32.dp).clip(RoundedCornerShape(16.dp)).background(if (on) SoftBlue else CardBackground)
-                    .then(if (on) Modifier else Modifier.border(1.dp, Separator, RoundedCornerShape(16.dp)))
-                    .clickable { onSelect(value) }.padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(label, color = if (on) SystemBlue else SecondaryText, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+        Text(
+            "$name：${choice.second}",
+            color = if (filtering) SystemBlue else PrimaryText,
+            fontSize = 13.sp,
+            fontWeight = if (filtering) FontWeight.SemiBold else FontWeight.Normal
+        )
+        Spacer(Modifier.width(2.dp))
+        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = if (filtering) SystemBlue else SecondaryText, modifier = Modifier.size(18.dp))
+    }
+    if (open) {
+        AppSheet(onDismiss = { open = false }) {
+            SheetTitle(name)
+            RowGroup {
+                options.forEachIndexed { index, option ->
+                    if (index > 0) RowDivider(48.dp)
+                    RadioRow(option == choice, option.second, null) {
+                        onSelect(option.first)
+                        open = false
+                    }
+                }
             }
+            SheetTextButton("取消") { open = false }
         }
     }
 }

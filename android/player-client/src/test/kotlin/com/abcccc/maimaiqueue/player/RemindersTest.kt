@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
@@ -144,10 +145,15 @@ class RemindersTest {
             Reminders.ongoing(registration(fields), "北川", "示例机厅", online, now, zone)
         assertEquals(QueueActionMode.POSTPONE to "延后这份登记", ongoing().let { it.action to it.actionLabel })
         assertEquals(QueueActionMode.CANCEL_SKIP_ONE_TURN, ongoing { put("skips_one_turn", true) }.action)
-        // Only 查看排队状态 while playing, while waiting to check in, and while the terminal is offline.
+        // Only 查看排队状态 while playing and while the terminal is offline.
         assertNull(ongoing { put("position", "PLAYING") }.action)
-        assertNull(ongoing { put("online_registration_pending_check_in", true) }.action)
         assertNull(ongoing(online = false).action)
+        // 扫码签到 while waiting to check in, and only then.
+        val pending = ongoing { put("online_registration_pending_check_in", true) }
+        assertNull(pending.action)
+        assertTrue(pending.scansToCheckIn)
+        assertFalse(ongoing().scansToCheckIn)
+        assertFalse(ongoing(online = false) { put("online_registration_pending_check_in", true) }.scansToCheckIn)
     }
 
     @Test

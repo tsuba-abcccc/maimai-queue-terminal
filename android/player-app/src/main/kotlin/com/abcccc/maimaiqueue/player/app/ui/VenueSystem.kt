@@ -26,6 +26,7 @@ import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.player.ComponentVersion
 import com.abcccc.maimaiqueue.player.QueueSnapshot
 import com.abcccc.maimaiqueue.player.ServerVersions
+import com.abcccc.maimaiqueue.player.VersionComponent
 import com.abcccc.maimaiqueue.player.app.BuildConfig
 import com.abcccc.maimaiqueue.player.app.data.VenueScreenData
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
@@ -57,6 +58,17 @@ private fun versionStatusLabel(status: String): String = when (status) {
 private fun versionText(version: ComponentVersion?): String? {
     val text = version?.version?.trim()?.takeIf(String::isNotEmpty) ?: return null
     return version.build?.takeIf { it > 0 }?.let { "$text（构建 $it）" } ?: text
+}
+
+/**
+ * The row's value, as the terminal's 各端版本: the current version, followed by its status where
+ * that is not 已是最新版本; the status alone for a part that is not available.
+ */
+private fun versionSummary(component: VersionComponent): String {
+    val status = versionStatusLabel(component.status)
+    if (!component.available) return status
+    val current = versionText(component.current) ?: if (component.key == "terminal") "尚未上报" else "未知"
+    return if (component.status == "LATEST") current else "$current·$status"
 }
 
 @Composable
@@ -127,7 +139,7 @@ fun VenueSystemScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(component.name, color = PrimaryText, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                            Text(versionStatusLabel(component.status), color = SecondaryText, fontSize = 14.sp)
+                            Text(versionSummary(component), color = SecondaryText, fontSize = 14.sp)
                             Spacer(Modifier.size(4.dp))
                             RowChevron(18.dp)
                         }

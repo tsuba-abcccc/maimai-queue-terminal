@@ -66,7 +66,9 @@ data class OngoingNotification(
      * the app; null where the notification has only 查看排队状态.
      */
     val action: QueueActionMode? = null,
-    val actionLabel: String? = null
+    val actionLabel: String? = null,
+    /** 扫码签到 while the registration waits to check in: opens the camera (U47). */
+    val scansToCheckIn: Boolean = false
 )
 
 object Reminders {
@@ -216,6 +218,7 @@ object Reminders {
 
     /** The website's sentence (queueActionAvailability.js, onlineCheckInLimitText). */
     const val CHECK_IN_HOW = "请到现场扫描终端首页的二维码，或在现场终端点击本人的登记并选择“已到场”。"
+    const val SCAN_CHECK_IN = "扫码签到"
     const val OFFLINE_TITLE = "现场终端暂时离线"
     const val OFFLINE_TEXT = "暂时无法确认这份登记的当前状态。"
     const val AWAY_TEXT = "取消暂时离开后，才能再次进入游玩位置。"
@@ -226,8 +229,8 @@ object Reminders {
 
     /**
      * The ongoing notification for [registration] (design 4.4). Its second button is the card's
-     * third round button, shown where the card shows it (not while playing or waiting to check
-     * in), and not while the terminal is offline.
+     * third round button, shown where the card shows it (not while playing), and not while the
+     * terminal is offline; while waiting to check in it is the card's 扫码签到 (U47).
      */
     fun ongoing(
         registration: AccountRegistration,
@@ -238,9 +241,8 @@ object Reminders {
         zone: ZoneId = ZoneId.systemDefault()
     ): OngoingNotification {
         val content = ongoingContent(registration, nickname, venueName, terminalOnline, nowMillis, zone)
-        if (!terminalOnline || registration.position == RegistrationPlace.PLAYING || registration.onlineRegistrationPendingCheckIn) {
-            return content
-        }
+        if (!terminalOnline || registration.position == RegistrationPlace.PLAYING) return content
+        if (registration.onlineRegistrationPendingCheckIn) return content.copy(scansToCheckIn = true)
         val (action, label) = QueueActions.postponeEntry(registration.deferredOnce, registration.skipsOneTurn, registration.temporarilyAway)
         return content.copy(action = action, actionLabel = label)
     }

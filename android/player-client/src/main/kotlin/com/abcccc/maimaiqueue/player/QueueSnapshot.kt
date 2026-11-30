@@ -907,7 +907,8 @@ object QueueSnapshot {
                     "当前有多份昵称为“${state.markedSelf?.displayId}”的登记。请打开属于本人的登记，并再次选择“标记为自己”。"
                 }
             }
-            if (state.accountSessionActive) return "当前账户在这个队列中没有登记。"
+            // The title says it already (当前队列中没有本人的登记).
+            if (state.accountSessionActive) return ""
             if (state.markedSelf == null || state.markedSelf.queueId != state.queueId) {
                 return "标记会继续保留；使用相同昵称加入当前队列后，位置和预计时间会自动恢复更新。"
             }

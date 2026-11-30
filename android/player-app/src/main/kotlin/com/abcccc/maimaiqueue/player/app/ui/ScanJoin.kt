@@ -236,7 +236,6 @@ private fun ConfirmPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJo
             } else {
                 val machine = view?.machines?.firstOrNull { it.id == session.machineId }
                 JoinMachineRow(
-                    letter = session.machineId.orEmpty(),
                     name = session.machineName,
                     summary = machine?.let(QueueSnapshot::machineSummary),
                     wait = ScanRegistrationRules.newRegistrationWaitSummary(data, session, choices)
@@ -370,17 +369,13 @@ fun ProfileSummaryCard(
 private fun ProfileSummaryCard(profile: ScanProfile, avatarUrl: String?) =
     ProfileSummaryCard(profile.profileId, profile.nickname, profile.gender, profile.publicPlayerId, profile.qqNumber, avatarUrl)
 
-/** The one read-only row of 排队机台 (J1): the machine's letter on a tile, name, counts, 新登记预计等待. */
+/** The one read-only row of 排队机台 (J1): the machine's name, counts, 新登记预计等待. */
 @Composable
-private fun JoinMachineRow(letter: String, name: String, summary: String?, wait: String?) {
+private fun JoinMachineRow(name: String, summary: String?, wait: String?) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(SoftBlue), contentAlignment = Alignment.Center) {
-            Text(letter, color = SystemBlue, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, color = PrimaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 20.sp)
             if (!summary.isNullOrEmpty()) Text(summary, color = SecondaryText, fontSize = 13.sp, lineHeight = 18.sp)

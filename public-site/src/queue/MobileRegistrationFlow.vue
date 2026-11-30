@@ -134,6 +134,9 @@ const sessionEndpoint = computed(() => (
 
 // The machines to choose from, as the online join lists them: what waits there and the wait of
 // a new registration, or why a machine cannot be chosen.
+// The page's title while a scan checks an online registration in.
+const checkingIn = computed(() => ['CHECKING_IN', 'CHECKED_IN', 'CHECK_IN_FAILED'].includes(step.value))
+
 const machineChoices = computed(() => sessionMachines.value.map((machine) => {
   const count = Number(machine?.registration_count) || 0
   const minutes = newRegistrationWaitMinutes(machine)
@@ -959,11 +962,10 @@ onBeforeUnmount(() => {
       <main class="mobile-registration-page">
         <header class="mobile-registration-header">
           <div class="mobile-registration-brand">
-            <span aria-hidden="true"><Smartphone :size="22" /></span>
             <div>
-              <h1>使用移动设备登记</h1>
-              <p v-if="session && !(machineChosenOnPhone && !chosenMachineId)">{{ sessionMachineName }}</p>
-              <p v-else>连接现场终端</p>
+              <h1><svg class="mobile-title-icon" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM16 18H8c-.55 0-1-.45-1-1V7c0-.55.45-1 1-1h8c.55 0 1 .45 1 1v10c0 .55-.45 1-1 1z" /></svg>{{ checkingIn ? '现场签到' : '使用移动设备登记' }}</h1>
+              <p v-if="!checkingIn && session && !(machineChosenOnPhone && !chosenMachineId)">{{ sessionMachineName }}</p>
+              <p v-else-if="!checkingIn">连接现场终端</p>
             </div>
           </div>
           <button type="button" title="返回队列" aria-label="返回队列" @click="leaveFlow">
@@ -1238,7 +1240,9 @@ onBeforeUnmount(() => {
 .mobile-registration-page { width: min(100%, 880px); min-height: 100%; margin: 0 auto; padding: 22px 24px 48px; }
 .mobile-registration-header { display: flex; min-height: 62px; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--mobile-separator); }
 .mobile-registration-brand { display: flex; min-width: 0; align-items: center; gap: 11px; }
-.mobile-registration-brand > span { display: grid; width: 40px; height: 40px; flex: 0 0 auto; place-items: center; border-radius: 50%; color: var(--mobile-blue); background: var(--mobile-soft-blue); line-height: 0; }
+/* Plain and in the title's colour, as every title icon (PlayerAccountDialog.vue, account-title-icon:
+   centred on the middle of the characters); the path is the terminal's SmartphoneRoundIcon. */
+.mobile-title-icon { margin-right: 10px; vertical-align: calc(0.36em - 11px); }
 .mobile-registration-brand h1, .mobile-registration-brand p { margin: 0; }
 .mobile-registration-brand h1 { font-size: 19px; font-weight: 650; line-height: 1.35; }
 .mobile-registration-brand p { margin-top: 2px; color: var(--mobile-secondary); font-size: 12px; }

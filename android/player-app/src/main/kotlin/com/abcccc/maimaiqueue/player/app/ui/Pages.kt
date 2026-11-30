@@ -98,12 +98,24 @@ fun HeaderButton(
     enabled: Boolean = true,
     /** The operation's icon before the text, as on the terminal's “＋ 加入排队”. */
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    /** White with a blue outline, as [BarButton]'s, where it is not the page's main button. */
+    secondary: Boolean = false,
     onClick: () -> Unit
 ) {
-    val color = if (enabled) Color.White else TertiaryText
+    val color = when {
+        !enabled -> TertiaryText
+        secondary -> SystemBlue
+        else -> Color.White
+    }
+    val background = when {
+        !enabled -> com.abcccc.maimaiqueue.DisabledBackground
+        secondary -> CardBackground
+        else -> SystemBlue
+    }
     Row(
         Modifier.height(44.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (enabled) SystemBlue else com.abcccc.maimaiqueue.DisabledBackground)
+            .background(background)
+            .then(if (secondary && enabled) Modifier.border(1.dp, Color(0xFFB8D7FF), RoundedCornerShape(12.dp)) else Modifier)
             .clickable(onClick = onClick)
             .padding(start = if (icon != null) 14.dp else 18.dp, end = 18.dp),
         verticalAlignment = Alignment.CenterVertically

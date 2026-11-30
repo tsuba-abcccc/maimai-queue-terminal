@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(tap) {
                         if (tap != null) {
                             notificationTap.value = null
-                            state.openFromNotification(tap.action)
+                            state.openFromNotification(tap.action, tap.scan)
                         }
                     }
                     PlayerApp(state)

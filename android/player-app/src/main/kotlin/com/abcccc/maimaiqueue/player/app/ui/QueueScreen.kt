@@ -137,6 +137,8 @@ fun QueueStatusTab(
             "加入排队",
             enabled = state != null && state.terminalOnline && state.registrationOpen,
             icon = Icons.Default.Add,
+            // With an own registration both ways in say 已在排队; only 为他人创建线上登记 is left (U49).
+            secondary = view.resolution.location != null,
             onClick = onJoin
         )
     }
@@ -307,18 +309,29 @@ private fun MyQueueCard(
                 color = SecondaryText,
                 fontSize = 11.5.sp,
                 lineHeight = 16.5.sp,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
             // Q1-b (1.1.0, maintainer 2026-11-30): scanning the code on the terminal's home page
-            // checks this registration in, as 已到场 on the terminal does.
+            // checks this registration in, as 已到场 on the terminal does. It is what the player
+            // came for, so it is the card's main button; 退出排队, the only other operation left,
+            // is a text button under it (U45).
             Box(
-                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp).fillMaxWidth().height(40.dp)
-                    .clip(RoundedCornerShape(12.dp)).background(CardBackground)
-                    .border(1.dp, Color(0xFFB8D7FF), RoundedCornerShape(12.dp)).clickable(onClick = onScanCheckIn),
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().height(44.dp)
+                    .clip(RoundedCornerShape(12.dp)).background(SystemBlue).clickable(onClick = onScanCheckIn),
                 contentAlignment = Alignment.Center
-            ) { Text("扫码签到", color = SystemBlue, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            ) { Text("扫码签到", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            val why = ownActionUnavailableReason(view, QueueActionMode.LEAVE)
+            Box(
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp).fillMaxWidth().height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { if (why.isEmpty()) onOwnAction(QueueActionMode.LEAVE) else onExplain("退出排队", why, OperationIcon.LEAVE_QUEUE) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("退出排队", color = if (why.isEmpty()) Destructive else TertiaryText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        } else if (location != null) {
+            OwnActionCircles(view, onOwnAction, onExplain)
         }
-        if (location != null) OwnActionCircles(view, onOwnAction, onExplain)
     }
 }
 
@@ -482,8 +495,9 @@ private fun MachineCard(
             if (machine.playing.isEmpty()) {
                 Text("暂无登记", color = TertiaryText, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
             } else {
+                val alone = machine.playing.size == 1
                 machine.playing.forEach { registration ->
-                    RegistrationBlock(view, machine, registration, preview = false, modifier = Modifier.weight(1f, fill = false)) {
+                    RegistrationBlock(view, machine, registration, preview = false, alone = alone, modifier = Modifier.weight(1f, fill = alone)) {
                         onRegistration(machine, registration)
                     }
                 }
@@ -497,13 +511,14 @@ private fun MachineCard(
                 overtime = false,
                 onClick = { onPosition(machine, index) }
             ) {
+                val alone = position.registrations.size + position.pairedPreviews.orEmpty().size == 1
                 position.registrations.forEach { registration ->
-                    RegistrationBlock(view, machine, registration, preview = false, modifier = Modifier.weight(1f, fill = false)) {
+                    RegistrationBlock(view, machine, registration, preview = false, alone = alone, modifier = Modifier.weight(1f, fill = alone)) {
                         onRegistration(machine, registration)
                     }
                 }
                 position.pairedPreviews.orEmpty().forEach { preview ->
-                    RegistrationBlock(view, machine, preview, preview = true, modifier = Modifier.weight(1f, fill = false)) {
+                    RegistrationBlock(view, machine, preview, preview = true, alone = alone, modifier = Modifier.weight(1f, fill = alone)) {
                         onRegistration(machine, preview)
                     }
                 }
@@ -560,8 +575,9 @@ fun JoinedPositionCard(view: QueueView) {
             playing = playing,
             overtime = false
         ) {
+            val alone = location.registrations.size == 1
             location.registrations.forEach { registration ->
-                RegistrationBlock(view, machine, registration, preview = false, modifier = Modifier.weight(1f, fill = false)) { }
+                RegistrationBlock(view, machine, registration, preview = false, alone = alone, modifier = Modifier.weight(1f, fill = alone)) { }
             }
         }
     }
@@ -604,6 +620,8 @@ private fun RegistrationBlock(
     machine: QueueMachine,
     registration: QueueRegistration,
     preview: Boolean,
+    /** The only block of its position: it takes the whole row (U55). */
+    alone: Boolean,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
@@ -631,8 +649,8 @@ private fun RegistrationBlock(
     }
     val shape = RoundedCornerShape(12.dp)
     Column(
-        // As wide as its share of the row, at most 200 (mockup .tile).
-        modifier.widthIn(max = 200.dp).fillMaxWidth().clip(shape).background(background)
+        // As wide as its share of the row, at most 200 (mockup .tile); a lone block the whole row.
+        modifier.then(if (alone) Modifier else Modifier.widthIn(max = 200.dp)).fillMaxWidth().clip(shape).background(background)
             .then(if (own) Modifier.border(2.dp, SystemBlue, shape) else Modifier)
             .then(if (preview) Modifier.alpha(.85f) else Modifier)
             .clickable(onClick = onClick)

@@ -134,12 +134,13 @@ class AppState(private val context: Context) {
      * player is typing or choosing (a join, a profile page, signing in) is left as it is, so that
      * nothing they entered is lost (design 3.3); the app only comes to the front.
      */
-    fun openFromNotification(action: com.abcccc.maimaiqueue.player.QueueActionMode?) {
+    fun openFromNotification(action: com.abcccc.maimaiqueue.player.QueueActionMode?, scan: Boolean = false) {
         val current = screen
         val leavable = current == Screen.Main || current == Screen.VenueSystem || current is Screen.Scan
         if (!leavable) return
-        screen = Screen.Main
         tab = AppTab.QUEUE
+        // 扫码签到 of the notification: the camera, and 返回 goes to 排队状态.
+        screen = if (scan) Screen.Scan(Screen.Main) else Screen.Main
         notificationAction = action
     }
 
@@ -505,6 +506,10 @@ class AppState(private val context: Context) {
     var scanRescan by mutableIntStateOf(0)
         private set
     private var scanBusy = false
+
+    /** Read at a venue that is not the current one, a code for joining the queue only picks the venue. */
+    private val QrLink.onlyPicksVenue: Boolean
+        get() = kind == QrLinkKind.MOBILE_REGISTRATION || kind == QrLinkKind.ON_SITE
     /** A code of 使用移动设备登记 read before signing in; 登录后继续 goes on with it. */
     private var linkAfterSignIn: QrLink? = null
 
@@ -530,7 +535,7 @@ class AppState(private val context: Context) {
                         // The first venue needs no question: the code names it (S1 扫码).
                         current == null -> {
                             useVenue(found)
-                            if (link.kind == QrLinkKind.MOBILE_REGISTRATION || link.kind == QrLinkKind.ON_SITE) {
+                            if (link.onlyPicksVenue) {
                                 // Maintainer 2026-11-30: at the start the scan only picks the venue, as
                                 // 输入机厅地址 does, and goes on to the next step; it does not lead into
                                 // the queue. The player joins by scanning again once inside the app.
@@ -559,10 +564,19 @@ class AppState(private val context: Context) {
         return true
     }
 
-    /** 切换到这个机厅 of C2: the code then goes on as one of this venue. */
+    /**
+     * 切换到这个机厅 of C2. A code for joining only picks the venue and ends on 排队状态 (maintainer
+     * 2026-11-30, as at the first use); the codes of 绑定玩家账户 and 创建玩家账户 go on.
+     */
     fun switchVenue(sheet: ScanSheet.OtherVenue) {
         scanSheet = null
         useVenue(sheet.venue)
+        if (sheet.link.onlyPicksVenue) {
+            linkAfterSignIn = null
+            screen = Screen.Main
+            tab = AppTab.QUEUE
+            return
+        }
         scanBusy = true
         scope.launch {
             try {

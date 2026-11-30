@@ -154,6 +154,7 @@ class ReminderService : Service() {
                 val action = ongoing.action
                 val label = ongoing.actionLabel
                 if (action != null && label != null) addAction(0, label, NotificationTaps.ownAction(this@ReminderService, action))
+                if (ongoing.scansToCheckIn) addAction(0, Reminders.SCAN_CHECK_IN, NotificationTaps.scan(this@ReminderService))
                 ongoing.progress?.let { setProgress(PROGRESS_MAX, (it * PROGRESS_MAX).toInt(), false) }
             }
             .build()

@@ -3256,7 +3256,7 @@ onBeforeUnmount(() => {
         <span class="queue-self-eyebrow">我的排队</span>
         <h2>{{ activeSelfIdentity.displayId }}</h2>
         <strong class="queue-self-status-badge">{{ markedSelfStatusTitle() }}</strong>
-        <p>{{ markedSelfStatusDetail() }}</p>
+        <p v-if="markedSelfStatusDetail()">{{ markedSelfStatusDetail() }}</p>
         <div v-if="markedSelfLocation" class="queue-self-facts">
           <span><MapPin :size="13" aria-hidden="true" />{{ markedSelfLocation.label }}</span>
           <span v-if="markedSelfLocation.registration.noShowCount > 0">
