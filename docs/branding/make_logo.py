@@ -17,14 +17,17 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
 BUTTONS = [22.5 + 45 * k for k in range(8)]
-NAVY, BLUE, WHITE = "#141C2F", "#007AFF", "#FFFFFF"
+BLUE, WHITE, YELLOW, ORANGE = "#007AFF", "#FFFFFF", "#FFD34D", "#FF9F0A"
+# How strong the rim is beside the buttons. One value on every ground looks different on each of
+# them: beside near-black buttons on white the ring fell into eight blocks. So it is set by
+# ground, towards the blue icon's look.
 RIM_ALPHA = 0.28
-# ground, ring and waiting dots, the dot inside
+# ground, ring and waiting dots, the dot inside, the rim's strength
 GROUNDS = {
-    "player": (BLUE, WHITE, "#FFD34D"),
-    "terminal": (NAVY, WHITE, "#4DA3FF"),
-    "management": (WHITE, NAVY, BLUE),
-    "local": ("#66718A", WHITE, "#CFE2FF"),
+    "player": (BLUE, WHITE, YELLOW, 0.28),
+    "terminal": ("#1F2C49", WHITE, YELLOW, 0.40),
+    "management": (WHITE, BLUE, ORANGE, 0.30),
+    "local": ("#66718A", WHITE, YELLOW, 0.28),
 }
 
 
@@ -77,17 +80,17 @@ def path(part, k=1.0, shift=0.0):
             f"L{at(r0, a1)}A{n(r0 * k)},{n(r0 * k)} 0 {large} 0 {at(r0, a0)}Z")
 
 
-def svg(ink, accent, small=False, ground=None, radius=0, box=1000):
+def svg(ink, accent, rim=RIM_ALPHA, small=False, ground=None, radius=0, box=1000):
     body = "" if ground is None else f'<rect width="{box}" height="{box}" rx="{radius}" fill="{ground}"/>'
     for part in shape(small):
         colour = accent if part[2] == "accent" else ink
-        alpha = f' fill-opacity="{RIM_ALPHA}"' if part[2] == "rim" else ""
+        alpha = f' fill-opacity="{rim}"' if part[2] == "rim" else ""
         body += f'<path fill="{colour}"{alpha} d="{path(part, 1.0, box / 2)}"/>'
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {box} {box}" role="img" '
             f'aria-label="maimai Q">{body}</svg>\n')
 
 
-def vector(size_dp, viewport, ink, accent, small=False, k=1.0):
+def vector(size_dp, viewport, ink, accent, rim=RIM_ALPHA, small=False, k=1.0):
     lines = ['<?xml version="1.0" encoding="utf-8"?>',
              "<!-- Written by docs/branding/make_logo.py -->",
              '<vector xmlns:android="http://schemas.android.com/apk/res/android"',
@@ -97,7 +100,7 @@ def vector(size_dp, viewport, ink, accent, small=False, k=1.0):
         colour = accent if part[2] == "accent" else ink
         lines.append("    <path")
         if part[2] == "rim":
-            lines.append(f'        android:fillAlpha="{RIM_ALPHA}"')
+            lines.append(f'        android:fillAlpha="{rim}"')
         lines.append(f'        android:fillColor="{colour}"')
         lines.append(f'        android:pathData="{path(part, k, viewport / 2)}" />')
     return "\n".join(lines + ["</vector>", ""])
@@ -115,7 +118,7 @@ def rgba(colour, alpha=1.0):
     return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5)) + (round(255 * alpha),)
 
 
-def picture(size, ink, accent, small=False, ground=None, radius=0.0):
+def picture(size, ink, accent, rim=RIM_ALPHA, small=False, ground=None, radius=0.0):
     """A PNG picture, drawn eight times as large and scaled down."""
     big = size * 8
     image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
@@ -124,7 +127,7 @@ def picture(size, ink, accent, small=False, ground=None, radius=0.0):
     for kind, v, role in shape(small):
         layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
-        fill = rgba(accent if role == "accent" else ink, RIM_ALPHA if role == "rim" else 1.0)
+        fill = rgba(accent if role == "accent" else ink, rim if role == "rim" else 1.0)
         to = lambda u: (u / 1000 + 0.5) * big
         if kind == "dot":
             x, y, r = to(v[0]), to(v[1]), v[2] / 1000 * big
@@ -151,15 +154,16 @@ def write(relative, content):
 
 def main():
     here = "docs/branding"
-    write(f"{here}/maimai-q-logo.svg", svg(NAVY, BLUE))
-    write(f"{here}/maimai-q-logo-small.svg", svg(NAVY, BLUE, small=True))
+    _, ink, accent, rim = GROUNDS["management"]
+    write(f"{here}/maimai-q-logo.svg", svg(ink, accent, rim))
+    write(f"{here}/maimai-q-logo-small.svg", svg(ink, accent, rim, small=True))
     write(f"{here}/maimai-q-logo-mono.svg", svg("#000000", "#000000"))
-    for name, (ground, ink, accent) in GROUNDS.items():
-        write(f"{here}/maimai-q-icon-{name}.svg", svg(ink, accent, ground=ground, radius=225))
+    for name, (ground, ink, accent, rim) in GROUNDS.items():
+        write(f"{here}/maimai-q-icon-{name}.svg", svg(ink, accent, rim, ground=ground, radius=225))
     # All four icons in one picture
     sheet = Image.new("RGBA", (4 * 256 + 5 * 32, 256 + 64), rgba("#E5E7EB"))
-    for i, (ground, ink, accent) in enumerate(GROUNDS.values()):
-        icon = picture(256, ink, accent, ground=ground, radius=0.225)
+    for i, (ground, ink, accent, rim) in enumerate(GROUNDS.values()):
+        icon = picture(256, ink, accent, rim, ground=ground, radius=0.225)
         sheet.alpha_composite(icon, (32 + i * 288, 32))
     write(f"{here}/maimai-q-icons-preview.png", sheet)
 
@@ -168,9 +172,9 @@ def main():
     res = {"terminal": "android/app/src/main/res", "management": "android/app/src/management/res",
            "local": "android/app/src/local/res", "player": "android/player-app/src/main/res"}
     for name, folder in res.items():
-        ground, ink, accent = GROUNDS[name]
+        ground, ink, accent, rim = GROUNDS[name]
         write(f"{folder}/drawable/ic_launcher_background.xml", background(ground))
-        write(f"{folder}/drawable/ic_launcher_foreground.xml", vector(108, 1500, ink, accent))
+        write(f"{folder}/drawable/ic_launcher_foreground.xml", vector(108, 1500, ink, accent, rim))
         if name in ("terminal", "player"):
             write(f"{folder}/drawable/ic_launcher_monochrome.xml", vector(108, 1500, "#FF000000", "#FF000000"))
     # The status bar's icon, 24 dp, filled out to its edges
@@ -178,10 +182,10 @@ def main():
           vector(24, 1000, "#FFFFFFFF", "#FFFFFFFF", small=True, k=1.12))
 
     # The web page
-    ground, ink, accent = GROUNDS["player"]
-    write("public-site/public/favicon.svg", svg(ink, accent, small=True, ground=ground, radius=225))
-    write("public-site/public/favicon-32.png", picture(32, ink, accent, small=True, ground=ground, radius=0.225))
-    write("public-site/public/apple-touch-icon.png", picture(180, ink, accent, ground=ground))
+    ground, ink, accent, rim = GROUNDS["player"]
+    write("public-site/public/favicon.svg", svg(ink, accent, rim, small=True, ground=ground, radius=225))
+    write("public-site/public/favicon-32.png", picture(32, ink, accent, rim, small=True, ground=ground, radius=0.225))
+    write("public-site/public/apple-touch-icon.png", picture(180, ink, accent, rim, ground=ground))
 
     # AppIcons.Logo of the player app: printed, to be pasted there (viewport 720, the shape alone)
     for part in shape():

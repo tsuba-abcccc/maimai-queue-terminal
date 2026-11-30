@@ -54,12 +54,12 @@ object AppIcons {
      * docs/branding/make_logo.py prints.
      */
     val Logo: ImageVector by lazy {
-        val ink = SolidColor(Color(0xFF141C2F))
+        val ink = SolidColor(Color(0xFF007AFF))
         ImageVector.Builder("Logo", 88.dp, 88.dp, 720f, 720f)
             .addPath(
                 pathData = addPathNodes("M522.77,611.55A321.78,321.78 0 1 1 611.55,522.77L537.97,473.61A233.29,233.29 0 1 0 473.61,537.97Z"),
                 fill = ink,
-                fillAlpha = 0.28f
+                fillAlpha = 0.30f
             )
             .addPath(
                 pathData = addPathNodes(
@@ -78,7 +78,7 @@ object AppIcons {
             )
             .addPath(
                 pathData = addPathNodes("M307.48,412.46a104.98,104.98 0 1 1 209.96,0a104.98,104.98 0 1 1 -209.96,0Z"),
-                fill = SolidColor(Color(0xFF007AFF))
+                fill = SolidColor(Color(0xFFFF9F0A))
             )
             .build()
     }

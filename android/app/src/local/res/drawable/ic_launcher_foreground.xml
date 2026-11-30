@@ -34,7 +34,7 @@
         android:fillColor="#FFFFFF"
         android:pathData="M1001.55,555.23A321.78,321.78 0 0 1 1049.6,671.22L962.81,688.49A233.29,233.29 0 0 0 927.97,604.39Z" />
     <path
-        android:fillColor="#CFE2FF"
+        android:fillColor="#FFD34D"
         android:pathData="M697.48,802.46a104.98,104.98 0 1 1 209.96,0a104.98,104.98 0 1 1 -209.96,0Z" />
     <path
         android:fillColor="#FFFFFF"
