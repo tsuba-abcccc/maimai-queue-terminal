@@ -12,6 +12,7 @@ const sharedFiles = [
   'MobileProfileCreationFlow.vue',
   'MobileProfileSettings.vue',
   'machineConfiguration.js',
+  'notificationKinds.js',
   'commandDelivery.js',
   'FriendPairFlow.vue',
   'OperationCircleButton.vue',

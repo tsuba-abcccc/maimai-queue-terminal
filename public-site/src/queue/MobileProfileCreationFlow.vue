@@ -2,6 +2,7 @@
 import { ArrowLeft, Check, RefreshCw, Smartphone, TriangleAlert, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import MobileProfileSettings from './MobileProfileSettings.vue'
+import { notificationSettings } from './notificationKinds.js'
 
 const props = defineProps({
   token: { type: String, required: true }
@@ -14,12 +15,7 @@ const PLAYER_PROFILE_CREATION_API_BASE = import.meta.env.VITE_PLAYER_PROFILE_CRE
 
 const DEFAULT_SETTINGS = {
   qq_visibility: 'PUBLIC_WEBSITE',
-  notification_enabled: true,
-  notify_queue_changes: true,
-  notify_playing_position: false,
-  notify_online_check_in: true,
-  notify_absence: true,
-  notify_machine_status: false
+  ...notificationSettings(null)
 }
 
 const step = ref('LOADING')
@@ -115,12 +111,7 @@ async function submit() {
       qq_number: draft.qq_number.trim(),
       password: draft.password,
       password_confirmation: draft.password_confirmation,
-      notification_enabled: draft.notification_enabled,
-      notify_queue_changes: draft.notify_queue_changes,
-      notify_playing_position: draft.notify_playing_position,
-      notify_online_check_in: draft.notify_online_check_in,
-      notify_absence: draft.notify_absence,
-      notify_machine_status: draft.notify_machine_status
+      ...notificationSettings(draft)
     }
     const result = await requestJson(`${sessionEndpoint.value}/complete`, {
       method: 'POST',

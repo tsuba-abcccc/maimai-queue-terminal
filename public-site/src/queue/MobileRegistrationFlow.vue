@@ -13,6 +13,7 @@ import {
 } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import MobileProfileSettings from './MobileProfileSettings.vue'
+import { notificationSettings } from './notificationKinds.js'
 import OperationIcon from './OperationIcon.vue'
 import { followOnSiteCheckIn } from './onSiteCheckIn.js'
 import PairedQueueTickBox from './PairedQueueTickBox.vue'
@@ -65,14 +66,7 @@ const COMMAND_API_BASE = import.meta.env.VITE_QUEUE_ONLINE_COMMAND_API_BASE ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-online/commands')
 const PROFILE_COOKIE = 'maimai_q_mobile_profile'
 const RESULT_POLL_INTERVAL = 1500
-const DEFAULT_NOTIFICATIONS = Object.freeze({
-  notification_enabled: true,
-  notify_queue_changes: true,
-  notify_playing_position: false,
-  notify_online_check_in: true,
-  notify_absence: true,
-  notify_machine_status: false
-})
+const DEFAULT_NOTIFICATIONS = Object.freeze(notificationSettings(null))
 const PROFILE_FORM_ERROR_CODES = new Set([
   'QQ_ALREADY_USED',
   'NICKNAME_ALREADY_USED',
@@ -82,7 +76,6 @@ const PROFILE_FORM_ERROR_CODES = new Set([
 const step = ref('LOADING')
 const session = ref(null)
 const profiles = ref([])
-const botQq = ref(null)
 const selectedProfile = ref(null)
 const searchText = ref('')
 const searching = ref(false)
@@ -428,14 +421,7 @@ function normalizeProfile(source) {
     qqNumber: source.qq_number || null,
     qqPresent: source.qq_present === true,
     qqPublic: source.qq_public === true,
-    notificationSettings: {
-      notification_enabled: source.notification_enabled !== false,
-      notify_queue_changes: source.notify_queue_changes !== false,
-      notify_playing_position: source.notify_playing_position === true,
-      notify_online_check_in: source.notify_online_check_in !== false,
-      notify_absence: source.notify_absence !== false,
-      notify_machine_status: source.notify_machine_status === true
-    },
+    notificationSettings: notificationSettings(source),
     setupComplete: source.setup_complete === true,
     // Whether this profile's player has already been shown the explanation of the tick box.
     pairedQueueExplanationShown: source.paired_machine_queueing_introduced === true,
@@ -559,7 +545,6 @@ async function loadProfiles(query) {
     sessionMachines.value = Array.isArray(payload.machines) ? payload.machines : []
     sessionBusinessHours.value = payload.business_hours || null
     if (machineChosenOnPhone.value && chosenMachineId.value) applyChosenMachine()
-    botQq.value = payload.bot_qq || null
     profiles.value = Array.isArray(payload.profiles)
       ? payload.profiles.map(normalizeProfile).filter(Boolean)
       : []
@@ -646,12 +631,7 @@ function returnFromConfirmation() {
 function notificationPayload(draft) {
   return {
     qq_visibility: draft.qq_visibility,
-    notification_enabled: draft.notification_enabled,
-    notify_queue_changes: draft.notify_queue_changes,
-    notify_playing_position: draft.notify_playing_position,
-    notify_online_check_in: draft.notify_online_check_in,
-    notify_absence: draft.notify_absence,
-    notify_machine_status: draft.notify_machine_status
+    ...notificationSettings(draft)
   }
 }
 
@@ -1094,7 +1074,7 @@ onBeforeUnmount(() => {
               <button v-for="value in ['SOLO', 'OPEN_TO_JOIN', 'ASK_EVERY_TIME']" :key="value" type="button"
                 :class="{ active: newProfileDraft.default_preference === value }" @click="newProfileDraft.default_preference = value">{{ preferenceLabel(value) }}</button>
             </div></fieldset>
-            <MobileProfileSettings :settings="newProfileDraft" :bot-qq="botQq"
+            <MobileProfileSettings :settings="newProfileDraft"
               @change="updateDraft(newProfileDraft, $event)" />
             <p v-if="errorDetail" class="mobile-form-error" role="alert">{{ errorDetail }}</p>
             <button class="mobile-primary" type="submit" :disabled="!newProfileValid">继续核对</button>
@@ -1109,7 +1089,7 @@ onBeforeUnmount(() => {
           <form class="mobile-form" @submit.prevent="continueProfileCompletion">
             <label v-if="!selectedProfile.qqPresent"><span>QQ 号</span><input v-model="completionDraft.qq_number" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="5 至 12 位数字" @input="completionDraft.qq_number = completionDraft.qq_number.replace(/\D/g, '').slice(0, 12)" /></label>
             <p v-else class="mobile-information"><Check :size="17" aria-hidden="true" />原有 QQ 会继续保留，无需重新填写。</p>
-            <MobileProfileSettings :settings="completionDraft" :bot-qq="botQq"
+            <MobileProfileSettings :settings="completionDraft"
               @change="updateDraft(completionDraft, $event)" />
             <p v-if="errorDetail" class="mobile-form-error" role="alert">{{ errorDetail }}</p>
             <button class="mobile-primary" type="submit" :disabled="!completionValid">继续核对</button>

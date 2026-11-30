@@ -1,19 +1,12 @@
 <script setup>
+import { NOTIFICATION_KINDS, NOTIFICATIONS_LINE, NOTIFICATIONS_OFF_LINE, NOTIFICATIONS_SWITCH_TITLE } from './notificationKinds.js'
+
 defineProps({
   settings: { type: Object, required: true },
-  botQq: { type: String, default: null },
   showVisibility: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['change'])
-
-const notificationOptions = [
-  ['notify_queue_changes', '队列状态变化'],
-  ['notify_online_check_in', '线上登记与签到'],
-  ['notify_absence', '暂缓一次、暂时离开和未到场'],
-  ['notify_playing_position', '游玩位置变化'],
-  ['notify_machine_status', '机台及营业状态']
-]
 
 function update(key, value) {
   emit('change', { key, value })
@@ -34,18 +27,19 @@ function update(key, value) {
     <legend>排队通知</legend>
     <label class="mobile-toggle is-master">
       <span>
-        <strong>排队通知</strong>
-        <small>需要添加 QQ Bot<template v-if="botQq">（{{ botQq }}）</template>为好友，才能接收主动私信。</small>
+        <strong>{{ NOTIFICATIONS_SWITCH_TITLE }}</strong>
+        <small>{{ NOTIFICATIONS_OFF_LINE }}</small>
       </span>
       <input type="checkbox" :checked="settings.notification_enabled"
         @change="update('notification_enabled', $event.target.checked)" />
     </label>
-    <label v-for="option in notificationOptions" :key="option[0]" class="mobile-toggle">
-      <span>{{ option[1] }}</span>
-      <input type="checkbox" :checked="settings[option[0]]" :disabled="!settings.notification_enabled"
-        @change="update(option[0], $event.target.checked)" />
+    <label v-for="kind in NOTIFICATION_KINDS" :key="kind.field" class="mobile-toggle">
+      <span><strong>{{ kind.title }}</strong><small>{{ kind.line }}</small></span>
+      <input type="checkbox" :checked="settings[kind.field]" :disabled="!settings.notification_enabled"
+        @change="update(kind.field, $event.target.checked)" />
     </label>
   </fieldset>
+  <p class="mobile-notifications-line">{{ NOTIFICATIONS_LINE }}</p>
 </template>
 
 <style scoped>
@@ -56,6 +50,7 @@ legend { margin-bottom: 8px; padding: 0; color: var(--mobile-secondary); font-si
 .mobile-choice-row button.active { border-color: color-mix(in srgb, var(--mobile-blue) 62%, var(--mobile-separator)); color: var(--mobile-blue); background: var(--mobile-soft-blue); font-weight: 620; }
 .mobile-notifications { overflow: hidden; border: 1px solid var(--mobile-separator); border-radius: 8px; background: var(--mobile-card); }
 .mobile-notifications > legend { margin: 0 12px; padding: 0 5px; }
+.mobile-notifications-line { margin: 8px 2px 0; color: var(--mobile-secondary); font-size: 12px; line-height: 1.5; }
 .mobile-toggle { display: flex; min-height: 48px; padding: 10px 13px; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid var(--mobile-separator); }
 .mobile-toggle:last-child { border-bottom: 0; }
 .mobile-toggle > span { color: var(--mobile-text); font-size: 13px; font-weight: 580; }

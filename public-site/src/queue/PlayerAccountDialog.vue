@@ -2,6 +2,13 @@
 import { Bell, Camera, ChevronDown, ChevronRight, CircleCheck, Clock3, LogIn, LogOut, Pencil, Save, ShieldCheck, TriangleAlert, UserRound, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FriendPairFlow from './FriendPairFlow.vue'
+import {
+  NOTIFICATION_KINDS,
+  NOTIFICATIONS_LINE,
+  NOTIFICATIONS_OFF_LINE,
+  NOTIFICATIONS_SWITCH_TITLE,
+  notificationSettings
+} from './notificationKinds.js'
 import OperationCircleButton from './OperationCircleButton.vue'
 import OperationCircleRow from './OperationCircleRow.vue'
 import OperationIcon from './OperationIcon.vue'
@@ -198,12 +205,7 @@ function createProfileDraft(profile) {
     default_preference: profile.default_preference || 'ASK_EVERY_TIME',
     qq_number: profile.qq_number || '',
     qq_visibility: profile.qq_visibility || 'PUBLIC_WEBSITE',
-    notification_enabled: profile.notification_enabled !== false,
-    notify_queue_changes: profile.notify_queue_changes !== false,
-    notify_playing_position: profile.notify_playing_position === true,
-    notify_online_check_in: profile.notify_online_check_in !== false,
-    notify_absence: profile.notify_absence !== false,
-    notify_machine_status: profile.notify_machine_status === true,
+    ...notificationSettings(profile),
     terminal_editing_allowed: profile.terminal_editing_allowed === true,
     visited_venues_public: profile.visited_venues_public !== false
   }
@@ -1478,16 +1480,15 @@ onBeforeUnmount(() => {
         <form v-else-if="activeSection === 'notifications' && profileDraft" class="account-settings-form" @submit.prevent="saveProfile">
           <label class="account-toggle account-toggle-primary">
             <input v-model="profileDraft.notification_enabled" type="checkbox" />
-            <span><strong>排队通知总开关</strong><small>关闭后不会接收任何排队通知。</small></span>
+            <span><strong>{{ NOTIFICATIONS_SWITCH_TITLE }}</strong><small>{{ NOTIFICATIONS_OFF_LINE }}</small></span>
           </label>
-          <p class="account-permission-note">通知由 QQ Bot 发送；需要添加 QQ Bot 为好友，才能接收主动私信。</p>
+          <p class="account-permission-note">{{ NOTIFICATIONS_LINE }}</p>
           <fieldset class="account-fieldset">
             <legend><Bell :size="15" />通知分项</legend>
-            <label class="account-toggle"><input v-model="profileDraft.notify_queue_changes" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>队列状态变化</span></label>
-            <label class="account-toggle"><input v-model="profileDraft.notify_online_check_in" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>线上登记与签到</span></label>
-            <label class="account-toggle"><input v-model="profileDraft.notify_absence" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>暂缓一次、暂时离开和未到场</span></label>
-            <label class="account-toggle"><input v-model="profileDraft.notify_playing_position" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>游玩位置变化</span></label>
-            <label class="account-toggle"><input v-model="profileDraft.notify_machine_status" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>机台及营业状态</span></label>
+            <label v-for="kind in NOTIFICATION_KINDS" :key="kind.field" class="account-toggle">
+              <input v-model="profileDraft[kind.field]" type="checkbox" :disabled="!profileDraft.notification_enabled" />
+              <span><strong>{{ kind.title }}</strong><small>{{ kind.line }}</small></span>
+            </label>
           </fieldset>
           <fieldset class="account-fieldset">
             <legend>隐私与终端权限</legend>
