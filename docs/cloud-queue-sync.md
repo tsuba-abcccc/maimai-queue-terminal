@@ -367,6 +367,18 @@ Content-Type: application/json; charset=utf-8
 
 终端持有机厅 ID、线上访问已放行且同步方式不是测试同步时，每 `30` 秒读取一次。服务端返回 `null` 或本机有尚未上传的修改时，终端用 `PUT` 提交本机时间表；服务端的时间表与本机不同时，本机改用服务端的版本。收到 `VENUE_MISMATCH` 时终端进入机厅不一致状态；收到 `404` 或 `405` 时 `5` 分钟后再试；其他失败从 `2` 秒开始重试，间隔逐次加倍，最长 `60` 秒。
 
+### 读取和保存终端设置（下个版本）
+
+`GET /api/queue-terminal/synced-settings`、`PUT /api/queue-terminal/synced-settings`
+
+现场终端的应用设置，按机厅保存一份，供重装或更换的终端取回。营业时间仍走上面的接口；服务器地址、令牌、同步开关和同步方式、管理端接管状态不在其中。认证和机厅核对与营业时间接口相同，另外必须带 `X-Device-ID`（记录由哪台终端保存）。带 `X-Queue-Sync-Mode: test` 时返回 `409` `TEST_DATA`。
+
+响应包含 `ok`、`venue` 和 `kept`。从未保存过时 `kept` 为 `null`；否则是 `revision`、`updated_at`（毫秒）、`terminal_id`、`terminal_name` 和 `settings`。已保存的内容无法通过校验时 `settings` 为 `null`，`revision` 不变。
+
+`settings` 的字段：`format`（`1`）、`queue_rules`（`allow_defer_one_round`、`allow_temporary_leave`、`allow_online_registration`）、`show_common_play_preview`、`onebot_sync_enabled`、`machine_groups`、`default_machine_group_id`、`machines`、`paired_machine_queue_settings` 和 `size_level`（`0` 至 `50`）。机台、分组和一对机台的格式和校验与管理端的 `terminal-settings` 命令相同；字段必须正好是这些。`format` 不同时返回 `400` `UNSUPPORTED_SETTINGS`。
+
+`PUT` 的请求体是 `expected_revision`（要替换的那一份的编号，还没有时为 `0`）和 `settings`。内容与已保存的相同时不产生新编号；编号不符时不保存，返回 `409` `SETTINGS_CHANGED` 和当前的 `kept`。
+
 ### 终端核对流程
 
 首次设置完成、修改服务器地址或同步令牌、重新开启与服务端同步，或从尚无机厅身份的旧版本升级之后，终端先核对服务器身份。核对完成之前不上传快照，也不调用终端回流接口；现场排队不受影响。

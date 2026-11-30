@@ -1596,7 +1596,7 @@ private fun parseTerminalSettingsUpdate(command: JSONObject?): TerminalSettingsU
     }
 }
 
-private fun JSONObject.toManagedMachineConfiguration(machineId: MachineId): MachineConfiguration {
+internal fun JSONObject.toManagedMachineConfiguration(machineId: MachineId): MachineConfiguration {
     val configuration = getJSONObject("configuration")
     return normalizeMachineConfiguration(
         machineId,

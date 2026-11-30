@@ -1088,7 +1088,7 @@ private fun parseLogs(response: String): ManagementLogsPage {
     )
 }
 
-private fun MachineConfiguration.toTerminalSettingsJson(): JSONObject = JSONObject().apply {
+internal fun MachineConfiguration.toTerminalSettingsJson(): JSONObject = JSONObject().apply {
     put("game_type", gameType.name)
     put("custom_game_type", customGameType.trim().ifBlank { JSONObject.NULL })
     put("server", server.name)

@@ -214,6 +214,122 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(409, rejected.status_code)
         self.assertEqual("VENUE_ID_REQUIRED", rejected.get_json()["code"])
 
+    def synced_venue_settings(self, **changes):
+        """Settings as a terminal keeps them on the server, for two machines in one group."""
+        snapshot, _ = self.management_pair_settings_snapshot()
+        body = self.management_terminal_settings_body(
+            snapshot, "00000000-0000-0000-0000-000000000801"
+        )
+        settings = {
+            "format": 1,
+            "queue_rules": {
+                "allow_defer_one_round": True,
+                "allow_temporary_leave": False,
+                "allow_online_registration": True,
+            },
+            "show_common_play_preview": True,
+            "onebot_sync_enabled": False,
+            "machine_groups": body["machine_groups"],
+            "default_machine_group_id": body["default_machine_group_id"],
+            "machines": body["machines"],
+            "paired_machine_queue_settings": {
+                "enabled": True,
+                "pairs": [[body["machines"][name]["stable_id"] for name in ("A", "B")]],
+            },
+            "size_level": 3,
+        }
+        settings.update(changes)
+        return settings
+
+    def put_synced_settings(self, settings, expected_revision, headers=None):
+        return self.client.put(
+            "/api/queue-terminal/synced-settings",
+            json={"expected_revision": expected_revision, "settings": settings},
+            headers=headers or self.schema_eight_terminal_headers(),
+        )
+
+    def test_a_replaced_terminal_gets_the_settings_of_the_venue_back(self):
+        headers = self.schema_eight_terminal_headers()
+        empty = self.client.get("/api/queue-terminal/synced-settings", headers=headers)
+        self.assertEqual(200, empty.status_code, empty.get_json())
+        self.assertIsNone(empty.get_json()["kept"])
+
+        settings = self.synced_venue_settings()
+        saved = self.put_synced_settings(settings, 0)
+        self.assertEqual(200, saved.status_code, saved.get_json())
+        self.assertEqual(1, saved.get_json()["kept"]["revision"])
+
+        # A replaced or reset terminal has a new id and reads the same settings.
+        self.app.config["ALLOWED_DEVICE_ID"] = ""
+        read = self.client.get(
+            "/api/queue-terminal/synced-settings", headers={**headers, "X-Device-ID": "terminal-2"}
+        ).get_json()["kept"]
+        self.assertEqual("terminal-1", read["terminal_id"])
+        for key in ("queue_rules", "paired_machine_queue_settings", "size_level", "machines"):
+            self.assertEqual(settings[key], read["settings"][key], key)
+
+    def test_settings_changed_elsewhere_are_not_overwritten(self):
+        first = self.synced_venue_settings()
+        self.assertEqual(200, self.put_synced_settings(first, 0).status_code)
+        second = self.synced_venue_settings(show_common_play_preview=False)
+        self.assertEqual(2, self.put_synced_settings(second, 1).get_json()["kept"]["revision"])
+        late = self.put_synced_settings(self.synced_venue_settings(onebot_sync_enabled=True), 1)
+        self.assertEqual(409, late.status_code)
+        self.assertEqual("SETTINGS_CHANGED", late.get_json()["code"])
+        self.assertEqual(2, late.get_json()["kept"]["revision"])
+        self.assertIs(False, late.get_json()["kept"]["settings"]["show_common_play_preview"])
+        # The same settings again are no change, whatever number the terminal knew.
+        again = self.put_synced_settings(second, 0)
+        self.assertEqual(200, again.status_code)
+        self.assertEqual(2, again.get_json()["kept"]["revision"])
+
+    def test_synced_settings_take_nothing_that_is_not_one_of_the_settings(self):
+        headers = self.schema_eight_terminal_headers()
+        for settings in (
+            self.synced_venue_settings(queue_sync_token="x" * 32),
+            self.synced_venue_settings(queue_rules={"allow_defer_one_round": True}),
+            self.synced_venue_settings(show_common_play_preview="yes"),
+            self.synced_venue_settings(size_level=-1),
+            {key: value for key, value in self.synced_venue_settings().items() if key != "machines"},
+            "text",
+        ):
+            self.assertEqual(400, self.put_synced_settings(settings, 0).status_code, settings)
+        newer = self.put_synced_settings(self.synced_venue_settings(format=2), 0)
+        self.assertEqual(400, newer.status_code)
+        self.assertEqual("UNSUPPORTED_SETTINGS", newer.get_json()["code"])
+        self.assertEqual(
+            401, self.client.get("/api/queue-terminal/synced-settings").status_code
+        )
+        wrong_venue = {**headers, "X-Queue-Venue-ID": "00000000-0000-0000-0000-000000000999"}
+        self.assertEqual(
+            409,
+            self.client.get("/api/queue-terminal/synced-settings", headers=wrong_venue).status_code,
+        )
+        test_mode = self.put_synced_settings(
+            self.synced_venue_settings(), 0, headers={**headers, "X-Queue-Sync-Mode": "test"}
+        )
+        self.assertEqual(409, test_mode.status_code)
+        self.assertEqual("TEST_DATA", test_mode.get_json()["code"])
+        read = self.client.get("/api/queue-terminal/synced-settings", headers=headers).get_json()
+        self.assertIsNone(read["kept"])
+
+    def test_settings_that_can_no_longer_be_read_are_replaced_by_the_next_save(self):
+        self.put_synced_settings(self.synced_venue_settings(), 0)
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.execute("UPDATE venue_synced_settings SET settings_json = '{}'")
+            connection.commit()
+        finally:
+            connection.close()
+        read = self.client.get(
+            "/api/queue-terminal/synced-settings", headers=self.schema_eight_terminal_headers()
+        ).get_json()["kept"]
+        self.assertEqual(1, read["revision"])
+        self.assertIsNone(read["settings"])
+        replaced = self.put_synced_settings(self.synced_venue_settings(), 1)
+        self.assertEqual(200, replaced.status_code)
+        self.assertEqual(2, replaced.get_json()["kept"]["revision"])
+
     def test_player_account_binding_profile_update_and_password_change(self):
         snapshot = self.remote_ready_snapshot()
         published = self.client.post(

@@ -949,6 +949,20 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             connection.execute(
                 "ALTER TABLE venue ADD COLUMN business_hours_json TEXT"
             )
+        # The terminal's settings, kept for the venue and not for a terminal: a replaced or reset
+        # terminal has a new id, and gets them back (docs/plans/settings-sync-plan-2026-11.md).
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS venue_synced_settings (
+                venue_id TEXT PRIMARY KEY,
+                settings_json TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                terminal_id TEXT NOT NULL,
+                FOREIGN KEY(venue_id) REFERENCES venue(venue_id)
+            )
+            """
+        )
         active_venue = connection.execute(
             "SELECT venue_id FROM venue WHERE profile_scope_id = ?",
             (profile_scope_id,),
@@ -1814,6 +1828,16 @@ def register_routes(app: Flask) -> None:
         if venue_error is not None:
             return venue_error
         return read_or_update_venue_settings()
+
+    @app.route("/api/queue-terminal/synced-settings", methods=["GET", "PUT"])
+    def queue_terminal_synced_settings():
+        authorization_error = authorize_terminal()
+        if authorization_error is not None:
+            return authorization_error
+        venue_error = authorize_terminal_venue()
+        if venue_error is not None:
+            return venue_error
+        return read_or_update_synced_settings()
 
     @app.post("/api/queue-terminal/player-bindings")
     def queue_terminal_create_player_binding():
@@ -6037,6 +6061,163 @@ def read_or_update_venue_settings():
             "business_hours": read_stored_venue_business_hours(venue),
         }
     )
+
+
+SYNCED_SETTINGS_FORMAT = 1
+MAX_TERMINAL_SIZE_LEVEL = 50
+
+
+def normalize_synced_settings(source: Any) -> dict[str, Any]:
+    """
+    The settings a terminal keeps on the server, checked as the management app's settings are
+    (normalize_management_machine_settings). Business hours have their own channel
+    (venue-settings); tokens, addresses and the switches of syncing itself are never kept here.
+    """
+    if not isinstance(source, dict):
+        raise ValidationError("settings 必须是对象。")
+    if source.get("format") != SYNCED_SETTINGS_FORMAT:
+        raise ValidationError("这台服务端不支持这个格式的设置。", code="UNSUPPORTED_SETTINGS")
+    if set(source) != {
+        "format",
+        "queue_rules",
+        "show_common_play_preview",
+        "onebot_sync_enabled",
+        "machine_groups",
+        "default_machine_group_id",
+        "machines",
+        "paired_machine_queue_settings",
+        "size_level",
+    }:
+        raise ValidationError("settings 的字段不完整。")
+    rules = source["queue_rules"]
+    rule_names = ("allow_defer_one_round", "allow_temporary_leave", "allow_online_registration")
+    if not isinstance(rules, dict) or set(rules) != set(rule_names):
+        raise ValidationError("queue_rules 的字段不完整。")
+    machines, groups, default_group_id = normalize_management_machine_settings(source)
+    return {
+        "format": SYNCED_SETTINGS_FORMAT,
+        "queue_rules": {name: read_boolean(rules, name) for name in rule_names},
+        "show_common_play_preview": read_boolean(source, "show_common_play_preview"),
+        "onebot_sync_enabled": read_boolean(source, "onebot_sync_enabled"),
+        "machine_groups": groups,
+        "default_machine_group_id": default_group_id,
+        "machines": machines,
+        "paired_machine_queue_settings": normalize_paired_machine_queue_settings(
+            source["paired_machine_queue_settings"],
+            {
+                machine["stable_id"]: machine["configuration"]["capacity"]
+                for machine in machines.values()
+            },
+        ),
+        "size_level": read_integer(
+            source, "size_level", minimum=0, maximum=MAX_TERMINAL_SIZE_LEVEL
+        ),
+    }
+
+
+def read_synced_settings(
+    connection: sqlite3.Connection, venue_id: str
+) -> dict[str, Any] | None:
+    row = connection.execute(
+        """
+        SELECT kept.settings_json, kept.revision, kept.updated_at, kept.terminal_id,
+               terminal.display_name
+        FROM venue_synced_settings AS kept
+        LEFT JOIN registered_terminal AS terminal ON terminal.terminal_id = kept.terminal_id
+        WHERE kept.venue_id = ?
+        """,
+        (venue_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        settings = normalize_synced_settings(json.loads(row["settings_json"]))
+    except (TypeError, ValueError, json.JSONDecodeError, ValidationError):
+        # As for the business hours: a value that can no longer be read counts as none, but
+        # keeps its number, so that the next save replaces exactly it.
+        settings = None
+    return {
+        "revision": row["revision"],
+        "updated_at": row["updated_at"] * 1000,
+        "terminal_id": row["terminal_id"],
+        "terminal_name": row["display_name"],
+        "settings": settings,
+    }
+
+
+def read_or_update_synced_settings():
+    """
+    GET and PUT /api/queue-terminal/synced-settings.
+
+    A PUT names the number of the settings it replaces (0 for none yet). When another change
+    came in between, nothing is saved and the answer holds what is kept now, so that the person
+    at the terminal decides.
+    """
+    terminal_id = request.headers.get("X-Device-ID", "").strip()
+    if not terminal_id or len(terminal_id) > 100:
+        return jsonify({"ok": False, "error": "终端编号无效。"}), 400
+    if request.headers.get("X-Queue-Sync-Mode", "").strip().lower() == "test":
+        return jsonify(
+            {"ok": False, "code": "TEST_DATA", "error": "测试同步不读取也不保存机厅的设置。"}
+        ), 409
+    source = request.get_json(silent=True) if request.method == "PUT" else None
+    settings = expected_revision = None
+    if request.method == "PUT":
+        if not isinstance(source, dict) or set(source) != {"expected_revision", "settings"}:
+            return jsonify(
+                {"ok": False, "error": "请求内容必须只包含 expected_revision 和 settings。"}
+            ), 400
+        try:
+            expected_revision = read_integer(
+                source, "expected_revision", minimum=0, maximum=2**53
+            )
+            settings = normalize_synced_settings(source["settings"])
+        except ValidationError as error:
+            return jsonify(validation_error_payload(error)), 400
+
+    now = int(time.time())
+    with open_database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        venue = read_active_venue(connection)
+        kept = read_synced_settings(connection, venue["venue_id"])
+        current_revision = 0 if kept is None else kept["revision"]
+        # The same settings again (a repeated request, or both sides changed alike) are no change.
+        same = kept is not None and kept["settings"] == settings
+        conflict = (
+            request.method == "PUT" and not same and expected_revision != current_revision
+        )
+        if request.method == "PUT" and not same and not conflict:
+            connection.execute(
+                """
+                INSERT INTO venue_synced_settings
+                    (venue_id, settings_json, revision, updated_at, terminal_id)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(venue_id) DO UPDATE SET
+                    settings_json = excluded.settings_json,
+                    revision = excluded.revision,
+                    updated_at = excluded.updated_at,
+                    terminal_id = excluded.terminal_id
+                """,
+                (
+                    venue["venue_id"],
+                    json.dumps(settings, ensure_ascii=False, separators=(",", ":")),
+                    current_revision + 1,
+                    now,
+                    terminal_id,
+                ),
+            )
+            kept = read_synced_settings(connection, venue["venue_id"])
+        connection.commit()
+    if conflict:
+        return jsonify(
+            {
+                "ok": False,
+                "code": "SETTINGS_CHANGED",
+                "error": "服务端保存的设置已由其他操作修改。",
+                "kept": kept,
+            }
+        ), 409
+    return jsonify({"ok": True, "venue": serialize_venue(venue), "kept": kept})
 
 
 def serialize_venue(venue: sqlite3.Row) -> dict[str, Any]:

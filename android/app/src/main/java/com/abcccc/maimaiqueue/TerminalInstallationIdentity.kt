@@ -83,6 +83,16 @@ internal sealed interface VenueSettingsFetchResult {
         VenueSettingsFetchResult
 }
 
+internal sealed interface SyncedSettingsResult {
+    /** [kept] is null when the server has none yet. */
+    data class Success(val kept: KeptSettings?) : SyncedSettingsResult
+    /** Not saved: other settings came in between, [kept]. */
+    data class Changed(val kept: KeptSettings?) : SyncedSettingsResult
+    /** The server is older than this, or does not take this format; the terminal keeps its own. */
+    data object UnsupportedServer : SyncedSettingsResult
+    data class Failure(val detail: String, val venueMismatch: Boolean = false) : SyncedSettingsResult
+}
+
 internal class LocalTerminalInstallationRepository(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
         PREFERENCES_NAME,
@@ -343,6 +353,21 @@ internal class HttpTerminalInstallationClient(
         expectedVenueId = expectedVenueId
     )
 
+    suspend fun fetchSyncedSettings(expectedVenueId: String): SyncedSettingsResult =
+        requestSyncedSettings(body = null, expectedVenueId = expectedVenueId)
+
+    /** Replaces the settings numbered [expectedRevision] (0 for none yet), or nothing. */
+    suspend fun putSyncedSettings(
+        settings: SyncedSettings,
+        expectedRevision: Long,
+        expectedVenueId: String
+    ): SyncedSettingsResult = requestSyncedSettings(
+        body = JSONObject()
+            .put("expected_revision", expectedRevision)
+            .put("settings", settings.toJson()),
+        expectedVenueId = expectedVenueId
+    )
+
     private suspend fun request(body: JSONObject?): TerminalInstallationFetchResult =
         withContext(Dispatchers.IO) {
             val requestConfiguration = configuration
@@ -463,6 +488,77 @@ internal class HttpTerminalInstallationClient(
             VenueSettingsFetchResult.Failure(queuePublishFailureDetail(error))
         }
     }
+
+    private suspend fun requestSyncedSettings(
+        body: JSONObject?,
+        expectedVenueId: String
+    ): SyncedSettingsResult = withContext(Dispatchers.IO) {
+        val requestConfiguration = configuration
+        if (!requestConfiguration.isValid || expectedVenueId.isBlank()) {
+            return@withContext SyncedSettingsResult.Failure("服务器连接配置无效。")
+        }
+        runCatching {
+            val endpoint = requestConfiguration.endpoint.trimEnd('/')
+                .substringBeforeLast('/') + "/queue-terminal/synced-settings"
+            val bytes = body?.toString()?.toByteArray(Charsets.UTF_8)
+            val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = if (bytes == null) "GET" else "PUT"
+                connectTimeout = INSTALLATION_NETWORK_TIMEOUT_MILLIS
+                readTimeout = INSTALLATION_NETWORK_TIMEOUT_MILLIS
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Authorization", "Bearer ${requestConfiguration.token}")
+                setTerminalIdentityHeaders(terminalIdentity)
+                setRequestProperty("X-Queue-Schema-Version", CURRENT_SCHEMA_VERSION.toString())
+                setRequestProperty("X-Queue-Venue-ID", expectedVenueId)
+                if (bytes != null) {
+                    doOutput = true
+                    setFixedLengthStreamingMode(bytes.size)
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+            }
+            try {
+                if (bytes != null) connection.outputStream.use { it.write(bytes) }
+                val responseCode = connection.responseCode
+                val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
+                val text = stream?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText().take(MAX_SYNCED_SETTINGS_RESPONSE) }.orEmpty()
+                parseSyncedSettingsResponse(responseCode, text)
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            SyncedSettingsResult.Failure(queuePublishFailureDetail(error))
+        }
+    }
+}
+
+/** What the server's answer to a request about the kept settings means. */
+internal fun parseSyncedSettingsResponse(responseCode: Int, body: String): SyncedSettingsResult {
+    if (responseCode == 404 || responseCode == 405) return SyncedSettingsResult.UnsupportedServer
+    val payload = runCatching { JSONObject(body) }.getOrNull()
+    if (responseCode in 200..299) {
+        return if (payload == null) {
+            SyncedSettingsResult.Failure("服务器返回的内容无法识别。")
+        } else {
+            runCatching {
+                SyncedSettingsResult.Success(parseKeptSettings(payload.optJSONObject("kept")))
+            }.getOrElse { SyncedSettingsResult.Failure("服务器返回的内容无法识别。") }
+        }
+    }
+    val code = payload?.optString("code")
+    if (code == "SETTINGS_CHANGED") {
+        return runCatching {
+            SyncedSettingsResult.Changed(parseKeptSettings(payload.optJSONObject("kept")))
+        }.getOrElse { SyncedSettingsResult.Failure("服务器返回的内容无法识别。") }
+    }
+    if (code == "UNSUPPORTED_SETTINGS") return SyncedSettingsResult.UnsupportedServer
+    return SyncedSettingsResult.Failure(
+        detail = payload?.optString("error")?.trim()?.takeIf(String::isNotEmpty)
+            ?: "服务器返回 HTTP $responseCode。",
+        venueMismatch = code == "VENUE_MISMATCH"
+    )
 }
 
 internal fun parseTerminalInstallationIdentity(payload: JSONObject): TerminalInstallationIdentity {
@@ -737,4 +833,5 @@ internal const val MAX_VENUE_NAME_CHARACTERS = 40
 internal const val MAX_TERMINAL_NAME_CHARACTERS = 24
 internal const val LAST_ONBOARDING_STEP = 3
 private const val INSTALLATION_NETWORK_TIMEOUT_MILLIS = 8_000
+private const val MAX_SYNCED_SETTINGS_RESPONSE = 256 * 1024
 private val VENUE_CODE_PATTERN = Regex("^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$")
