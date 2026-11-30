@@ -33,7 +33,7 @@
 - `queue_rules`：当前是否允许暂缓一次、暂时离开和创建线上登记，供网站、服务器、Bot 与终端共同校验和展示。服务端只保存 `allow_defer_one_round`、`allow_temporary_leave` 和 `allow_online_registration` 三个布尔值：对象存在时前两项必填，第三项缺省为 `true`；整个对象缺省时三项均为 `true`。是否显示共同游玩预览不在其中，见下文的 `show_common_play_preview`。
 - 登记字段 `online_registration_pending_check_in`：该登记是否由网站或 Bot 建立且仍未在现场签到。
 
-版本 5 增加玩家资料版本、使用记录、QQ 公开范围和通知设置，并为“使用移动设备登记”提供终端确认命令。旧协议上传的资料会使用保守默认值迁移，不会因此公开 QQ。
+版本 5 增加玩家资料版本、使用记录、QQ 公开范围和通知设置（下个版本起另有四个新通知字段，见“排队通知的设置”），并为“使用移动设备登记”提供终端确认命令。旧协议上传的资料会使用保守默认值迁移，不会因此公开 QQ。
 
 版本 6 增加：
 
@@ -71,7 +71,7 @@
 - 单人游玩的登记允许后方的登记越过（2026-11-26 加入）的三个字段：登记字段 `allows_passing`（布尔值，缺省为 `false`，终端只在为 `true` 时发送）、登记字段 `passing_over`（登记编号的数组，缺省为空数组）和顶层字段 `supported_queue_operations`（操作名称的数组，缺省为空数组，旧版终端不发送）。含义和校验规则见“当前队列”和“单人游玩的登记允许后方的登记越过”。
 - 轮空一次与延后登记的限制（2026-11 加入）的三个登记字段：`skips_one_turn`（将轮空一次）、`defer_one_round_used`（暂缓一次已经使用、此后尚未游玩一轮）和 `online_registration_not_played`（已签到的线上登记尚未游玩一轮），都是布尔值，缺省为 `false`。`skips_one_turn` 为 `true` 时 `temporary_away_skipped_turns` 也可以不为 `0`。含义和校验规则见“当前队列”。
 
-- 登记字段 `next_group`（布尔值，缺省为 `false`，终端只在为 `true` 时发送，1.1.0 加入）：这份等待中的登记属于所在机台下一组进入游玩位置的登记。终端按结束本轮时选出下一组的同一规则计算（两台机台之间可能安排过来的登记也计算在内），机台停止使用时没有下一组。移动端据此发出“即将轮到”的提醒，见“移动端（玩家应用）接口”。服务端只在本人状态接口中返回它，游玩位置中的登记一律为 `false`。
+- 登记字段 `next_group`（布尔值，缺省为 `false`，终端只在为 `true` 时发送，1.1.0 加入）：这份等待中的登记属于所在机台下一组进入游玩位置的登记。终端按结束本轮时选出下一组的同一规则计算（两台机台之间可能安排过来的登记也计算在内），机台停止使用时没有下一组。下个版本起，未签到的线上登记如果会在下一组进入游玩位置时错过这一次，也标为 `true`，移动端据此提醒“即将轮到，请尽快签到”（1.1.0 的终端从不标记未签到的登记，这条提醒实际不会出现）。移动端据此发出“即将轮到”的提醒，见“移动端（玩家应用）接口”。服务端只在本人状态接口中返回它，游玩位置中的登记一律为 `false`。
 
 终端在版本 7 和版本 8 的请求体中都发送上述两组管理字段，`recent_usage_at` 只在版本 8 中发送。
 
@@ -173,7 +173,7 @@ Content-Type: application/json; charset=utf-8
 - 重复上传同一 `revision` 会被接受，覆盖已保存的快照并刷新接收时间，心跳依靠这一点。
 - 事件按 `event_id` 去重。重复事件不会新建记录，只回填此前为空的 `machine_stable_id` 和 `machine_name`。
 - `website_remote_enabled` 为 `false` 时，服务端拒绝该终端尚未被领取的以下待执行命令：`MOBILE_DEVICE_REGISTRATION`、`MANAGEMENT_QUEUE_ACTION`、`UPDATE_TERMINAL_POLICY`、`SET_REGISTRATION_AVAILABILITY`、`UPDATE_TERMINAL_SETTINGS`、`UPDATE_MACHINE_STATUS`、`DELETE_PLAYER_PROFILE`，以及 `operation_source` 为 `WEBSITE_REMOTE` 的命令；同时使该终端仍开放的移动设备登记会话失效。
-- `onebot_sync_enabled` 为 `false` 时，服务端删除当前队列批次的通知收件关系，并拒绝该终端尚未被领取的 `UPDATE_PLAYER_PROFILE` 命令和 `operation_source` 为 `QQ_BOT` 的命令。
+- `onebot_sync_enabled` 为 `false` 时，服务端不再向 QQ Bot 提供当前队列批次的通知收件关系（移动端照常；`1.1.0` 及更早会一并删除），并拒绝该终端尚未被领取的 `UPDATE_PLAYER_PROFILE` 命令和 `operation_source` 为 `QQ_BOT` 的命令。
 
 队列批次和修订号按以下规则处理：
 
@@ -199,7 +199,19 @@ Content-Type: application/json; charset=utf-8
   "machine_name": "左侧·机台 A",
   "registration_ids": ["a10f5015a2e85b12e20af507"],
   "operation_source": "ON_SITE_TERMINAL",
-  "notification_categories": ["QUEUE_CHANGES"]
+  "notification_categories": ["QUEUE_CHANGES"],
+  "player_notices": [
+    {
+      "registration_id": "a10f5015a2e85b12e20af507",
+      "kind": "ORDER_CHANGED",
+      "category": "REGISTRATION",
+      "topic": "order",
+      "title": "等待顺序已调整",
+      "text": "现场调整了等待顺序，这份登记由位置 A2 移至位置 A4。",
+      "later_text": "现场调整了等待顺序，这份登记已后移。",
+      "quiet": false
+    }
+  ]
 }
 ```
 
@@ -211,6 +223,7 @@ Content-Type: application/json; charset=utf-8
 - `registration_ids`：必填数组，最多 `200` 项，每项是 24 位小写十六进制的登记编号，不能重复。
 - `operation_source`：取值见“公开日志”，缺省为 `ON_SITE_TERMINAL`。
 - `notification_categories`：可以省略。出现时包含 `1` 至 `5` 个互不相同的类别，取值见“公开日志”；省略时服务端按 `type` 推导一个类别。
+- `player_notices`（下个版本起）：可以省略，最多 `200` 条。这个事件要通知哪些登记的玩家、怎样写，见“玩家通知”。终端按从新到旧的顺序，一次上传最多带 `400` 条，更早的事件不再重复携带；服务端只在事件第一次保存时读取它。
 
 任何一条事件不符合要求，整份快照都被拒绝，错误格式见“错误响应”。
 
@@ -246,7 +259,7 @@ Content-Type: application/json; charset=utf-8
 - `409` `此队列批次已经结束`、`服务端已有更新的队列数据，本次同步没有执行。`。
 - 快照字段校验失败返回 `400`，除最近事件外只有 `ok` 和 `error`。
 
-最近事件（`recent_events`）的校验错误是结构化的。`code` 使用小写下划线写法，例如 `too_many_recent_events`、`duplicate_recent_event_id`、`invalid_recent_event_title`；`field` 是出错位置的路径，下标从 `0` 开始；`details` 包含 `event_index`（从 `0` 开始）和 `event_number`（从 `1` 开始），能够读取时还包含 `event_title` 和 `event_id`。针对整个列表的错误只有 `code` 和值为 `recent_events` 的 `field`。`error` 是多行文本，依次为出错事件及原因、`字段：<路径>`，以及可选的 `事件编号：<编号>`。`code` 共有 20 个取值：针对整个列表的 `invalid_recent_events` 和 `too_many_recent_events`；针对单条事件的 `invalid_recent_event`、`invalid_recent_event_id`、`duplicate_recent_event_id`、`invalid_recent_event_occurred_at`、`invalid_recent_event_type`、`invalid_recent_event_title`、`invalid_recent_event_detail`、`invalid_recent_event_machine_id`、`invalid_recent_event_machine_stable_id`、`invalid_recent_event_machine_name`、`system_event_has_machine_identity`、`invalid_recent_event_registration_ids`、`invalid_recent_event_registration_id`、`duplicate_recent_event_registration_id`、`invalid_recent_event_operation_source`、`invalid_recent_event_notification_categories`、`invalid_recent_event_notification_category` 和 `duplicate_recent_event_notification_category`。
+最近事件（`recent_events`）的校验错误是结构化的。`code` 使用小写下划线写法，例如 `too_many_recent_events`、`duplicate_recent_event_id`、`invalid_recent_event_title`；`field` 是出错位置的路径，下标从 `0` 开始；`details` 包含 `event_index`（从 `0` 开始）和 `event_number`（从 `1` 开始），能够读取时还包含 `event_title` 和 `event_id`。针对整个列表的错误只有 `code` 和值为 `recent_events` 的 `field`。`error` 是多行文本，依次为出错事件及原因、`字段：<路径>`，以及可选的 `事件编号：<编号>`。`code` 共有 22 个取值：针对整个列表的 `invalid_recent_events` 和 `too_many_recent_events`；针对单条事件的 `invalid_recent_event`、`invalid_recent_event_id`、`duplicate_recent_event_id`、`invalid_recent_event_occurred_at`、`invalid_recent_event_type`、`invalid_recent_event_title`、`invalid_recent_event_detail`、`invalid_recent_event_machine_id`、`invalid_recent_event_machine_stable_id`、`invalid_recent_event_machine_name`、`system_event_has_machine_identity`、`invalid_recent_event_registration_ids`、`invalid_recent_event_registration_id`、`duplicate_recent_event_registration_id`、`invalid_recent_event_operation_source`、`invalid_recent_event_notification_categories`、`invalid_recent_event_notification_category`、`duplicate_recent_event_notification_category`、`invalid_recent_event_player_notices` 和 `invalid_recent_event_player_notice`（后两个的 `field` 分别是 `player_notices` 和 `player_notices[下标]`）。
 
 ```json
 {
@@ -499,6 +512,10 @@ Content-Type: application/json; charset=utf-8
   "notify_online_check_in": true,
   "notify_absence": true,
   "notify_machine_status": false,
+  "notify_turn": true,
+  "notify_check_in": true,
+  "notify_registration": true,
+  "notify_venue": true,
   "web_account_bound": false,
   "terminal_editing_allowed": true,
   "visited_venues_public": true,
@@ -517,19 +534,40 @@ Content-Type: application/json; charset=utf-8
 - `nickname`、`gender`、`default_preference`：昵称去除首尾空白后为 `1` 至 `18` 个字符；`gender` 为 `MALE`、`FEMALE` 或 `UNDISCLOSED`；`default_preference` 为 `SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`。
 - `qq_number`、`qq_visibility`：`qq_number` 对尚未补充资料的旧记录可以为 `null`；在现场终端创建和编辑资料时必须填写 `5` 至 `12` 位 QQ。`qq_visibility` 为 `TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`，控制当前有效登记是否向公开网站提供 QQ，以及移动设备登记页面的资料列表是否返回 QQ，不影响完整 QQ 在私有接口中的保存和 Bot 身份识别。
 - `usage_count`、`last_used_at`、`recent_usage_at`：使用记录。用这份资料建立登记时，终端把 `usage_count` 加 `1` 并更新 `last_used_at`。`recent_usage_at` 是最近使用的毫秒时间戳，按升序排列，最多 `16` 条；下个版本起每个营业日（从 5:00 起算）只留第一次，同一天的最后一次在 `last_used_at`。从未使用过的资料 `last_used_at` 为 `null`。
-- `notification_enabled`、`notify_queue_changes`、`notify_playing_position`、`notify_online_check_in`、`notify_absence`、`notify_machine_status`：六个通知字段，依次表示总开关、队列状态、游玩位置、线上登记与签到、暂缓一次/暂时离开/未到场、机台及营业状态。总开关关闭时所有分项均不投递；分项值仍保留，以便重新开启总开关后恢复原选择。
+- `notification_enabled`、`notify_queue_changes`、`notify_playing_position`、`notify_online_check_in`、`notify_absence`、`notify_machine_status`：六个旧通知字段，依次表示总开关、队列状态、游玩位置、线上登记与签到、暂缓一次/暂时离开/未到场、机台及营业状态。总开关关闭时所有分项均不投递；分项值仍保留，以便重新开启总开关后恢复原选择。
+- `notify_turn`、`notify_check_in`、`notify_registration`、`notify_venue`（下个版本起）：四个新通知字段，依次表示“轮到游玩”“线上登记签到”“登记变动”“机台和登记排队”。可以为 `null` 或省略，表示玩家还没有按这四类保存过；四个字段要么都有值，要么都没有。它们与旧字段的换算见“排队通知的设置”。
 - `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`web_profile_revision`：头像和玩家账户状态，取值由服务端决定，终端保存取回的值并在快照中回显，见“玩家账户字段”。
 - `setup_version`、`profile_revision`：`setup_version` 用于判断旧资料是否已经确认本版必填设置，当前版本为 `1`。`profile_revision` 是不小于 `1` 的整数，每次资料变更递增，用于拒绝过期修改；记录一次使用也会让它递增。
 - `created_at`、`updated_at`：终端记录的创建时间和最近修改时间，毫秒时间戳。
 
 字段随协议版本加入，服务端按快照的 `schema_version` 决定读取哪些：
 
-- schema 3 和 4：只读取 `profile_id`、`nickname`、`gender`、`default_preference`、`qq_number`、`usage_count`、`last_used_at`、`created_at` 和 `updated_at`。其余字段使用保守默认值：`qq_visibility` 为 `TERMINAL_ONLY`，六个通知字段依次为 `true`、`true`、`false`、`true`、`true`、`false`，`setup_version` 为 `0`，`profile_revision` 为 `1`。
-- schema 5 起：`qq_visibility`、六个通知字段、`setup_version` 和 `profile_revision` 必填。
+- schema 3 和 4：只读取 `profile_id`、`nickname`、`gender`、`default_preference`、`qq_number`、`usage_count`、`last_used_at`、`created_at` 和 `updated_at`。其余字段使用保守默认值：`qq_visibility` 为 `TERMINAL_ONLY`，六个旧通知字段依次为 `true`、`true`、`false`、`true`、`true`、`false`，四个新字段为 `null`，`setup_version` 为 `0`，`profile_revision` 为 `1`。
+- schema 5 起：`qq_visibility`、六个旧通知字段、`setup_version` 和 `profile_revision` 必填。四个新通知字段不受版本限制，出现即读取。
 - schema 8 起：读取 `public_player_id`、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`，这些字段都可以省略。更低版本的快照即使携带它们也不会被读取。
 - `recent_usage_at` 不受版本限制，出现即读取；终端只在 schema 8 快照中发送。
 
 服务端返回资料时另有两个只读字段，不能上传：`public_player_id_aliases` 是这份资料的历史六位玩家编号数组，`synced_at` 是服务端最近一次在快照中收到这份资料的时间。
+
+### 排队通知的设置
+
+下个版本起，排队通知分为四类，总开关 `notification_enabled` 不变：
+
+| 新字段 | 名称 | 与旧字段的关系 |
+| --- | --- | --- |
+| `notify_turn` | 轮到游玩 | `notify_playing_position` |
+| `notify_check_in` | 线上登记签到 | `notify_online_check_in` |
+| `notify_registration` | 登记变动 | `notify_queue_changes` 或 `notify_absence` |
+| `notify_venue` | 机台和登记排队 | `notify_machine_status` |
+
+- **没有按四类保存过的资料**（四个新字段为 `null`）：五个旧分项恰好是旧的默认值（`true`、`false`、`true`、`true`、`false`）时，四类全部开启；改过的按上表换算，合并的两项只要开启一项，`notify_registration` 就开启。现场终端和服务端用同一条规则各自换算，结果相同。服务端换算时不改写资料；新版现场终端上传资料时总是带上四个新字段，因此终端更新后资料就按四类保存。
+- **按四类保存**：提交四个新字段，服务端写入新字段，并按上表写出五个旧分项（`notify_queue_changes` 和 `notify_absence` 都等于 `notify_registration`）。现场终端同样处理。
+- **只提交旧分项的客户端**（1.1.0 及更早的网页、移动端和终端）：改动的旧分项按上表换算成新的四类。玩家账户、扫码登记和管理端接口返回的旧分项由四类得出，因此旧页面上显示的就是实际生效的值；`notify_queue_changes` 和 `notify_absence` 合成了一类，任一项开启即为开启。
+- **旧版现场终端上传的资料**：没有新字段。服务端保留已保存的四类；终端上的旧分项改动过时，改按旧分项换算。
+- **QQ Bot** 在重新制作之前仍按保存的五个旧分项过滤私信。新版现场终端上传后，旧分项由四类得出：以前是默认设置的玩家，`notify_playing_position` 和 `notify_machine_status` 会变为 `true`，旧版 Bot 会把每一轮的轮换也发给他们，所以恢复 QQ Bot 时要使用按 `player_notices` 重新制作的版本。Bot 修改一项旧分项时，没有修改的其他旧分项保持原值。
+- 建档、扫码登记的新建资料和补全资料提交通知设置时，提交六个旧字段，或者提交 `notification_enabled` 和四个新字段，两种都恰好这些字段。玩家账户和管理端的修改只提交改动的字段即可；同时有新旧字段时以新字段为准。
+- 返回给玩家账户、扫码登记和管理端的资料，同时带有六个旧字段（由四类得出）和四个新字段；`GET /api/queue-terminal/player-profiles` 和 Bot 接口的六个旧字段是保存的原值，另带换算后的四个新字段。
+- 建档会话返回 `four_notification_kinds: true`，表示可以提交四个新字段。移动端据此决定提交哪一种；没有它时（1.1.0 及更早的服务端）提交六个旧字段。
 
 ### 上传与合并
 
@@ -602,7 +640,7 @@ schema 8 起，私有玩家资料增加五个与玩家账户有关的字段。�
 对服务端记录为已绑定的资料，终端上传时按以下规则合并：
 
 - QQ、头像、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision` 始终保留服务端的值，`web_account_bound` 保持 `true`；使用次数和最近使用时间取两边较大者。
-- 昵称、性别、默认偏好、`qq_visibility`、六个通知字段和 `setup_version` 在以下任一情况下保留服务端的值：快照的 `web_profile_revision` 低于服务端；或 `terminal_editing_allowed` 为 `false`，且这次变更不对应一条终端已经应用的资料修改命令。
+- 昵称、性别、默认偏好、`qq_visibility`、通知字段和 `setup_version` 在以下任一情况下保留服务端的值：快照的 `web_profile_revision` 低于服务端；或 `terminal_editing_allowed` 为 `false`，且这次变更不对应一条终端已经应用的资料修改命令。
 - 被保留的值与快照不同而快照的 `profile_revision` 更高时，服务端在两者较大值上再加 `1`，终端下一次同步云端资料时取回服务端的值。
 
 schema 7 及更早版本的快照按 `web_profile_revision = 0` 处理，因此这类终端不能覆盖已绑定资料的上述字段。
@@ -1341,10 +1379,14 @@ Vary: Origin
     "qq_visibility": "PUBLIC_WEBSITE",
     "notification_enabled": true,
     "notify_queue_changes": true,
-    "notify_playing_position": false,
+    "notify_playing_position": true,
     "notify_online_check_in": true,
     "notify_absence": true,
-    "notify_machine_status": false,
+    "notify_machine_status": true,
+    "notify_turn": true,
+    "notify_check_in": true,
+    "notify_registration": true,
+    "notify_venue": true,
     "setup_complete": true,
     "profile_revision": 8,
     "web_account_bound": true,
@@ -1559,15 +1601,14 @@ Vary: Origin
   "password": "<账户密码>",
   "password_confirmation": "<账户密码>",
   "notification_enabled": true,
-  "notify_queue_changes": true,
-  "notify_playing_position": false,
-  "notify_online_check_in": true,
-  "notify_absence": true,
-  "notify_machine_status": false
+  "notify_turn": true,
+  "notify_check_in": true,
+  "notify_registration": true,
+  "notify_venue": true
 }
 ```
 
-请求体必须恰好包含这 12 个字段；缺少字段或带有其他字段都返回 `400`。`nickname` 去除首尾空白后为 `1` 至 `18` 个字符；`gender` 为 `MALE`、`FEMALE` 或 `UNDISCLOSED`；`default_preference` 为 `SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`；`qq_number` 为 `5` 至 `12` 位数字。两个密码字段都要符合密码规则并且相同，不同时返回 `400` 和 `PASSWORD_MISMATCH`。请求不能指定 `qq_visibility`。
+请求体必须恰好包含这 11 个字段；缺少字段或带有其他字段都返回 `400`。通知设置也可以改为提交六个旧字段（共 12 个字段，1.1.0 及更早的写法），见“排队通知的设置”。`nickname` 去除首尾空白后为 `1` 至 `18` 个字符；`gender` 为 `MALE`、`FEMALE` 或 `UNDISCLOSED`；`default_preference` 为 `SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`；`qq_number` 为 `5` 至 `12` 位数字。两个密码字段都要符合密码规则并且相同，不同时返回 `400` 和 `PASSWORD_MISMATCH`。请求不能指定 `qq_visibility`。
 
 成功返回 `201`，响应包含 `ok`、`session_id`、新资料的 `profile_id`、`account` 和 `csrf_token`，并设置会话 Cookie。
 
@@ -1629,7 +1670,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 }
 ```
 
-`expected_profile_revision` 必填，取自账户对象的 `profile_revision`。请求至少包含一个可修改字段，只有提交的字段会被修改。可修改字段为 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility`、六个通知字段、`terminal_editing_allowed` 和 `visited_venues_public`，取值规则与完成建档相同，`qq_visibility` 为 `TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`。把 `qq_number` 改为不同的值时必须同时提交 `current_password`。请求包含其他字段时返回 `400`；密码、头像、六位玩家编号、使用记录和绑定状态不能通过这个接口修改。
+`expected_profile_revision` 必填，取自账户对象的 `profile_revision`。请求至少包含一个可修改字段，只有提交的字段会被修改。可修改字段为 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility`、`notification_enabled`、四个新通知字段和五个旧通知分项、`terminal_editing_allowed` 和 `visited_venues_public`，取值规则与完成建档相同，`qq_visibility` 为 `TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`。把 `qq_number` 改为不同的值时必须同时提交 `current_password`。请求包含其他字段时返回 `400`；密码、头像、六位玩家编号、使用记录和绑定状态不能通过这个接口修改。
 
 成功返回 `200`，响应包含 `ok`、`changed`、更新后的 `account` 和 `sync_status`。提交的值与现有资料完全相同时，`changed` 为 `false`，`sync_status` 为 `CURRENT`，版本号不变。有实际变化时 `profile_revision` 和 `web_profile_revision` 各加 `1`，`sync_status` 为 `WAITING_FOR_TERMINAL`。这个接口不检查终端是否在线或与服务端同步是否开启。
 
@@ -1836,11 +1877,40 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 - `version`：当前队列批次和终端快照修订号，形如 `<queue_id>:<revision>`。请求带上上次收到的值作为 `since` 且两者相同时，返回 `changed: false`，不读取快照内容，响应只有 `version`、`changed`、`terminal_online`、`events` 和 `latest_event_cursor`。终端只发心跳、修订号未变时也是如此。
 - 不同或没有 `since` 时返回 `changed: true`，并带有与 `GET /api/player-account/queue` 相同的 `queue` 和 `registrations`。每份登记另有 `next_group`（见快照字段 `next_group`）。
-- `after_event`：上次处理到的事件游标。带上时，`events` 列出此后与本人资料有关的事件，按游标从小到大，最多 `100` 条；每条含 `cursor`、`event_id`、`occurred_at`、`machine_id`、`machine_stable_id`、`machine_name`、`type`、`title`、`detail`、`operation_source`、`notification_categories` 和 `registration_id`。只有事件写入时按本人通知设置记下的收件人才会列出，与 QQ Bot 联动是否开启无关。
-- 不带 `after_event` 时 `events` 为空，`latest_event_cursor` 是当前最新的游标，移动端从这里开始，不重放以前的事件。
+- `notices_supported`：只在 `changed: true` 时出现，等于快照的 `player_notices_supported`。为 `true` 时移动端按 `notices` 提醒，不看 `events`；为 `false`（1.1.0 及更早的终端）时按 `events` 提醒。
+- `notices`：`after_event` 之后通知本人的内容，按游标从小到大，范围到 `latest_event_cursor` 为止；`changed: false` 时同样返回。每条含 `cursor`、`notice_id`、`occurred_at`、`registration_id`、`kind`、`category`、`topic`、`title`、`text` 和 `quiet`，见“玩家通知”。
+- `after_event`：上次处理到的事件游标。带上时，`events` 列出此后与本人资料有关的事件，按游标从小到大，最多 `100` 条；每条含 `cursor`、`event_id`、`occurred_at`、`machine_id`、`machine_stable_id`、`machine_name`、`type`、`title`、`detail`、`operation_source`、`notification_categories` 和 `registration_id`。只有事件写入时按本人通知设置记下的收件人才会列出，与 QQ Bot 联动是否开启无关；下个版本起按四类判断，只属于 `PLAYING_POSITION` 的事件（正常轮换）不再列出。
+- 不带 `after_event` 时 `events` 和 `notices` 为空，`latest_event_cursor` 是当前最新的游标，移动端从这里开始，不重放以前的事件。
 - `latest_event_cursor`：下次应当带上的 `after_event`。条数达到上限时，它是这次最后一条的游标，移动端应立即再查一次。
 - `after_event` 不是非负整数，或 `since` 超过 200 个字符时返回 `400`。
 - 同一会话每分钟最多 `QUEUE_PLAYER_STATUS_LIMIT_PER_MINUTE`（默认 `60`）次，超出时返回 `429` 和 `STATUS_RATE_LIMITED`。计数只在各个服务端进程内存中，重启后清零。
+
+### 玩家通知
+
+下个版本起，现场终端按每份登记算出要通知玩家本人的内容，随事件上传（`recent_events[].player_notices`）。操作日志的标题和内容不变，通知另有自己的句子，全部写法见 `plans/notifications-plan-2026-11.md`。
+
+- `registration_id`：登记编号；`null` 表示上一个队列批次中仍然存在的全部登记（只用于“现场已开始新的队列”）。
+- `kind`：内容的种类，最多 `40` 个字符，只用字母和下划线。服务端不限定取值，终端目前上传：
+  - 轮到游玩：`PLAYING`、`ARRIVED`（自动转至另一机台并轮到）、`WITHDRAWN`。
+  - 线上登记签到：`CHECK_IN_SKIPPED`、`CHECKED_IN`、`CHECK_IN_TIMED_OUT`、`CHECK_IN_MISSED`。
+  - 登记变动：`NO_SHOW_DEFERRED`、`NO_SHOW_PASSED`、`NO_SHOW_MOVED`、`NO_SHOW_REMOVED`、`REMOVED`、`LEFT`、`RESTORED`、`TRANSFERRED`、`ARRANGEMENT_ANNOUNCED`、`RETURNED`、`DEFER_DONE`、`SKIP_DONE`、`AWAY_SKIPPED`、`SKIP_LIMIT_NEAR`、`EXPIRED`、`POSTPONE_CHANGED`、`PREFERENCE_CHANGED`、`PAIR_FORMED`、`PAIR_RELEASED`、`ORDER_CHANGED`、`RENAMED`。
+  - 机台和登记排队：`MACHINE_STOPPED`、`MACHINE_RESTORED`、`CLOSED`、`NEW_QUEUE`。
+- `category`：`TURN`、`CHECK_IN`、`REGISTRATION` 或 `VENUE`，对应“排队通知的设置”中的四类。
+- `topic`：同一份登记、同一 `topic` 的后一条在通知栏里替换前一条。格式与 `kind` 相同。
+- `title`：`1` 至 `120` 个字符；`text`：`1` 至 `2000` 个字符。
+- `later_text`：可以省略。事后才看的地方（QQ Bot 私信）用的句子，`text` 中有位置编号时才有。目前只保存，Bot 接口还没有返回。
+- `quiet`：必填布尔值，`true` 表示静音显示。
+
+本人从移动端、网页端、扫码页或 QQ Bot 操作时，终端不为本人的登记生成通知；现场终端和管理端上的操作照常生成。
+
+服务端在事件第一次保存时处理：
+
+- 登记通过绑定找到玩家资料，总开关开启且 `category` 对应的一类开启时保存，与 QQ Bot 联动是否开启无关；没有绑定的登记（临时登记）没有通知。之后改变设置不影响已保存的通知。
+- 同一次上传中，一份登记已有 `ARRIVED` 时，不保存它的 `PLAYING`。
+- 通知只通过 `GET /api/player-account/status` 返回给本人，不进入公开快照和公开日志。
+- 事件因超出上限被删除、收件关系过期（`QUEUE_EVENT_RECIPIENT_RETENTION_SECONDS`）、管理端删除玩家资料时，通知一并删除。
+
+“即将轮到”“现在轮到本人游玩”“即将轮到但仍未签到”和“签到时限将到”由移动端自己按 `registrations` 判断，不依赖通知。`PLAYING` 留给 QQ Bot，移动端不使用；`ARRIVED` 的正文在移动端用作“现在轮到本人游玩”的正文。
 
 ### 扫码登记只取本人资料
 
@@ -2105,7 +2175,7 @@ Koishi 在连接 OneBot 后上报实际登录 QQ，并定期刷新：每 `30` �
 - `ABSENCE` 使用 `notify_absence`。
 - `MACHINE_STATUS` 使用 `notify_machine_status`。
 
-分类由终端在生成事件时确定，一条事件可以同时带有多个分类。玩家资料的 `notification_enabled` 为 `true`，并且事件的任一分类对应的分项为 `true` 时，该玩家才成为收件人。终端没有提供分类，或保存的分类为空或无效时，服务端按事件类型推导出一个分类：
+以上是 QQ Bot 使用的旧分项；移动端从下个版本起按四类设置，见“排队通知的设置”。分类由终端在生成事件时确定，一条事件可以同时带有多个分类。玩家资料的 `notification_enabled` 为 `true`，并且事件的任一分类对应的分项为 `true` 时，该玩家才成为收件人。终端没有提供分类，或保存的分类为空或无效时，服务端按事件类型推导出一个分类：
 
 - `PLAYING_CHANGED` 归入 `PLAYING_POSITION`。
 - `ONLINE_REGISTRATION_ADDED`、`ONLINE_CHECK_IN_COMPLETED`、`ONLINE_CHECK_IN_TIMED_OUT` 和 `ONLINE_CHECK_IN_MISSED`（线上登记创建、完成签到、签到超时、轮到时未签到）归入 `ONLINE_CHECK_IN`。
@@ -2117,7 +2187,7 @@ Koishi 在连接 OneBot 后上报实际登录 QQ，并定期刷新：每 `30` �
 
 服务器在建立事件收件关系时按当时设置过滤；Koishi 实际发送前再次读取最新资料，因此玩家关闭总开关或对应分项后，尚在重试中的同类消息也会停止。按收件人的 QQ 查不到玩家资料时，Koishi 同样不发送。玩家在玩家账户中修改 QQ 后，终端取回新 QQ 并重新上传登记绑定之前产生的事件仍记在旧 QQ 名下，按旧 QQ 已查不到资料，这些通知不会发出。
 
-收件关系只保留 `QUEUE_EVENT_RECIPIENT_RETENTION_SECONDS`（默认 `2592000` 秒），过期的记录在服务端接受快照上传或读取事件时删除。事件因超出每个批次 `2000` 条的上限被删除，或管理端删除玩家资料完成后，相应的收件关系也会删除。现场终端关闭 QQ Bot 联动时，已有的和之后新增的收件关系不再向 QQ Bot 提供，重新开启后也不补发；移动端的排队通知使用同一份收件关系，与 QQ Bot 联动无关，照常提供（下个版本起；`1.1.0` 及更早会一并删除）。
+收件关系只保留 `QUEUE_EVENT_RECIPIENT_RETENTION_SECONDS`（默认 `2592000` 秒），过期的记录在服务端接受快照上传或读取事件时删除。事件因超出每个批次 `2000` 条的上限被删除，或管理端删除玩家资料完成后，相应的收件关系也会删除。现场终端关闭 QQ Bot 联动时，已有的和之后新增的收件关系不再向 QQ Bot 提供，重新开启后也不补发；移动端与 QQ Bot 联动无关，照常收到（下个版本起；`1.1.0` 及更早会一并删除）。
 
 `POST /api/queue-bot/events`，JSON 请求体为 `{"qq":"<QQ号>","after":<游标>,"limit":50}`
 
@@ -2145,7 +2215,7 @@ Koishi 在连接 OneBot 后上报实际登录 QQ，并定期刷新：每 `30` �
 - `gender`：`MALE`、`FEMALE` 或 `UNDISCLOSED`。
 - `default_preference`：`SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`。
 - `qq_visibility`：`TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`。
-- `notification_enabled`、`notify_queue_changes`、`notify_playing_position`、`notify_online_check_in`、`notify_absence`、`notify_machine_status`：布尔值。
+- `notification_enabled`、五个旧通知分项和四个新通知字段：布尔值，换算见“排队通知的设置”。
 
 QQ 不能通过此接口修改。`setup_version`、头像、`terminal_editing_allowed` 和 `visited_venues_public` 同样不能修改，请求体出现上述字段以外的内容时返回 `400`。
 
@@ -2903,7 +2973,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - QQ Bot 联动关闭时仍然可以提交。
 - 可以修改 `terminal_editing_allowed` 和 `visited_venues_public`；Bot 接口不接受这两个字段。
 
-请求至少包含一个可修改字段：`nickname`（`1` 至 `18` 个字符）、`gender`（`MALE`、`FEMALE` 或 `UNDISCLOSED`）、`default_preference`（`SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`）、`qq_visibility`（`TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`）、六个通知字段、`terminal_editing_allowed` 和 `visited_venues_public`。QQ 和 `setup_version` 不能通过这个接口修改。请求不回传资料版本：服务端把自己保存的 `profile_revision` 和 `updated_at` 写入命令，由终端与本机资料比较。命令内容是修改后的完整资料，没有提交的字段沿用服务端保存的值。
+请求至少包含一个可修改字段：`nickname`（`1` 至 `18` 个字符）、`gender`（`MALE`、`FEMALE` 或 `UNDISCLOSED`）、`default_preference`（`SOLO`、`OPEN_TO_JOIN` 或 `ASK_EVERY_TIME`）、`qq_visibility`（`TERMINAL_ONLY` 或 `PUBLIC_WEBSITE`）、通知字段（六个旧字段和四个新字段，见“排队通知的设置”）、`terminal_editing_allowed` 和 `visited_venues_public`。QQ 和 `setup_version` 不能通过这个接口修改。请求不回传资料版本：服务端把自己保存的 `profile_revision` 和 `updated_at` 写入命令，由终端与本机资料比较。命令内容是修改后的完整资料，没有提交的字段沿用服务端保存的值。
 
 这个接口不要求已接管。服务端依次检查：
 
@@ -3151,7 +3221,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - `profile_id`、`qq_number`：目标资料及其在服务端保存的 QQ；资料没有 QQ 时 `qq_number` 是空字符串。QQ 不能通过命令修改。
 - `actor_qq`、`operation_source`：发起请求的 QQ 和来源。管理端的命令中 `actor_qq` 可以是空字符串，终端不读取它；`operation_source` 缺失时终端按 `QQ_BOT` 处理。
 - `expected_updated_at`、`expected_profile_revision`：创建命令时服务端保存的 `updated_at` 和 `profile_revision`。
-- `nickname`、`gender`、`default_preference`、`qq_visibility`、六个通知字段和 `setup_version`：完整的目标状态。服务端把请求修改的字段叠加在已保存的资料上，没有被请求修改的字段保持原值。
+- `nickname`、`gender`、`default_preference`、`qq_visibility`、通知字段和 `setup_version`：完整的目标状态。通知字段包括六个旧字段和四个新字段；玩家没有按四类保存过、这次也没有改动时，四个新字段为 `null`，旧版现场终端忽略它们。服务端把请求修改的字段叠加在已保存的资料上，没有被请求修改的字段保持原值。
 - `terminal_editing_allowed`、`visited_venues_public`：只出现在管理端的命令中，缺失表示不修改。
 
 `qq_number` 必须是空字符串或 `5` 至 `12` 位数字；来源不是管理端时，空字符串不会让命令被跳过，但这样的命令通不过下面的第 2 步；昵称必须是 `1` 至 `18` 个字符。终端依次校验：
@@ -3228,8 +3298,8 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - `queue_id`、`machine_id`、`machine_stable_id`：会话固定的队列批次和机台。`machine_configuration_revision` 是提交时快照的机台配置修订号。
 - `actor_qq`：这份资料的 QQ；`preference`：服务端确定后的本次偏好。
 - `session_id`：会话编号，终端用它判断命令是否来自当前显示的二维码。
-- `profile.mode` 为 `EXISTING` 时：`profile_id` 是所选资料，`expected_profile_revision` 是提交时的资料版本。资料已经完整时 `completion` 为 `null`；补全旧资料时 `completion` 包含 `qq_number`、`qq_visibility`、六个通知字段和值为 `1` 的 `setup_version`。
-- `profile.mode` 为 `NEW` 时：`profile_id` 是服务端生成的 UUID，`profile.profile` 包含 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility`、六个通知字段和值为 `1` 的 `setup_version`；没有 `expected_profile_revision` 和 `completion`。
+- `profile.mode` 为 `EXISTING` 时：`profile_id` 是所选资料，`expected_profile_revision` 是提交时的资料版本。资料已经完整时 `completion` 为 `null`；补全旧资料时 `completion` 包含 `qq_number`、`qq_visibility`、六个旧通知字段、四个新通知字段和值为 `1` 的 `setup_version`。
+- `profile.mode` 为 `NEW` 时：`profile_id` 是服务端生成的 UUID，`profile.profile` 包含 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility`、六个旧通知字段、四个新通知字段和值为 `1` 的 `setup_version`；没有 `expected_profile_revision` 和 `completion`。
 
 终端依次校验：队列批次、机台配置修订号和机台稳定身份；与服务端同步开启，现场规则允许线上登记，登记排队开放；机台存在、正常使用且登记未满 `20` 份；所选资料存在且版本与 `expected_profile_revision` 一致，完整的资料不接受补全内容，不完整的资料必须带有补全内容；资料的 QQ 与 `actor_qq` 一致；昵称和 QQ 没有被其他玩家资料使用（没有 QQ 的旧重复资料除外）；该玩家没有登记，昵称也不与队列中的登记重复；`preference` 与资料的默认偏好相符，容量为 1 的机台一律使用 `SOLO`。
 
@@ -3394,7 +3464,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 读取会话、机台和可选的玩家资料。响应包含：
 
 - `session`：`session_id`、`queue_id`、`machine_id`、`machine_name`、`machine_configuration_revision`、`machine_configuration`（机台的公开配置）和 `expires_at`。
-- `profiles`：资料列表，按使用次数和最近使用时间从高到低排列，不分页，不包含别名资料。每份资料包含 `profile_id`、`public_player_id`、`public_player_id_aliases`、`nickname`、`gender`、`default_preference`、`qq_number`、`qq_present`、`qq_public`、六个通知字段、`usage_count`、`last_used_at`、`setup_complete` 和 `profile_revision`，不含头像。
+- `profiles`：资料列表，按使用次数和最近使用时间从高到低排列，不分页，不包含别名资料。每份资料包含 `profile_id`、`public_player_id`、`public_player_id_aliases`、`nickname`、`gender`、`default_preference`、`qq_number`、`qq_present`、`qq_public`、六个旧通知字段、四个新通知字段、`usage_count`、`last_used_at`、`setup_complete` 和 `profile_revision`，不含头像。
 - `profile_aliases`、`bot_qq` 和 `capabilities`。`capabilities` 固定为 `create_profile: true`、`complete_profile: true`、`edit_complete_profile: false` 和 `terminal_is_source_of_truth: true`。`bot_qq` 按快照所属的资料作用域读取，测试同步期间为 `null`。
 
 `TERMINAL_ONLY` 资料的 `qq_number` 为 `null`，只通过 `qq_present` 和 `qq_public` 说明是否已填写 QQ 及其公开范围。`setup_complete` 表示资料的 `setup_version` 不小于 `1` 并且已填写 QQ。旧资料补全页会读取并保留现有通知开关，避免覆盖玩家此前通过 Bot 调整的偏好。
@@ -3422,8 +3492,8 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 请求体只能包含 `request_id`、`profile_id`、`expected_profile_revision`、`profile_completion`、`new_profile`、`preference` 和 `also_queues_at_paired_machine`（见“自动在两台机台之间安排登记”）。`profile_id` 和 `new_profile` 必须恰好提供一个：
 
-- 选择现有资料：`expected_profile_revision` 必填。资料尚未完成必填设置或没有 QQ 时必须提交 `profile_completion`，它必须恰好包含 `qq_visibility` 和六个通知字段，资料没有 QQ 时再加上 `qq_number`。资料已经完整时不能提交 `profile_completion`，完整资料不能从登记页面编辑。
-- 新建资料：`new_profile` 必须恰好包含 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility` 和六个通知字段，不能同时提交 `expected_profile_revision` 或 `profile_completion`。新资料的 UUID 由服务端生成。
+- 选择现有资料：`expected_profile_revision` 必填。资料尚未完成必填设置或没有 QQ 时必须提交 `profile_completion`，它必须恰好包含 `qq_visibility` 和通知设置（`notification_enabled` 加四个新字段，或六个旧字段），资料没有 QQ 时再加上 `qq_number`。资料已经完整时不能提交 `profile_completion`，完整资料不能从登记页面编辑。
+- 新建资料：`new_profile` 必须恰好包含 `nickname`、`gender`、`default_preference`、`qq_number`、`qq_visibility` 和通知设置（同上），不能同时提交 `expected_profile_revision` 或 `profile_completion`。新资料的 UUID 由服务端生成。
 - `preference`：容量为 1 的机台一律使用 `SOLO`，不看提交的值。其他机台在资料默认偏好为 `ASK_EVERY_TIME` 时必填，否则可以省略，提交的值与默认偏好不同时拒绝。
 
 `request_id` 成为命令编号，不能与任何已有命令重复。提交被接受时返回 `202`，服务端在同一事务中创建命令并封闭会话，一个会话不会产生第二条命令。已提交的会话再次收到相同的 `request_id` 时返回 `200` 和当前结果；`request_id` 不同返回 `409`，不带 `code`。校验失败时会话保持 `OPEN`，可以修正后再次提交。
@@ -3466,6 +3536,8 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 终端凭同步令牌读取画二维码所需的设置，返回 `{"ok": true, "version": 1, "site_url": "<QUEUE_PUBLIC_SITE_URL 或 null>", "step_seconds": 60, "server_time": <毫秒>}`。终端用 `server_time` 与本机时钟之差换算分钟，本机时钟略有偏差也不会让二维码失效；约每 `30` 分钟重新读取一次，失败时每分钟重试。`site_url` 为 `null` 时终端不显示二维码。旧版服务端没有这个接口（`404`），终端同样不显示。
 
 快照顶层字段 `on_site_code_supported: true` 表示终端会执行由二维码证明的签到（见下）；1.1.0 起的终端总是上传它。
+
+快照顶层字段 `player_notices_supported: true` 表示事件里带有要通知玩家本人的内容（见“最近事件”的 `player_notices`）；下个版本起的终端总是上传它，缺省为 `false`，出现时必须是布尔值。
 
 快照顶层字段 `online_check_in: {"minutes": 45, "skipped_turns": 1, "scan": true}` 说明终端执行的签到规则：`minutes`（`1`–`1440`）是签到时限，`skipped_turns`（`0`–`3`）是未签到的登记轮到时可以轮空几次，之后再轮到就移除；`scan` 表示由玩家扫码签到，终端只在连不上服务端时保留“已到场”（默认 `false`，各端的签到说明据此只写扫码）。1.1.0 起的终端总是上传它；没有时服务端按 1.1.0 以前的终端补为 `{"minutes": 30, "skipped_turns": 0, "scan": false}`。公开快照和玩家账户的每份登记（`online_check_in`）都带有它，网页端和移动端的说明、提醒和截止时刻据此显示，因此连接旧版终端时仍显示 30 分钟。查询线上登记的 `existing_registration` 另带 `temporary_away_skipped_turns`。
 
