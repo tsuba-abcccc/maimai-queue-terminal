@@ -16,6 +16,8 @@ import json
 from app import (
     BOT_UNAVAILABLE_NOTICE,
     MOBILE_NOT_OFFERED_NOTICE,
+    MOBILE_SEARCH_LIMITER,
+    ON_SITE_CODE_SESSION_LIMITER,
     SERVER_VERSION,
     TERMINAL_UPDATE_NOT_OFFERED_NOTICE,
     TERMINAL_UPDATE_OFFERED_NOTICE,
@@ -993,6 +995,77 @@ class QueueStatusApiTest(unittest.TestCase):
             json={"request_id": "00000000-0000-0000-0000-000000000a04", "code": code, "machine_id": "B"},
         )
         self.assertEqual(410, other.status_code)
+
+    def test_one_on_site_code_opens_a_limited_number_of_sessions(self):
+        # Security review before 1.1.0: one photograph of the home page must not become any
+        # number of anonymous registrations.
+        self.publish(self.remote_ready_snapshot())
+        code = self.on_site_code()
+        next_code = self.on_site_code(minutes_ago=1)
+        ON_SITE_CODE_SESSION_LIMITER.requests.clear()
+        self.addCleanup(ON_SITE_CODE_SESSION_LIMITER.requests.clear)
+
+        def open_with(code, number):
+            return self.app.test_client().post(
+                "/api/queue-mobile/on-site",
+                json={"request_id": f"00000000-0000-0000-0000-00000000d{number:03}", "code": code},
+                headers={"X-Real-IP": "192.0.2.9"},
+            )
+
+        with patch("app.ON_SITE_CODE_SESSIONS_PER_CODE", 3):
+            answers = [open_with(code, number) for number in range(4)]
+            self.assertEqual([201, 201, 201, 429], [answer.status_code for answer in answers])
+            self.assertEqual("RATE_LIMITED", answers[-1].get_json()["code"])
+            # A repeated request is the same session, and the next code starts afresh.
+            self.assertEqual(200, open_with(code, 0).status_code)
+            self.assertEqual(201, open_with(next_code, 5).status_code)
+
+    def test_without_sign_in_a_search_neither_lists_the_library_nor_gives_a_hidden_qq_away(self):
+        snapshot = self.remote_ready_snapshot(revision=4)
+        own = snapshot["private_player_profiles"][0]
+        own.update(nickname="星辰Alpha", qq_number="1234567890", qq_visibility="TERMINAL_ONLY")
+        single = self.player_profile()
+        single.update(
+            profile_id="00000000-0000-0000-0000-000000000903",
+            nickname="Z",
+            qq_number="23456780",
+        )
+        snapshot["private_player_profiles"].append(single)
+        self.publish(snapshot)
+        token = self.open_mobile_session(snapshot, 73)
+        reader = self.app.test_client()
+
+        def found(query, client=reader):
+            answer = client.get(f"/api/queue-mobile/sessions/{token}", query_string={"q": query})
+            self.assertEqual(200, answer.status_code, answer.get_json())
+            return {profile["profile_id"]: profile for profile in answer.get_json()["profiles"]}
+
+        for part in (*"0123456789", "12", "123456789", "星", "a"):
+            self.assertEqual({}, found(part), part)
+        self.assertEqual({own["profile_id"]}, set(found("星辰")))
+        self.assertEqual({single["profile_id"]}, set(found("z")))
+        whole = found("1234567890")
+        self.assertEqual({own["profile_id"]}, set(whole))
+        self.assertIsNone(whole[own["profile_id"]]["qq_number"])
+        public_player_id = whole[own["profile_id"]]["public_player_id"]
+        self.assertEqual({own["profile_id"]}, set(found(public_player_id)))
+        self.assertEqual({}, found(public_player_id[:-1]))
+
+        with patch("app.MOBILE_SEARCH_MIN_NICKNAME_PART", 1):
+            self.assertEqual({own["profile_id"]}, set(found("星")))
+            with patch("app.MOBILE_SEARCH_MAX_RESULTS", 0):
+                self.assertEqual({}, found("星"))
+        MOBILE_SEARCH_LIMITER.requests.clear()
+        with patch("app.MOBILE_SEARCH_LIMIT_PER_MINUTE", 2):
+            found("星辰")
+            found("星辰")
+            limited = reader.get(f"/api/queue-mobile/sessions/{token}", query_string={"q": "星辰"})
+            self.assertEqual(429, limited.status_code)
+            self.assertEqual("RATE_LIMITED", limited.get_json()["code"])
+            # Reading the session without a search is not limited.
+            self.assertEqual(
+                200, reader.get(f"/api/queue-mobile/sessions/{token}").status_code
+            )
 
     def test_old_or_forged_on_site_codes_are_refused(self):
         self.publish(self.remote_ready_snapshot())

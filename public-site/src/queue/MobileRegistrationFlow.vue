@@ -1054,7 +1054,7 @@ onBeforeUnmount(() => {
             <input v-model="searchText" type="search" maxlength="32" autocomplete="off" placeholder="搜索昵称、QQ 号或玩家编号" />
             <RefreshCw v-if="searching" :size="16" class="is-spinning" aria-label="正在搜索" />
           </label>
-          <p v-if="searchOnly && !searchText.trim()" class="mobile-search-hint">输入昵称、QQ 号或玩家编号，搜索本人的玩家资料。</p>
+          <p v-if="searchOnly && (!searchText.trim() || !displayedProfiles.length)" class="mobile-search-hint">输入昵称，或完整的 QQ 号、玩家编号，搜索本人的玩家资料。</p>
           <div v-if="searchOnly && onSiteCode" class="mobile-check-in-offer">
             <p>已有线上登记的玩家，登录玩家账户后即可完成签到。</p>
             <button class="mobile-primary" type="button" @click="beginSignIn"><OperationIcon name="check-in" :size="18" />登录并签到</button>
@@ -1091,7 +1091,7 @@ onBeforeUnmount(() => {
             </div></fieldset>
             <label><span>QQ 号</span><input v-model="newProfileDraft.qq_number" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="5 至 12 位数字" @input="newProfileDraft.qq_number = newProfileDraft.qq_number.replace(/\D/g, '').slice(0, 12)" /><small>QQ 用于现场联系、Bot 识别和排队通知。</small></label>
             <fieldset><legend>默认游玩偏好</legend><div class="mobile-choice-row is-three">
-              <button v-for="value in ['OPEN_TO_JOIN', 'SOLO', 'ASK_EVERY_TIME']" :key="value" type="button"
+              <button v-for="value in ['SOLO', 'OPEN_TO_JOIN', 'ASK_EVERY_TIME']" :key="value" type="button"
                 :class="{ active: newProfileDraft.default_preference === value }" @click="newProfileDraft.default_preference = value">{{ preferenceLabel(value) }}</button>
             </div></fieldset>
             <MobileProfileSettings :settings="newProfileDraft" :bot-qq="botQq"

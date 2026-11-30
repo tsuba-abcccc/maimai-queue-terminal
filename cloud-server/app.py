@@ -10858,6 +10858,17 @@ def create_mobile_registration_session():
 
 ON_SITE_CODE_LIMITER = SlidingWindowLimiter()
 ON_SITE_CODE_LIMIT_PER_MINUTE = 60
+# One displayed code opens only this many registration sessions, so that one photograph of it
+# cannot be turned into any number of anonymous registrations. Counted over the time the code lives.
+ON_SITE_CODE_SESSION_LIMITER = SlidingWindowLimiter(window=300)
+ON_SITE_CODE_SESSIONS_PER_CODE = 20
+# Searches of the profile library, per registration session.
+MOBILE_SEARCH_LIMITER = SlidingWindowLimiter()
+MOBILE_SEARCH_LIMIT_PER_MINUTE = 60
+# Without a signed-in player: a part of a nickname has at least this many characters, and at
+# most this many profiles are found.
+MOBILE_SEARCH_MIN_NICKNAME_PART = 2
+MOBILE_SEARCH_MAX_RESULTS = 20
 
 
 def on_site_code_key() -> bytes | None:
@@ -11029,6 +11040,13 @@ def open_on_site_code():
                 detail, status_code, error_code = machine
                 return jsonify({"ok": False, "code": error_code, "error": detail}), status_code
             machine_stable_id = machine.get("stable_id") or default_machine_stable_id(machine_id)
+        if not ON_SITE_CODE_SESSION_LIMITER.allow(
+            code, ON_SITE_CODE_SESSIONS_PER_CODE, time.monotonic()
+        ):
+            connection.commit()
+            return jsonify(
+                {"ok": False, "code": "RATE_LIMITED", "error": "请求过于频繁，请稍后再试。"}
+            ), 429
         session_token = secrets.token_urlsafe(32)
         created_at = int(now)
         connection.execute(
@@ -11245,6 +11263,12 @@ def read_mobile_registration_session(session_token: str):
     query = request.args.get("q", "").strip()
     if len(query) > 32:
         return jsonify({"ok": False, "error": "搜索内容过长。"}), 400
+    if query and not MOBILE_SEARCH_LIMITER.allow(
+        session_token[:64], MOBILE_SEARCH_LIMIT_PER_MINUTE, time.monotonic()
+    ):
+        return jsonify(
+            {"ok": False, "code": "RATE_LIMITED", "error": "请求过于频繁，请稍后再试。"}
+        ), 429
     now = int(time.time())
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -11308,40 +11332,64 @@ def read_mobile_registration_session(session_token: str):
         ]
         if query:
             folded_query = query.casefold()
+
+            # A QQ is found only by the whole number: many are hidden, and finding one by a part
+            # of it would give it away digit by digit. Without a signed-in player the same holds
+            # for the player number, and a part of a nickname has at least two characters, so
+            # that nobody lists the venue's profiles with the code on the home page.
+            def found(profile) -> bool:
+                nickname = profile["nickname"].casefold()
+                public_player_ids = [
+                    profile["public_player_id"],
+                    *public_player_id_aliases.get(
+                        profile_aliases.get(profile["profile_id"], profile["profile_id"]), []
+                    ),
+                ]
+                if profile["qq_number"] and query == profile["qq_number"]:
+                    return True
+                if search_only:
+                    return (
+                        folded_query == nickname
+                        or query in public_player_ids
+                        or (
+                            len(folded_query) >= MOBILE_SEARCH_MIN_NICKNAME_PART
+                            and folded_query in nickname
+                        )
+                    )
+                return folded_query in nickname or any(
+                    query in public_player_id
+                    for public_player_id in public_player_ids
+                    if public_player_id
+                )
+
             matching_profile_ids = {
                 profile_aliases.get(profile["profile_id"], profile["profile_id"])
                 for profile in profiles
-                if folded_query in profile["nickname"].casefold()
-                or (profile["qq_number"] and query in profile["qq_number"])
-                or (
-                    profile["public_player_id"]
-                    and query in profile["public_player_id"]
-                )
-                or any(
-                    query in public_player_id
-                    for public_player_id in public_player_id_aliases.get(
-                        profile_aliases.get(
-                            profile["profile_id"], profile["profile_id"]
-                        ),
-                        [],
-                    )
-                )
+                if found(profile)
             }
             canonical_profiles = [
                 profile
                 for profile in canonical_profiles
                 if profile["profile_id"] in matching_profile_ids
             ]
-        profiles = [
-            profile
-            for profile in canonical_profiles
-        ]
-        if search_only and not query:
-            profiles = [
-                profile
-                for profile in profiles
-                if remembered_profile_id and profile["profile_id"] == remembered_profile_id
-            ]
+        profiles = canonical_profiles
+        if search_only:
+            if not query:
+                remembered_profile_id = profile_aliases.get(
+                    remembered_profile_id, remembered_profile_id
+                )
+                profiles = [
+                    profile
+                    for profile in profiles
+                    if remembered_profile_id and profile["profile_id"] == remembered_profile_id
+                ]
+            profiles = profiles[:MOBILE_SEARCH_MAX_RESULTS]
+            returned_profile_ids = {profile["profile_id"] for profile in profiles}
+            profile_aliases = {
+                alias: profile_id
+                for alias, profile_id in profile_aliases.items()
+                if profile_id in returned_profile_ids
+            }
         if own_profile_id is not None:
             profiles = [
                 profile for profile in profiles if profile["profile_id"] == own_profile_id
