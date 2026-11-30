@@ -47,3 +47,6 @@ local.properties
 /.claude/launch.json
 /.claude/settings.local.json
 /.claude/worktrees/
+
+# 项目网站的构建结果
+/project-site/dist/
