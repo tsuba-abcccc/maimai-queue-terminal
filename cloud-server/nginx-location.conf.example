@@ -155,3 +155,10 @@ location ^~ /terminal-updates/ {
     try_files $uri =404;
     add_header Cache-Control "no-store" always;
 }
+
+# The player app (移动端, 1.1.0): its signed packages and the manifest it checks for updates.
+location ^~ /mobile-updates/ {
+    root /var/www/queue-site;
+    try_files $uri =404;
+    add_header Cache-Control "no-store" always;
+}

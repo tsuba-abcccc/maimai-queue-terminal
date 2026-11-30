@@ -59,7 +59,7 @@ build)
     echo "停止：$out 里已经有 $version 的发布包。要重做请先把这个目录移走。" >&2; exit 1
   fi
   if [ -n "$previous" ]; then $tool check "$version" --previous-manifest "$previous"; else $tool check "$version"; fi
-  read -r build_local build_terminal build_management < <($tool builds)
+  read -r build_local build_terminal build_management build_player < <($tool builds)
   commit="$(git rev-parse HEAD)"
   gradle_flags=(-q -PENABLE_TERMINAL_BUILD=true -PEMBED_TERMINAL_SYNC_CONFIG=false
     -PQUEUE_SYNC_URL= -PQUEUE_SYNC_TOKEN= -PQUEUE_MANAGEMENT_URL= -PQUEUE_MANAGEMENT_TOKEN=
@@ -68,7 +68,8 @@ build)
   echo "== 2/6 测试"
   if [ -z "$skip_tests" ]; then
     (cd android && sh ./gradlew "${gradle_flags[@]}" :queue-core:test :ui-common:testDebugUnitTest \
-      :app:testLocalDebugUnitTest :app:testTerminalDebugUnitTest :app:testManagementDebugUnitTest)
+      :app:testLocalDebugUnitTest :app:testTerminalDebugUnitTest :app:testManagementDebugUnitTest \
+      :player-client:test :player-app:testDebugUnitTest)
     server_python="python3"; [ -x cloud-server/.venv/bin/python ] && server_python="$root/cloud-server/.venv/bin/python"
     (cd cloud-server && "$server_python" -m unittest -q 2>&1 | tail -3)
     echo "测试通过。"
@@ -85,7 +86,10 @@ build)
     cp "android/app/build/outputs/apk/$flavor/release/app-$flavor-release-unsigned.apk" \
       "$out/unsigned/maimai-Q-$version-${!build_var}-$flavor-unsigned.apk"
   done
-  for flavor in local terminal management; do
+  (cd android && sh ./gradlew "${gradle_flags[@]}" :player-app:assembleRelease)
+  cp android/player-app/build/outputs/apk/release/player-app-release-unsigned.apk \
+    "$out/unsigned/maimai-Q-$version-$build_player-player-unsigned.apk"
+  for flavor in local terminal management player; do
     build_var="build_$flavor"
     $tool check-apk "$out/unsigned/maimai-Q-$version-${!build_var}-$flavor-unsigned.apk" "$flavor" "$version" "${!build_var}" --aapt "$bt/aapt2"
   done
@@ -96,7 +100,7 @@ build)
   echo "网页端已构建。"
 
   echo "== 4/6 签名（每个安装包输入一次密钥库密码）"
-  for flavor in local terminal management; do
+  for flavor in local terminal management player; do
     build_var="build_$flavor"
     base="maimai-Q-$version-${!build_var}-$flavor"
     echo "-- ${flavor}（构建 ${!build_var}）"
@@ -119,6 +123,9 @@ build)
   echo "== 5/6 更新清单和发布包"
   python3 deploy/terminal_update_manifest.py "$out/maimai-Q-$version-$build_terminal-terminal.apk" "v$version" \
     --aapt "$bt/aapt" --apksigner "$bt/apksigner" --certificate "$EXPECTED_CERTIFICATE" > "$out/terminal-update.json"
+  python3 deploy/terminal_update_manifest.py "$out/maimai-Q-$version-$build_player-player.apk" "v$version" \
+    --package com.abcccc.maimaiqueue.player \
+    --aapt "$bt/aapt" --apksigner "$bt/apksigner" --certificate "$EXPECTED_CERTIFICATE" > "$out/mobile-update.json"
   $tool package "$version" --out "$out" --commit "$commit" --certificate "$EXPECTED_CERTIFICATE"
   rm -rf "$out/unsigned"
 

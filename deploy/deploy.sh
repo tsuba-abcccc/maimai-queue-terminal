@@ -3,7 +3,7 @@
 # outside. See docs/deploy.md.
 #
 #   bash deploy/deploy.sh --config my-venue.env maimai-q-1.0.2.tar.gz
-#        [--only server,site,terminal] [--hold-terminal] [--force]
+#        [--only server,site,terminal,mobile] [--hold-terminal] [--force]
 #   bash deploy/deploy.sh --config my-venue.env --open-terminal 1.0.2 [--force]
 #   bash deploy/deploy.sh --config my-venue.env --rollback <backup name> [--with-database]
 #   bash deploy/deploy.sh --config my-venue.env --list-backups | --status
@@ -51,7 +51,7 @@ cleanup() {
 trap cleanup EXIT
 
 tool="$here/server_apply.py"
-version="" tag="" build="" asset="" apk_sha="" site_version=""
+version="" tag="" build="" asset="" apk_sha="" site_version="" mobile_build="-" mobile_asset="-"
 if [ "$action" = "apply" ] || [ "$action" = "verify" ]; then
   [ -n "$package" ] && [ -f "$package" ] || { echo "缺少发布包文件。" >&2; exit 2; }
   echo "== 在本机校验发布包"
@@ -60,12 +60,14 @@ if [ "$action" = "apply" ] || [ "$action" = "verify" ]; then
   ( cd "$root" && while read -r digest name; do
       [ "$(sha256 "$name")" = "$digest" ] || { echo "校验和不符：$name" >&2; exit 1; }
     done < SHA256SUMS )
-  read -r version tag build asset apk_sha site_version < <(python3 - "$root/release.json" <<'PY'
+  read -r version tag build asset apk_sha site_version mobile_build mobile_asset < <(python3 - "$root/release.json" <<'PY'
 import json, os, sys
 r = json.load(open(sys.argv[1], encoding="utf-8"))
 t = r["components"].get("terminal") or {}
+m = r["components"].get("mobile") or {}
 print(r["version"], r["tag"], t.get("build", "-"), os.path.basename(t.get("file", "-")),
-      t.get("sha256", "-"), (r["components"].get("website") or {}).get("version", "-"))
+      t.get("sha256", "-"), (r["components"].get("website") or {}).get("version", "-"),
+      m.get("build", "-"), os.path.basename(m.get("file", "-")))
 PY
 )
   expected="${CERTIFICATE_SHA256:-daa2e919d2f8d956c0a93417aae601e6ec658edc5ae7c9673830c53f649ec925}"
@@ -73,6 +75,10 @@ PY
   if [ -n "$apksigner" ] && [ "$asset" != "-" ]; then
     digest="$("$apksigner" verify --print-certs "$root/terminal/$asset" | awk '/Signer #1 certificate SHA-256 digest/ {print $NF}')"
     [ "$digest" = "$expected" ] || { echo "终端安装包的证书指纹 $digest 与配置的不同。" >&2; exit 1; }
+    if [ "$mobile_asset" != "-" ]; then
+      digest="$("$apksigner" verify --print-certs "$root/mobile/$mobile_asset" | awk '/Signer #1 certificate SHA-256 digest/ {print $NF}')"
+      [ "$digest" = "$expected" ] || { echo "移动端安装包的证书指纹 $digest 与配置的不同。" >&2; exit 1; }
+    fi
     echo "签名证书指纹一致。"
   else
     echo "（本机没有 apksigner，证书指纹由服务器按 release.json 核对。）"
@@ -110,7 +116,7 @@ echo "== 从外部核对 $SITE_URL"
 updates_path="$(basename "${UPDATES_DIR:-/var/www/queue-site/terminal-updates}")"
 fetch() { curl -fsS --max-time 30 -H 'Cache-Control: no-cache' "$1?deploy=$(date +%s)"; }
 problems=0
-parts="${only:-server,site,terminal}"
+parts="${only:-server,site,terminal,mobile}"
 if [ "$action" = "apply" ] && [[ "$parts" == *server* ]]; then
   if fetch "$SITE_URL/queue-api-healthz" >/dev/null; then echo "健康检查：正常"; else echo "健康检查：失败"; problems=1; fi
   body="$(fetch "$SITE_URL/api/versions" 2>/dev/null || true)"
@@ -153,6 +159,24 @@ except Exception:
     if [ "$(sha256 "$local_dir/check.apk")" = "$live_sha" ]; then echo "下载终端安装包核对摘要：一致"; else echo "下载终端安装包核对摘要：不一致"; problems=1; fi
   else
     problems=1
+  fi
+fi
+if [ "$action" = "apply" ] && [[ "$parts" == *mobile* ]] && [ "$mobile_build" != "-" ]; then
+  mobile_path="$(basename "${MOBILE_UPDATES_DIR:-mobile-updates}")"
+  read -r seen_build seen_tag seen_asset seen_sha < <(fetch "$SITE_URL/$mobile_path/mobile-update.json" 2>/dev/null | python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin); print(d["versionCode"], d["tag"], d["asset"], d["sha256"])
+except Exception:
+    print("? ? ? ?")' || echo "? ? ? ?")
+  echo "移动端更新清单：构建 $seen_build"
+  if [ "$seen_build" = "?" ]; then
+    echo "  站点上访问不到 /$mobile_path/。请把发布包 nginx/server-locations.conf.example 里的 location ^~ /mobile-updates/"
+    echo "  加进站点的 Nginx 配置，然后 nginx -t 并重载。在此之前移动端不能检查更新，其余功能不受影响。"
+    problems=1
+  else
+    [ "$seen_build" = "$mobile_build" ] || problems=1
+    curl -fsS --max-time 600 -o "$local_dir/check-mobile.apk" "$SITE_URL/$mobile_path/$seen_tag/$seen_asset"
+    if [ "$(sha256 "$local_dir/check-mobile.apk")" = "$seen_sha" ]; then echo "下载移动端安装包核对摘要：一致"; else echo "下载移动端安装包核对摘要：不一致"; problems=1; fi
   fi
 fi
 if [ "$problems" = 0 ]; then echo "外部核对全部通过。"; else echo "外部核对有未通过的项，见上。部署本身已完成；需要时按上面的退回命令退回。"; exit 3; fi

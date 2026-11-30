@@ -3,7 +3,7 @@
 
 Run on the server as root, usually through deploy.sh or server-apply.sh:
 
-    server_apply.py --config venue.env apply maimai-q-1.0.2.tar.gz [--only server,site,terminal]
+    server_apply.py --config venue.env apply maimai-q-1.0.2.tar.gz [--only server,site,terminal,mobile]
                     [--hold-terminal] [--force]
     server_apply.py --config venue.env open-terminal 1.0.2 [--force]
     server_apply.py --config venue.env rollback <backup name> [--with-database]
@@ -33,7 +33,15 @@ import urllib.request
 PROJECT_CERTIFICATE_SHA256 = "daa2e919d2f8d956c0a93417aae601e6ec658edc5ae7c9673830c53f649ec925"
 BACKUP_MARKER = ".maimai-q-backup"
 PREVIOUS_SITE_MARKER = ".maimai-q-previous-site"
-PARTS = ("server", "site", "terminal")
+PARTS = ("server", "site", "terminal", "mobile")
+LABELS = {"server": "服务端", "site": "网页端", "terminal": "现场终端更新", "mobile": "移动端更新"}
+# Where each kind of package is in release.json, in the package and on the server.
+UPDATES = {
+    "terminal": {"directory": "UPDATES_DIR", "manifest": "terminal-update.json", "folder": "terminal",
+                 "record": "manifest", "who": "终端"},
+    "mobile": {"directory": "MOBILE_UPDATES_DIR", "manifest": "mobile-update.json", "folder": "mobile",
+               "record": "mobile_manifest", "who": "移动端"},
+}
 DEFAULTS = {
     "SERVER_DIR": "/opt/maimai-queue-status",
     "SERVER_VENV": "",
@@ -42,6 +50,8 @@ DEFAULTS = {
     "DATABASE_PATH": "/var/lib/maimai-queue-status/queue.db",
     "SITE_DIR": "/var/www/queue-site/dist",
     "UPDATES_DIR": "/var/www/queue-site/terminal-updates",
+    # Empty: mobile-updates beside the terminal's folder.
+    "MOBILE_UPDATES_DIR": "",
     "BACKUP_DIR": "/var/backups/maimai-queue-status",
     "KEEP_BACKUPS": "5",
     "KEEP_PREVIOUS_SITES": "2",
@@ -230,14 +240,16 @@ def verify_package(root, config):
         raise Failure(
             "安装包的签名证书指纹 {} 与配置的 {} 不同，不是你信任的发布。".format(
                 release.get("certificate_sha256"), expected))
-    terminal = (release.get("components") or {}).get("terminal")
-    if terminal:
-        manifest = read_json(os.path.join(root, "terminal", "terminal-update.json")) or {}
-        if (manifest.get("versionCode") != terminal.get("build")
-                or manifest.get("asset") != os.path.basename(terminal.get("file", ""))
-                or manifest.get("sha256") != terminal.get("sha256")
+    for kind, update in UPDATES.items():
+        component = (release.get("components") or {}).get(kind)
+        if not component:
+            continue
+        manifest = read_json(os.path.join(root, update["folder"], update["manifest"])) or {}
+        if (manifest.get("versionCode") != component.get("build")
+                or manifest.get("asset") != os.path.basename(component.get("file", ""))
+                or manifest.get("sha256") != component.get("sha256")
                 or manifest.get("tag") != release.get("tag")):
-            raise Failure("terminal-update.json 与 release.json 不一致。")
+            raise Failure("{} 与 release.json 不一致。".format(update["manifest"]))
     return release
 
 
@@ -258,11 +270,22 @@ def installed_site_version(config):
     return data.get("version") or "（未知）"
 
 
-def live_manifest(config):
-    return read_json(os.path.join(config["UPDATES_DIR"], "terminal-update.json"))
+def updates_dir(config, kind):
+    configured = config[UPDATES[kind]["directory"]]
+    if configured:
+        return configured
+    return os.path.join(os.path.dirname(config["UPDATES_DIR"].rstrip("/")), "mobile-updates")
 
 
-def describe_terminal(manifest):
+def live_manifest_path(config, kind):
+    return os.path.join(updates_dir(config, kind), UPDATES[kind]["manifest"])
+
+
+def live_manifest(config, kind):
+    return read_json(live_manifest_path(config, kind))
+
+
+def describe_update(manifest):
     if not manifest:
         return "（没有提供更新）"
     return "{}（构建 {}）".format(manifest.get("versionName"), manifest.get("versionCode"))
@@ -272,7 +295,8 @@ def current_state(config):
     return {
         "server": installed_server_version(config),
         "site": installed_site_version(config),
-        "terminal": describe_terminal(live_manifest(config)),
+        "terminal": describe_update(live_manifest(config, "terminal")),
+        "mobile": describe_update(live_manifest(config, "mobile")),
     }
 
 
@@ -333,11 +357,12 @@ def make_backup(config, version, parts, state):
     if os.path.isdir(config["SITE_DIR"]):
         shutil.copytree(config["SITE_DIR"], os.path.join(directory, "site"), symlinks=True)
         record["files"]["site"] = "site"
-    manifest = os.path.join(config["UPDATES_DIR"], "terminal-update.json")
-    record["files"]["manifest"] = None
-    if os.path.isfile(manifest):
-        shutil.copy2(manifest, os.path.join(directory, "terminal-update.json"))
-        record["files"]["manifest"] = "terminal-update.json"
+    for kind, update in UPDATES.items():
+        manifest = live_manifest_path(config, kind)
+        record["files"][update["record"]] = None
+        if os.path.isfile(manifest):
+            shutil.copy2(manifest, os.path.join(directory, update["manifest"]))
+            record["files"][update["record"]] = update["manifest"]
     with open(os.path.join(directory, "backup.json"), "w", encoding="utf-8") as output:
         json.dump(record, output, ensure_ascii=False, indent=2)
     prune_backups(config)
@@ -399,7 +424,7 @@ def wait_until_healthy(config, expected_version=None):
     raise Failure("服务端没有正常启动（{}）。".format(last))
 
 
-# ---------------------------------------------------------------- the three parts
+# ---------------------------------------------------------------- the parts
 
 
 def deploy_server(config, root, release, backup_dir, undo):
@@ -502,72 +527,84 @@ def prune_previous_sites(config):
         shutil.rmtree(os.path.join(parent, name))
 
 
-def terminal_already_live(config, manifest):
-    live = live_manifest(config) or {}
+def already_live(config, kind, manifest):
+    live = live_manifest(config, kind) or {}
     return (live.get("versionCode") == manifest.get("versionCode")
             and live.get("sha256") == manifest.get("sha256"))
 
 
-def check_terminal_build(config, manifest, force):
-    live = live_manifest(config)
+def check_build(config, kind, manifest, force):
+    live = live_manifest(config, kind)
     if live and not force and int(manifest["versionCode"]) <= int(live.get("versionCode", 0)):
         raise Failure(
-            "现场终端的构建号 {} 不大于线上清单的 {}，终端不会更新。确实要换回旧版本时加 --force。".format(
+            "{}的构建号 {} 不大于线上清单的 {}，不会更新。确实要换回旧版本时加 --force。".format(
+                "现场终端" if kind == "terminal" else "移动端",
                 manifest["versionCode"], live.get("versionCode")))
 
 
-def publish_manifest(config, manifest):
-    target = os.path.join(config["UPDATES_DIR"], "terminal-update.json")
-    owner = owner_of(target) if os.path.exists(target) else owner_of(config["UPDATES_DIR"])
+def publish_manifest(config, kind, manifest):
+    target = live_manifest_path(config, kind)
+    owner = owner_of(target) if os.path.exists(target) else owner_of(updates_dir(config, kind))
     write_json_file(target, manifest, owner)
 
 
-def deploy_terminal(config, root, release, backup_dir, undo, hold, force):
-    terminal = release["components"]["terminal"]
-    manifest = read_json(os.path.join(root, "terminal", "terminal-update.json"))
-    check_terminal_build(config, manifest, force)
-    updates = config["UPDATES_DIR"]
+def deploy_update(config, kind, root, release, backup_dir, undo, hold, force):
+    """The signed package and its manifest: the terminal's online update, or the player app's."""
+    update = UPDATES[kind]
+    component = release["components"][kind]
+    manifest = read_json(os.path.join(root, update["folder"], update["manifest"]))
+    check_build(config, kind, manifest, force)
+    updates = updates_dir(config, kind)
+    created_updates = False
     if not os.path.isdir(updates):
-        raise Failure("终端更新目录 {} 不存在。".format(updates))
+        if kind == "terminal":
+            raise Failure("终端更新目录 {} 不存在。".format(updates))
+        # First time the venue offers the player app: beside the terminal's folder, as it is.
+        os.makedirs(updates)
+        os.chmod(updates, 0o755)
+        chown_like(updates, owner_of(os.path.dirname(updates)))
+        created_updates = True
     owner = owner_of(updates)
     tag_dir = os.path.join(updates, release["tag"])
     created_dir = not os.path.isdir(tag_dir)
     os.makedirs(tag_dir, exist_ok=True)
     os.chmod(tag_dir, 0o755)
     chown_like(tag_dir, owner)
-    apk_name = os.path.basename(terminal["file"])
+    apk_name = os.path.basename(component["file"])
     target = os.path.join(tag_dir, apk_name)
     created_apk = False
     if os.path.exists(target):
-        if sha256_of(target) != terminal["sha256"]:
+        if sha256_of(target) != component["sha256"]:
             raise Failure("{} 已存在且内容不同。各版本的安装包保留原地址，不覆盖。".format(target))
     else:
-        install_file(os.path.join(root, terminal["file"]), target, owner=owner)
+        install_file(os.path.join(root, component["file"]), target, owner=owner)
         created_apk = True
-    if sha256_of(target) != terminal["sha256"]:
+    if sha256_of(target) != component["sha256"]:
         raise Failure("放到服务器上的安装包校验和不符。")
-    write_json_file(os.path.join(tag_dir, "terminal-update.json"), manifest, owner)
+    write_json_file(os.path.join(tag_dir, update["manifest"]), manifest, owner)
 
     def put_back():
-        saved = os.path.join(backup_dir, "terminal-update.json")
-        live = os.path.join(updates, "terminal-update.json")
+        saved = os.path.join(backup_dir, update["manifest"])
+        live = live_manifest_path(config, kind)
         if os.path.isfile(saved):
             install_file(saved, live, owner=owner)
         elif os.path.exists(live):
             os.remove(live)
         if created_apk:
             os.remove(target)
-            os.remove(os.path.join(tag_dir, "terminal-update.json"))
+            os.remove(os.path.join(tag_dir, update["manifest"]))
             if created_dir:
                 os.rmdir(tag_dir)
+            if created_updates:
+                os.rmdir(updates)
 
-    undo.append(("现场终端更新", put_back))
+    undo.append((LABELS[kind], put_back))
     if hold:
-        say("  终端安装包已放好，更新清单未换（--hold-terminal）。")
+        say("  {}安装包已放好，更新清单未换（--hold-{}）。".format(update["who"], kind))
         say("  验收用下载地址：<站点>/{}/{}/{}".format(os.path.basename(updates), release["tag"], apk_name))
         return
-    publish_manifest(config, manifest)
-    say("  现场终端更新已开放：{}（构建 {}）。".format(manifest["versionName"], manifest["versionCode"]))
+    publish_manifest(config, kind, manifest)
+    say("  {}已开放：{}（构建 {}）。".format(LABELS[kind], manifest["versionName"], manifest["versionCode"]))
 
 
 # ---------------------------------------------------------------- commands
@@ -577,26 +614,31 @@ def command_apply(config, args):
     parts = PARTS if not args.only else tuple(p.strip() for p in args.only.split(","))
     for part in parts:
         if part not in PARTS:
-            raise Failure("--only 只能是 server、site、terminal（可用逗号连接多项）。")
+            raise Failure("--only 只能是 server、site、terminal、mobile（可用逗号连接多项）。")
     staging = tempfile.mkdtemp(prefix="maimai-q-stage-")
     try:
         root = extract_package(args.package, staging)
         release = verify_package(root, config)
         components = release.get("components") or {}
         wanted = [part for part in PARTS if part in parts]
-        need = {"server": "server", "site": "website", "terminal": "terminal"}
+        need = {"server": "server", "site": "website", "terminal": "terminal", "mobile": "mobile"}
+        # Packages before 1.1.0 have no player app; only an explicit --only mobile misses it.
+        if not args.only and not components.get("mobile"):
+            wanted.remove("mobile")
         for part in wanted:
             if not components.get(need[part]):
                 raise Failure("发布包里没有 {}。".format(part))
         say("发布包 {} 校验通过（提交 {}）。".format(release["version"], str(release.get("commit", ""))[:12]))
         before = current_state(config)
-        if "terminal" in wanted:
-            manifest = read_json(os.path.join(root, "terminal", "terminal-update.json"))
-            if terminal_already_live(config, manifest) and not args.hold_terminal:
-                wanted.remove("terminal")
-                say("现场终端更新已经是构建 {}，这次跳过。".format(manifest["versionCode"]))
+        for kind, update in UPDATES.items():
+            if kind not in wanted:
+                continue
+            manifest = read_json(os.path.join(root, update["folder"], update["manifest"]))
+            if already_live(config, kind, manifest) and not (kind == "terminal" and args.hold_terminal):
+                wanted.remove(kind)
+                say("{}已经是构建 {}，这次跳过。".format(LABELS[kind], manifest["versionCode"]))
             else:
-                check_terminal_build(config, manifest, args.force)
+                check_build(config, kind, manifest, args.force)
         if not wanted:
             say("没有需要部署的部分。")
             return
@@ -609,7 +651,9 @@ def command_apply(config, args):
             if "site" in wanted:
                 deploy_site(config, root, release, backup_dir, undo)
             if "terminal" in wanted:
-                deploy_terminal(config, root, release, backup_dir, undo, args.hold_terminal, args.force)
+                deploy_update(config, "terminal", root, release, backup_dir, undo, args.hold_terminal, args.force)
+            if "mobile" in wanted:
+                deploy_update(config, "mobile", root, release, backup_dir, undo, False, args.force)
         except BaseException as error:
             say("出错：{}".format(error))
             for label, put_back in reversed(undo):
@@ -622,9 +666,8 @@ def command_apply(config, args):
         after = current_state(config)
         say("")
         say("完成。各部分前后对照：")
-        labels = {"server": "服务端", "site": "网页端", "terminal": "现场终端更新"}
-        for key in ("server", "site", "terminal"):
-            say("  {}：{} → {}".format(labels[key], before[key], after[key]))
+        for key in PARTS:
+            say("  {}：{} → {}".format(LABELS[key], before[key], after[key]))
         say("备份：{}".format(os.path.basename(backup_dir)))
         say("整体退回：deploy.sh --config <机厅配置> --rollback {}".format(os.path.basename(backup_dir)))
     finally:
@@ -639,8 +682,8 @@ def command_open_terminal(config, args):
     apk = os.path.join(config["UPDATES_DIR"], tag, held["asset"])
     if not os.path.isfile(apk) or sha256_of(apk) != held["sha256"]:
         raise Failure("{} 的安装包不存在或校验和不符。".format(tag))
-    check_terminal_build(config, held, args.force)
-    before = describe_terminal(live_manifest(config))
+    check_build(config, "terminal", held, args.force)
+    before = describe_update(live_manifest(config, "terminal"))
     backup_dir = os.path.join(backup_root(config), "{}-open-{}".format(timestamp(), tag))
     os.makedirs(backup_dir, mode=0o700)
     with open(os.path.join(backup_dir, BACKUP_MARKER), "w") as marker:
@@ -653,9 +696,9 @@ def command_open_terminal(config, args):
         record["files"]["manifest"] = "terminal-update.json"
     with open(os.path.join(backup_dir, "backup.json"), "w", encoding="utf-8") as output:
         json.dump(record, output, ensure_ascii=False, indent=2)
-    publish_manifest(config, held)
+    publish_manifest(config, "terminal", held)
     prune_backups(config)
-    say("现场终端更新：{} → {}".format(before, describe_terminal(held)))
+    say("现场终端更新：{} → {}".format(before, describe_update(held)))
     say("退回：deploy.sh --config <机厅配置> --rollback {}".format(os.path.basename(backup_dir)))
 
 
@@ -702,15 +745,18 @@ def command_rollback(config, args):
                 marker.write("moved aside by maimai Q rollback\n")
         os.rename(staged, site_dir)
         say("网页端已退回。")
-    if "terminal" in parts:
-        live = os.path.join(config["UPDATES_DIR"], "terminal-update.json")
-        if files.get("manifest"):
-            install_file(os.path.join(directory, files["manifest"]), live,
-                         owner=owner_of(config["UPDATES_DIR"]))
+    for kind, update in UPDATES.items():
+        if kind not in parts:
+            continue
+        live = live_manifest_path(config, kind)
+        if files.get(update["record"]):
+            install_file(os.path.join(directory, files[update["record"]]), live,
+                         owner=owner_of(updates_dir(config, kind)))
         elif os.path.exists(live):
             os.remove(live)
-        say("现场终端更新清单已退回。")
-    say("现在：服务端 {}，网页端 {}，现场终端更新 {}".format(*current_state(config).values()))
+        say("{}清单已退回。".format(LABELS[kind]))
+    state = current_state(config)
+    say("现在：" + "，".join("{} {}".format(LABELS[key], state[key]) for key in PARTS))
 
 
 def command_list_backups(config, args):

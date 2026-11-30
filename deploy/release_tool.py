@@ -3,7 +3,7 @@
 
     release_tool.py bump 1.0.2
     release_tool.py check 1.0.2 [--previous-manifest URL]
-    release_tool.py builds                       # prints: local terminal management build numbers
+    release_tool.py builds                       # prints: local terminal management player build numbers
     release_tool.py check-apk APK FLAVOR 1.0.2 BUILD --aapt AAPT2
     release_tool.py package 1.0.2 --out DIR --commit SHA --certificate SHA256
     release_tool.py notes 1.0.2                  # the version's section of docs/update.md
@@ -23,13 +23,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GRADLE = ROOT / "android" / "app" / "build.gradle.kts"
+PLAYER_GRADLE = ROOT / "android" / "player-app" / "build.gradle.kts"
 SERVER = ROOT / "cloud-server" / "app.py"
 SITE_PACKAGE = ROOT / "public-site" / "package.json"
 SITE_VERSION = ROOT / "public-site" / "public" / "queue-client-version.json"
 CHANGELOG = ROOT / "docs" / "update.md"
-FLAVORS = ("local", "terminal", "management")
+# The player app (移动端) is a module of its own; its values are named playerAppVersion… there.
+FLAVORS = ("local", "terminal", "management", "player")
 PACKAGES = {"local": "com.abcccc.maimaiqueue.local", "terminal": "com.abcccc.maimaiqueue",
-            "management": "com.abcccc.maimaiqueue.management"}
+            "management": "com.abcccc.maimaiqueue.management", "player": "com.abcccc.maimaiqueue.player"}
+NAMES = {"local": "本地版", "terminal": "现场终端", "management": "管理端", "player": "移动端"}
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
@@ -37,12 +40,27 @@ class Stop(Exception):
     pass
 
 
+def gradle_file(flavor):
+    return PLAYER_GRADLE if flavor == "player" else GRADLE
+
+
+def gradle_value_names(flavor):
+    """The names of a flavor's version and build number in its Gradle file."""
+    if flavor == "player":
+        return "playerAppVersionName", "playerAppVersionCode"
+    return flavor + "AppVersionName", flavor + "VersionCode"
+
+
 def gradle_values():
-    text = GRADLE.read_text(encoding="utf-8")
-    names = {f: re.search(r'^val {}AppVersionName = "([^"]*)"'.format(f), text, re.M) for f in FLAVORS}
-    codes = {f: re.search(r"^val {}VersionCode = (\d+)".format(f), text, re.M) for f in FLAVORS}
-    if not all(names.values()) or not all(codes.values()):
-        raise Stop("在 android/app/build.gradle.kts 里找不到版本号的写法。")
+    names, codes = {}, {}
+    for flavor in FLAVORS:
+        text = gradle_file(flavor).read_text(encoding="utf-8")
+        name, code = gradle_value_names(flavor)
+        names[flavor] = re.search(r'^val {} = "([^"]*)"'.format(name), text, re.M)
+        codes[flavor] = re.search(r"^val {} = (\d+)".format(code), text, re.M)
+        if not names[flavor] or not codes[flavor]:
+            raise Stop("在 {} 里找不到{}版本号的写法。".format(
+                gradle_file(flavor).relative_to(ROOT), NAMES[flavor]))
     return ({f: m.group(1) for f, m in names.items()}, {f: int(m.group(1)) for f, m in codes.items()})
 
 
@@ -65,6 +83,7 @@ def all_versions():
         "本地版（android/app/build.gradle.kts）": names["local"],
         "现场终端（android/app/build.gradle.kts）": names["terminal"],
         "管理端（android/app/build.gradle.kts）": names["management"],
+        "移动端（android/player-app/build.gradle.kts）": names["player"],
         "服务端（cloud-server/app.py 的 SERVER_VERSION）": server_version(),
         "网页端（public-site/package.json）": package_version,
         "网页端（public-site/public/queue-client-version.json）": file_version,
@@ -76,13 +95,13 @@ def command_bump(args):
     if not VERSION.fullmatch(version):
         raise Stop("版本号要写成 X.Y.Z。")
     names, codes = gradle_values()
-    text = GRADLE.read_text(encoding="utf-8")
     for flavor in FLAVORS:
-        text = re.sub(r'^(val {}AppVersionName = )"[^"]*"'.format(flavor),
-                      r'\g<1>"{}"'.format(version), text, flags=re.M)
-        text = re.sub(r"^(val {}VersionCode = )\d+".format(flavor),
-                      r"\g<1>{}".format(codes[flavor] + 1), text, flags=re.M)
-    GRADLE.write_text(text, encoding="utf-8")
+        path = gradle_file(flavor)
+        name, code = gradle_value_names(flavor)
+        text = path.read_text(encoding="utf-8")
+        text = re.sub(r'^(val {} = )"[^"]*"'.format(name), r'\g<1>"{}"'.format(version), text, flags=re.M)
+        text = re.sub(r"^(val {} = )\d+".format(code), r"\g<1>{}".format(codes[flavor] + 1), text, flags=re.M)
+        path.write_text(text, encoding="utf-8")
     server = SERVER.read_text(encoding="utf-8")
     SERVER.write_text(re.sub(r'^SERVER_VERSION = "[^"]*"', 'SERVER_VERSION = "{}"'.format(version),
                              server, flags=re.M), encoding="utf-8")
@@ -92,13 +111,13 @@ def command_bump(args):
     SITE_VERSION.write_text(json.dumps({"version": version}, indent=2) + "\n", encoding="utf-8")
     print("各处版本号已改为 {}；构建号：".format(version))
     for flavor in FLAVORS:
-        print("  {}：{} → {}".format(flavor, codes[flavor], codes[flavor] + 1))
+        print("  {}：{} → {}".format(NAMES[flavor], codes[flavor], codes[flavor] + 1))
     print("请检查 git diff，并在 docs/update.md 写好 {} 一节后提交。".format(version))
 
 
-def published_terminal_builds(previous_url):
+def published_builds(manifest_name, previous_url=None):
     found = []
-    for path in (ROOT / "output").glob("release-*/**/terminal-update.json"):
+    for path in (ROOT / "output").glob("release-*/**/" + manifest_name):
         try:
             found.append((int(json.loads(path.read_text(encoding="utf-8"))["versionCode"]), str(path)))
         except (OSError, ValueError, KeyError):
@@ -125,11 +144,13 @@ def command_check(args):
     if "开发中" in heading.group(0) or "待发布" in heading.group(0):
         raise Stop("docs/update.md 的 {} 一节标题还写着开发中或待发布：{}".format(version, heading.group(0)))
     _, codes = gradle_values()
-    earlier = [item for item in published_terminal_builds(args.previous_manifest) if item[0] >= codes["terminal"]]
-    if earlier:
-        build, where = max(earlier)
-        raise Stop("现场终端构建号 {} 不大于已发布的 {}（{}），终端检查更新时不会更新。".format(
-            codes["terminal"], build, where))
+    for flavor, manifest, previous in (("terminal", "terminal-update.json", args.previous_manifest),
+                                       ("player", "mobile-update.json", None)):
+        earlier = [item for item in published_builds(manifest, previous) if item[0] >= codes[flavor]]
+        if earlier:
+            build, where = max(earlier)
+            raise Stop("{}构建号 {} 不大于已发布的 {}（{}），检查更新时不会更新。".format(
+                NAMES[flavor], codes[flavor], build, where))
     print("版本号一致（{}），更新日志已写好，终端构建号 {} 大于已发布的构建。".format(version, codes["terminal"]))
 
 
@@ -185,14 +206,15 @@ def command_package(args):
     stage = out / name
     if stage.exists():
         shutil.rmtree(stage)
+    folders = {"terminal": "terminal", "player": "mobile", "local": "apps", "management": "apps"}
     apks = {f: out / "maimai-Q-{}-{}-{}.apk".format(version, codes[f], f) for f in FLAVORS}
     for flavor, apk in apks.items():
         if not apk.is_file():
             raise Stop("缺少签好名的 {}".format(apk.name))
-    copy(apks["terminal"], stage / "terminal" / apks["terminal"].name)
+    for flavor, apk in apks.items():
+        copy(apk, stage / folders[flavor] / apk.name)
     copy(out / "terminal-update.json", stage / "terminal" / "terminal-update.json")
-    for flavor in ("local", "management"):
-        copy(apks[flavor], stage / "apps" / apks[flavor].name)
+    copy(out / "mobile-update.json", stage / "mobile" / "mobile-update.json")
     for file_name in ("app.py", "requirements.txt", "maimai-queue-status.service"):
         copy(ROOT / "cloud-server" / file_name, stage / "server" / file_name)
     copy(ROOT / "cloud-server" / "nginx-location.conf.example", stage / "nginx" / "server-locations.conf.example")
@@ -208,9 +230,10 @@ def command_package(args):
         path.unlink()
     components = {}
     for flavor in FLAVORS:
-        folder = "terminal" if flavor == "terminal" else "apps"
-        components[flavor] = {"version": version, "build": codes[flavor],
-                              "file": "{}/{}".format(folder, apks[flavor].name),
+        # The venues' servers and the player app know it as "mobile" (/api/versions).
+        components["mobile" if flavor == "player" else flavor] = {
+                              "version": version, "build": codes[flavor],
+                              "file": "{}/{}".format(folders[flavor], apks[flavor].name),
                               "sha256": sha256_of(apks[flavor])}
     components["server"] = {"version": server_version()}
     components["website"] = {"version": built}
