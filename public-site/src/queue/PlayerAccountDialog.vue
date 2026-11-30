@@ -1434,9 +1434,9 @@ onBeforeUnmount(() => {
             <span>性别</span>
             <span class="account-select-wrap">
               <select v-model="profileDraft.gender">
-                <option value="UNDISCLOSED">不愿透露</option>
                 <option value="MALE">男</option>
                 <option value="FEMALE">女</option>
+                <option value="UNDISCLOSED">不愿透露</option>
               </select>
               <ChevronDown :size="16" aria-hidden="true" />
             </span>
@@ -1484,9 +1484,9 @@ onBeforeUnmount(() => {
           <fieldset class="account-fieldset">
             <legend><Bell :size="15" />通知分项</legend>
             <label class="account-toggle"><input v-model="profileDraft.notify_queue_changes" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>队列状态变化</span></label>
-            <label class="account-toggle"><input v-model="profileDraft.notify_playing_position" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>游玩位置变化</span></label>
             <label class="account-toggle"><input v-model="profileDraft.notify_online_check_in" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>线上登记与签到</span></label>
             <label class="account-toggle"><input v-model="profileDraft.notify_absence" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>暂缓一次、暂时离开和未到场</span></label>
+            <label class="account-toggle"><input v-model="profileDraft.notify_playing_position" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>游玩位置变化</span></label>
             <label class="account-toggle"><input v-model="profileDraft.notify_machine_status" type="checkbox" :disabled="!profileDraft.notification_enabled" /><span>机台及营业状态</span></label>
           </fieldset>
           <fieldset class="account-fieldset">

@@ -258,6 +258,7 @@ const machineGroups = ref([{ id: DEFAULT_MACHINE_GROUP_ID, name: '分组 1' }])
 const defaultMachineGroupId = ref(DEFAULT_MACHINE_GROUP_ID)
 const activeMachineGroupId = ref(DEFAULT_MACHINE_GROUP_ID)
 const registrationOpen = ref(null)
+const mobileDownloadUrl = ref(null)
 const onlineCheckIn = ref(ONLINE_CHECK_IN_BEFORE_1_1_0)
 const businessHours = ref({
   enabled: false,
@@ -1079,9 +1080,26 @@ function reloadPage() {
   window.location.reload()
 }
 
+// The player app's package this venue offers, from the manifest the app itself checks for updates
+// (mobile-updates/mobile-update.json beside the site); null where the venue offers none.
+async function loadMobileDownload() {
+  try {
+    const response = await fetch('/mobile-updates/mobile-update.json', { cache: 'no-store' })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const { tag, asset } = await response.json()
+    mobileDownloadUrl.value = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(tag) &&
+      /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.apk$/.test(asset)
+      ? `/mobile-updates/${tag}/${asset}`
+      : null
+  } catch {
+    mobileDownloadUrl.value = null
+  }
+}
+
 function openVersionDialog() {
   versionDialogVisible.value = true
   loadClientVersions()
+  loadMobileDownload()
 }
 
 function closeVersionDialog() {
@@ -3629,6 +3647,7 @@ onBeforeUnmount(() => {
                   </dl>
                   <p v-if="row.notice" class="queue-version-notice">{{ row.notice }}</p>
                   <button v-if="row.refresh" class="queue-detail-secondary" type="button" @click="reloadPage">刷新页面</button>
+                  <a v-if="row.key === 'mobile' && mobileDownloadUrl" class="queue-detail-secondary queue-mobile-download" :href="mobileDownloadUrl" download>下载安卓移动端</a>
                 </section>
               </div>
               <button v-if="clientVersionsError" class="queue-detail-secondary" type="button"
@@ -4891,6 +4910,7 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
 .queue-version-list dt, .queue-version-list dd { margin: 0; font-size: 10px; line-height: 1.45; }
 .queue-version-list dt { color: var(--queue-tertiary); }
 .queue-version-list dd { overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
+.queue-mobile-download { text-decoration: none; }
 .queue-version-caption, .queue-version-notice { margin: 6px 0 0; color: var(--queue-secondary); font-size: 11px; line-height: 1.6; }
 
 .queue-online-dialog { width: min(100%, 520px); }

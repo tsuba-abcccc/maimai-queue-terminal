@@ -206,7 +206,7 @@ onBeforeUnmount(() => {})
             </div></fieldset>
             <label><span>QQ 号</span><input v-model="draft.qq_number" inputmode="numeric" maxlength="12" autocomplete="username" placeholder="5 至 12 位数字" @input="draft.qq_number = draft.qq_number.replace(/\D/g, '').slice(0, 12)" /><small>QQ 用于登录玩家账户、现场联系和排队通知。</small></label>
             <fieldset><legend>默认游玩偏好</legend><div class="profile-choice-row is-three">
-              <button v-for="value in ['OPEN_TO_JOIN', 'SOLO', 'ASK_EVERY_TIME']" :key="value" type="button"
+              <button v-for="value in ['SOLO', 'OPEN_TO_JOIN', 'ASK_EVERY_TIME']" :key="value" type="button"
                 :class="{ active: draft.default_preference === value }" @click="draft.default_preference = value">{{ preferenceLabel(value) }}</button>
             </div></fieldset>
             <label><span>账户密码</span><input v-model="draft.password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="至少 8 个字符" /><small>请设置本人能够记住的密码；忘记密码时，需要联系管理员重置。</small></label>
