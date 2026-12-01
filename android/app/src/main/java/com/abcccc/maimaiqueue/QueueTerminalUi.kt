@@ -24268,6 +24268,9 @@ private fun TerminalInstallationDetailsDialog(
 @Composable
 private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     val releases = listOfNotNull(
+        if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.1.3", "测试同步改版",
+            "测试同步改为在一份临时数据上进行：从空队列开始，玩家资料、应用设置和营业时间与正式数据相同，登记、签到、扫码和修改都可以使用。结束测试或退出应用后全部丢弃，不影响正式数据。现场正在使用时也可以开始，开始前会写明队列中的登记并要求再确认一次。测试期间首页显示“测试同步中”。“同步方式”改为“沿用当前身份”和“接管同步”。")
+        else Triple("1.1.3", "版本号统一", "与现场终端版统一版本号，没有功能改动。"),
         if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.1.2", "取回玩家资料与设置页的修复",
             "换一台终端、从服务端取回玩家资料时，两份昵称相同的资料优先取回已绑定玩家账户、有 QQ、最近用过的一份。应用设置的机台备注清空后不再自动填回默认内容，保存时才填充，没有填写时也可以保存。服务器或游戏类型选择“其他”后可以填写自定义名称，不再自动改回。")
         else Triple("1.1.2", "设置页的修复",
