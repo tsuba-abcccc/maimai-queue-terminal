@@ -85,7 +85,7 @@ SEMANTIC_VERSION_PATTERN = re.compile(
 )
 # The version of this project server code, shown by /api/versions as 服务端. Raised with every
 # release (docs/plans/version-api-plan.md).
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.1.1"
 # Where the project publishes its releases. A deployer running a fork sets QUEUE_RELEASE_REPOSITORY.
 DEFAULT_RELEASE_REPOSITORY = "tsuba-abcccc/maimai-q"
 RELEASE_REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
