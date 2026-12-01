@@ -207,6 +207,27 @@ class PlayerProfilePersistenceTest {
         }
     }
 
+    /** The server names the old one; terminals from 1.0.0 on merge it (2026-12-01). */
+    @Test
+    fun theOldProfileATerminalHoldsGivesWayToThePlayersOwn() = runBlocking {
+        val old = profile("00000000-0000-0000-0000-000000000901")
+            .copy(nickname = "同一玩家", qqNumber = null, setupVersion = 1)
+        val own = profile("00000000-0000-0000-0000-000000000902").copy(
+            nickname = "同一玩家",
+            qqNumber = "12345678",
+            setupVersion = CURRENT_PLAYER_PROFILE_SETUP_VERSION,
+            webAccountBound = true
+        )
+        val result = PlayerProfilePersistenceCoordinator(FakePlayerProfileRepository()).reconcileCloudProfiles(
+            cloudProfiles = listOf(own),
+            profileAliases = mapOf(old.id to own.id),
+            currentProfiles = { listOf(old) },
+            nicknameConflictsWithQueue = { _, _, _ -> false }
+        ) as CloudPlayerProfilePersistenceResult.Success
+        assertEquals(listOf(own.id), result.profiles.map(PlayerProfile::id))
+        assertEquals("12345678", result.profiles.single().qqNumber)
+    }
+
     @Test
     fun recordOfHavingSeenTheExplanationOnlyEverTurnsOn() = runBlocking {
         val repository = FakePlayerProfileRepository()

@@ -7899,6 +7899,31 @@ def profile_restore_rank(profile: sqlite3.Row) -> tuple:
     )
 
 
+def find_superseded_contactless_profiles(profiles: list[sqlite3.Row]) -> dict[str, str]:
+    """
+    Old profiles without a QQ, which nobody can register with, whose nickname belongs to exactly
+    one profile with a QQ: each with that profile. 2026-12-01: a new terminal had kept such a
+    profile and left out the player's own, so that the player could neither register nor log in.
+    """
+    by_nickname: dict[str, list[sqlite3.Row]] = {}
+    for profile in profiles:
+        by_nickname.setdefault(profile["nickname"].casefold(), []).append(profile)
+    superseded: dict[str, str] = {}
+    for same_name in by_nickname.values():
+        owners = [
+            profile
+            for profile in same_name
+            if profile["qq_number"]
+            and (profile["web_account_bound"] or profile["setup_version"] >= 1)
+        ]
+        if len(owners) != 1:
+            continue
+        for profile in same_name:
+            if not profile["qq_number"] and not profile["web_account_bound"]:
+                superseded[profile["profile_id"]] = owners[0]["profile_id"]
+    return superseded
+
+
 def read_synced_profiles(*, allow_qq_filter: bool):
     if allow_qq_filter:
         qq_number, filter_error = read_private_qq_filter()
@@ -7951,7 +7976,19 @@ def read_synced_profiles(*, allow_qq_filter: bool):
             row for row in rows if row["profile_id"] not in profile_aliases
         ]
         if not allow_qq_filter:
-            canonical_rows.sort(key=profile_restore_rank)
+            # A terminal may hold an old profile without a QQ in the place of the player's own;
+            # it merges what is named here (terminals from 1.0.0 on).
+            superseded = find_superseded_contactless_profiles(rows)
+            owners = set(superseded.values())
+            profile_aliases = {
+                source: target
+                for source, target in profile_aliases.items()
+                if source not in owners and target not in superseded
+            } | superseded
+            canonical_rows = sorted(
+                (row for row in rows if row["profile_id"] not in profile_aliases),
+                key=profile_restore_rank,
+            )
         if qq_number:
             matching_profile_ids = {
                 profile_aliases.get(row["profile_id"], row["profile_id"])

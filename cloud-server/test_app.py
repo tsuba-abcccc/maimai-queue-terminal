@@ -1677,10 +1677,7 @@ class QueueStatusApiTest(unittest.TestCase):
 
         self.assertEqual(202, own.status_code, own.get_json())
 
-    def test_a_new_terminal_receives_the_players_own_profile_before_an_old_one(self):
-        # 2026-12-01: a new terminal took the first of two profiles with one nickname, an old one
-        # without a QQ, and left out the player's own, which then could not register or log in.
-        snapshot = self.remote_ready_snapshot(revision=4)
+    def old_contactless_profile(self, **changes):
         old = self.player_profile()
         old.update(
             profile_id="00000000-0000-0000-0000-000000000001",
@@ -1688,21 +1685,78 @@ class QueueStatusApiTest(unittest.TestCase):
             default_preference="SOLO",
             setup_version=0,
         )
-        snapshot["private_player_profiles"] = [old]
+        old.update(changes)
+        return old
+
+    def library(self):
+        return self.client.get(
+            "/api/queue-terminal/profiles", headers=self.headers
+        ).get_json()
+
+    def check_the_old_profile_gives_way(self, old):
+        self.publish(self.remote_ready_snapshot(revision=4))
+        bearer = self.mobile_bearer_for_bound_profile()
+        # The other terminal's library has the old profile instead.
+        other = self.remote_ready_snapshot(revision=5)
+        other["private_player_profiles"] = [old]
+        other["private_player_contacts"] = []
+        self.publish(other)
+
+        received = self.library()
+
+        self.assertEqual({old["profile_id"]: self.profile_id}, received["profile_aliases"])
+        self.assertEqual(
+            [self.profile_id], [profile["profile_id"] for profile in received["profiles"]]
+        )
+        # The terminal merges and uploads; the player registers as before.
+        healed = self.remote_ready_snapshot(revision=6)
+        self.publish(healed)
+        token = self.open_mobile_session(healed, 76)
+        app_client = self.app.test_client()
+        view = app_client.get(f"/api/queue-mobile/sessions/{token}", headers=bearer).get_json()
+        own = app_client.post(
+            f"/api/queue-mobile/sessions/{token}/submit",
+            json={
+                "request_id": "00000000-0000-0000-0000-000000000877",
+                "profile_id": self.profile_id,
+                "expected_profile_revision": view["profiles"][0]["profile_revision"],
+            },
+            headers=bearer,
+        )
+        self.assertEqual(202, own.status_code, own.get_json())
+
+    def test_an_old_profile_without_a_qq_gives_way_to_the_players_own(self):
+        # 2026-12-01: a new terminal took the first of two profiles with one nickname, an old one
+        # without a QQ, and left out the player's own, which then could not register or log in.
+        self.check_the_old_profile_gives_way(self.old_contactless_profile())
+
+    def test_the_players_own_is_never_merged_into_an_old_profile_without_a_qq(self):
+        # The same in everything else, and in the terminal's library.
+        self.check_the_old_profile_gives_way(
+            self.old_contactless_profile(
+                default_preference=self.player_profile()["default_preference"]
+            )
+        )
+
+    def test_an_old_profile_completed_once_gives_way_too(self):
+        self.check_the_old_profile_gives_way(self.old_contactless_profile(setup_version=1))
+
+    def test_two_profiles_with_a_qq_are_never_merged_and_the_players_own_comes_first(self):
+        snapshot = self.remote_ready_snapshot(revision=4)
+        other = self.old_contactless_profile(qq_number="23456780", setup_version=1)
+        snapshot["private_player_profiles"] = [other]
         snapshot["private_player_contacts"] = []
         self.publish(snapshot)
         self.publish(self.remote_ready_snapshot(revision=5))
+        self.mobile_bearer_for_bound_profile()
 
-        received = self.client.get(
-            "/api/queue-terminal/profiles", headers=self.headers
-        ).get_json()["profiles"]
+        received = self.library()
 
-        same_name = [
-            profile["profile_id"]
-            for profile in received
-            if profile["nickname"] == old["nickname"]
-        ]
-        self.assertEqual([self.profile_id, old["profile_id"]], same_name)
+        self.assertEqual({}, received["profile_aliases"])
+        self.assertEqual(
+            [self.profile_id, other["profile_id"]],
+            [profile["profile_id"] for profile in received["profiles"]],
+        )
 
     def test_signed_in_app_sees_and_registers_only_its_own_profile(self):
         snapshot = self.remote_ready_snapshot(revision=4)
