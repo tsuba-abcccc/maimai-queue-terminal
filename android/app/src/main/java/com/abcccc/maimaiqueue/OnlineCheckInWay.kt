@@ -19,13 +19,10 @@ internal enum class OnlineCheckInWay {
 internal fun onlineCheckInWay(
     codesAvailable: Boolean,
     reachesServer: Boolean,
-    accountBound: Boolean,
-    testSync: Boolean
+    accountBound: Boolean
 ): OnlineCheckInWay = when {
     !codesAvailable || !reachesServer -> OnlineCheckInWay.ON_TERMINAL
     accountBound -> OnlineCheckInWay.SCAN
-    // With test data the server binds no accounts.
-    testSync -> OnlineCheckInWay.ON_TERMINAL
     else -> OnlineCheckInWay.BIND_THEN_CHECK_IN
 }
 

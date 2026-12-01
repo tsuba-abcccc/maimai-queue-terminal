@@ -812,8 +812,9 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         ALLOWED_DEVICE_ID=os.getenv("QUEUE_DEVICE_ID", ""),
         PRIMARY_DEVICE_ID=os.getenv("QUEUE_PRIMARY_DEVICE_ID", ""),
         ONLINE_TIMEOUT_SECONDS=int(os.getenv("QUEUE_ONLINE_TIMEOUT_SECONDS", "90")),
-        # A test sync ends when its terminal has not uploaded for this long.
-        TEST_SESSION_LEASE_SECONDS=int(os.getenv("QUEUE_TEST_SESSION_LEASE_SECONDS", "90")),
+        # A test sync ends when its terminal has not been heard of for this long: longer than a
+        # moment in the background, but not long enough to keep the players on a test left behind.
+        TEST_SESSION_LEASE_SECONDS=int(os.getenv("QUEUE_TEST_SESSION_LEASE_SECONDS", "180")),
         COMMAND_TIMEOUT_SECONDS=int(os.getenv("QUEUE_COMMAND_TIMEOUT_SECONDS", "600")),
         COMMAND_CLAIM_LEASE_SECONDS=int(
             os.getenv("QUEUE_COMMAND_CLAIM_LEASE_SECONDS", "15")
@@ -1140,12 +1141,14 @@ def copy_database_for_test(database_path: str, path: str) -> None:
         source.close()
 
 
-def extend_test_session(session_id: str) -> None:
+def extend_test_session(session_id: str, *, visible: bool) -> None:
+    """[visible]: the queue was uploaded, the players are served from the copy from now on."""
     with open_official_database() as connection:
         connection.execute(
-            "UPDATE test_session SET expires_at = ?, visible = 1 WHERE session_id = ?",
+            "UPDATE test_session SET expires_at = ?, visible = MAX(visible, ?) WHERE session_id = ?",
             (
                 int(time.time()) + current_app.config["TEST_SESSION_LEASE_SECONDS"],
+                int(visible),
                 session_id,
             ),
         )
@@ -1218,6 +1221,14 @@ def read_or_change_test_session():
             ), 409
         return jsonify({"ok": True, "active": serialize_test_session(session, device_id)}), 201
     session = active_test_session()
+    if (
+        session is not None
+        and session["device_id"] == device_id
+        and request.headers.get(TEST_SESSION_HEADER, "").strip() == session["session_id"]
+    ):
+        # The terminal looks after its test: it stays open also while its queue does not go through.
+        extend_test_session(session["session_id"], visible=False)
+        session = active_test_session()
     with open_official_database() as connection:
         row = connection.execute(
             "SELECT device_id, payload, received_at FROM queue_snapshot WHERE id = 1"
@@ -6110,7 +6121,7 @@ def publish_snapshot():
         connection.commit()
 
     if request_test_session() is not None:
-        extend_test_session(request_test_session()["session_id"])
+        extend_test_session(request_test_session()["session_id"], visible=True)
     return "", 204
 
 

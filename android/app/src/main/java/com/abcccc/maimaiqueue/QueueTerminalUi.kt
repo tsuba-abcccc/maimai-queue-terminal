@@ -347,7 +347,7 @@ private suspend fun processPlayerProfileDeleteCommand(
 @Composable
 internal fun RegistrationApp() {
     val context = LocalContext.current
-    val hostActivity = context as? MainActivity
+    val hostActivity = context.findMainActivity()
     val foregroundRefreshGeneration = hostActivity?.foregroundRefreshGeneration ?: 0L
     val coroutineScope = rememberCoroutineScope()
     val cloudSyncAvailable = BuildConfig.CLOUD_SYNC_AVAILABLE
@@ -1101,7 +1101,6 @@ internal fun RegistrationApp() {
     ) {
         val expectedVenueId = terminalInstallation.venueId ?: return@LaunchedEffect
         if (
-            queueRuleSettings.syncMode == QueueSyncMode.TEST ||
             !terminalOnlineAccessAllowed ||
             !terminalInstallationClient.isConfigured
         ) {
@@ -1964,7 +1963,7 @@ internal fun RegistrationApp() {
     fun takeOverServerSettings(settings: SyncedSettings): SyncedSettings? {
         if (settingsTakeoverBlockReason(settings) != null) return null
         if (!updateQueueRuleSettings(settings.applyTo(queueRuleSettings), fromServer = true)) return null
-        TerminalSizePreference.set(context, settings.sizeLevel, chosenHere = false)
+        TerminalSizePreference.set(settings.sizeLevel, chosenHere = false)
         showHomeOperationFeedback(
             title = "应用设置已更新",
             detail = "已采用服务端保存的机厅设置。",
@@ -1983,13 +1982,51 @@ internal fun RegistrationApp() {
             controller = settingsSync,
             connected = terminalOnlineAccessAllowed,
             reachable = cloudSyncStatus.reachesServer(),
-            testSync = queueRuleSettings.syncMode == QueueSyncMode.TEST,
             venueId = terminalInstallation.venueId,
             local = syncedSettings,
             localNow = { queueRuleSettings.toSyncedSettings(TerminalSizePreference.level.intValue) },
             adoptKey = registrationOpen,
             adoptBlockReason = ::settingsTakeoverBlockReason,
             onAdopt = ::takeOverServerSettings
+        )
+    }
+
+    /** Why the terminal cannot be left for a test now; null when it can. */
+    fun testSyncBlockReason(): String? = when {
+        normalizeQueueSyncEndpoint(queueRuleSettings.queueSyncEndpoint) == null ||
+            !isValidQueueSyncToken(queueRuleSettings.queueSyncToken) ->
+            "请先填写并保存有效的服务器地址与终端同步令牌。"
+        terminalInstallation.expectedServerVenueId == null ->
+            "请先开启与服务端同步，完成机厅注册。"
+        terminalInstallation.registrationState == TerminalInstallationRegistrationState.VENUE_MISMATCH ->
+            "机厅身份不一致，请先在“机厅与终端”中处理。"
+        remoteTerminalCommandPollMutex.isLocked -> "终端正在处理远程操作，请稍后再试。"
+        playerProfileWriteInProgress -> "正在保存玩家资料，请稍后再试。"
+        else -> null
+    }
+
+    fun testSyncServer() = TestSyncServer(
+        endpoint = queueRuleSettings.queueSyncEndpoint,
+        token = queueRuleSettings.queueSyncToken,
+        venueId = terminalInstallation.expectedServerVenueId.orEmpty()
+    )
+
+    fun startTestSync() {
+        coroutineScope.launch { TestSync.requestStart(testSyncServer()) }
+    }
+    val testSyncControls = remember {
+        TestSyncControls(
+            ownRegistrations = {
+                configuredMachineIds.sumOf { machineStates.queue(it).registrationCount }
+            },
+            blockReason = ::testSyncBlockReason,
+            status = {
+                TestSyncClient(
+                    LocalTerminalIdentity(context).getOrCreateRuntimeIdentity(),
+                    testSyncServer()
+                ).status()
+            },
+            start = ::startTestSync
         )
     }
 
@@ -2029,6 +2066,10 @@ internal fun RegistrationApp() {
     }
 
     fun rebindTerminalInstallationToCurrentServer(): Boolean {
+        if (TestSync.running) {
+            Toast.makeText(context, panguSpacing("请先结束测试同步，再重新绑定机厅。"), Toast.LENGTH_LONG).show()
+            return false
+        }
         if (registrationOpen) {
             Toast.makeText(
                 context,
@@ -3280,7 +3321,12 @@ internal fun RegistrationApp() {
         )
     }
 
-    fun restorePreviousQueue(savedState: PersistedQueueState, automatic: Boolean = false) {
+    /** [announced]: as a restored queue, in the records, to the players and on the home page. */
+    fun restorePreviousQueue(
+        savedState: PersistedQueueState,
+        automatic: Boolean = false,
+        announced: Boolean = true
+    ) {
         fun syncKnownProfiles(queue: MachineQueue): MachineQueue = playerProfiles.fold(queue) {
             updatedQueue, profile ->
             updatedQueue.syncPlayerProfileDetails(profile.id, profile.nickname, profile.gender)
@@ -3341,6 +3387,7 @@ internal fun RegistrationApp() {
         queueUndoAction = null
         screen = Screen.HOME
         pendingQueueRestore = null
+        if (!announced) return
         queueSoundPlayer.play(QueueSoundCue.CONFIRM)
         val restoredQueueDetail = restoredQueueSummary(
             savedState.configuredMachineIds.map { machineId ->
@@ -6251,6 +6298,7 @@ internal fun RegistrationApp() {
         moreMenuVisible = false
         appDetailsVisible = false
         venueIdentityDetailsVisible = false
+        testSyncControls.dismiss()
         versionHistoryVisible = false
         editMachineChoiceVisible = false
         stopMachineChoiceVisible = false
@@ -6313,6 +6361,7 @@ internal fun RegistrationApp() {
         moreMenuVisible ||
         appDetailsVisible ||
         venueIdentityDetailsVisible ||
+        testSyncControls.asking ||
         versionHistoryVisible ||
         editMachineChoiceVisible ||
         stopMachineChoiceVisible ||
@@ -6406,8 +6455,7 @@ internal fun RegistrationApp() {
         codesAvailable = checkInCodes != null,
         // The made-up codes of a debug build are looked at without a server.
         reachesServer = debugOnSiteCodes != null || displayedCloudSyncStatus.reachesServer(),
-        accountBound = profile?.webAccountBound == true,
-        testSync = queueRuleSettings.syncMode == QueueSyncMode.TEST
+        accountBound = profile?.webAccountBound == true
     )
 
     /**
@@ -6559,6 +6607,35 @@ internal fun RegistrationApp() {
             else -> newRegistrationHighlight = request.highlight
         }
         pendingNewRegistrationHomeRequests = pendingNewRegistrationHomeRequests.drop(1)
+    }
+
+    // Back from a test: the queue goes on where it stood, as if the terminal had not been away.
+    LaunchedEffect(queuePersistenceReady, playerProfilesLoaded, pendingQueueRestore) {
+        if (!queuePersistenceReady || !playerProfilesLoaded || TestSync.running) return@LaunchedEffect
+        val savedState = pendingQueueRestore
+        if (savedState != null && TestSync.returning &&
+            !savedQueueIsFromEarlierDay(
+                queueRuleSettings.businessHours,
+                savedState.savedAtMillis,
+                System.currentTimeMillis()
+            )
+        ) {
+            restorePreviousQueue(savedState, automatic = true, announced = false)
+        }
+        TestSync.returning = false
+        TestSync.notice?.let { (notice, detail) ->
+            TestSync.notice = null
+            showHomeOperationFeedback(
+                title = notice.title,
+                detail = detail,
+                contextLabel = "测试同步",
+                tone = if (notice.warning) {
+                    HomeSidePanelFeedbackTone.WARNING
+                } else {
+                    HomeSidePanelFeedbackTone.INFO
+                }
+            )
+        }
     }
 
     LaunchedEffect(
@@ -6879,6 +6956,7 @@ internal fun RegistrationApp() {
                             },
                             onMachineDetails = { machineDetailsTarget = it },
                             onVenueDetails = { venueIdentityDetailsVisible = true },
+                            onTestSync = { testSyncControls.ending = true },
                             onRegistrationClick = { machineId, registrationKey ->
                                 endInlineReorder(machineId)
                                 openRegistration(machineId, registrationKey)
@@ -6926,6 +7004,7 @@ internal fun RegistrationApp() {
                             onInstallationNamesChange = ::updateTerminalInstallationNames,
                             onRebindInstallation = ::rebindTerminalInstallationToCurrentServer,
                             settingsSync = settingsSync.takeIf { cloudSyncAvailable },
+                            testSync = testSyncControls.takeIf { cloudSyncAvailable },
                             onBack = { screen = Screen.HOME }
                         )
 
@@ -8752,7 +8831,7 @@ internal fun RegistrationApp() {
                             "未开启"
                         } else {
                             listOfNotNull(
-                                queueSyncModeLabel(queueRuleSettings.syncMode),
+                                if (TestSync.running) "测试同步" else queueSyncModeLabel(queueRuleSettings.syncMode),
                                 runCatching { java.net.URI(queueRuleSettings.queueSyncEndpoint).host }
                                     .getOrNull()?.takeIf { it.isNotBlank() }
                             ).joinToString("·")
@@ -8775,6 +8854,8 @@ internal fun RegistrationApp() {
                         onDismiss = { venueIdentityDetailsVisible = false }
                     )
                 }
+
+                TestSyncDialogs(testSyncControls)
 
                 if (versionHistoryVisible) {
                     VersionHistoryDialog(
@@ -10176,7 +10257,7 @@ internal fun RegistrationApp() {
                 }
                 }
                 if (!queuePersistenceReady || !playerProfilesLoaded) {
-                    QueueStateLoadingOverlay()
+                    LoadingOverlay("正在读取本机数据", "请稍候。")
                 } else {
                     pendingQueueRestore?.let { savedState ->
                         QueueRestoreDialog(
@@ -10442,10 +10523,12 @@ private fun QueueRuleSettingsScreen(
     onInstallationNamesChange: (venueName: String, terminalName: String) -> Boolean,
     onRebindInstallation: () -> Boolean,
     settingsSync: SettingsSyncController?,
+    /** Null where there is no server to test with. */
+    testSync: TestSyncControls?,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val hostActivity = context as? MainActivity
+    val hostActivity = context.findMainActivity()
     val saveScope = rememberCoroutineScope()
     // The draft is not thrown away when the saved settings change while the page is open (a
     // management command, for example): the change is merged in, and the operator's own edits
@@ -10807,13 +10890,15 @@ private fun QueueRuleSettingsScreen(
                                 "请先关闭与服务端同步，并保存有效的服务器地址与终端同步令牌。"
                             !queueConnectionConfigured ->
                                 "请先填写有效的服务器地址与终端同步令牌。"
+                            TestSync.running -> "测试同步期间保持开启。"
                             settings.websiteSyncEnabled ->
                                 "上传最新队列和玩家资料，并接收服务端待执行的修改。只有允许网页端显示的 QQ 才会显示在网页端登记详情中。"
                             else ->
                                 "队列与玩家资料只在本机更新。重新开启后，会同步当前完整数据。"
                         },
                         checked = settings.websiteSyncEnabled,
-                        enabled = settings.websiteSyncEnabled || queueConnectionConfigured,
+                        enabled = !TestSync.running &&
+                            (settings.websiteSyncEnabled || queueConnectionConfigured),
                         onCheckedChange = {
                             updateDraft(
                                 settings.copy(
@@ -10825,7 +10910,7 @@ private fun QueueRuleSettingsScreen(
                     HorizontalDivider(color = Separator.copy(alpha = .72f))
                     QueueSyncModeSetting(
                         mode = settings.syncMode,
-                        enabled = settings.websiteSyncEnabled,
+                        enabled = settings.websiteSyncEnabled && !TestSync.running,
                         onSelect = { mode ->
                             if (mode == QueueSyncMode.TAKEOVER) {
                                 showTakeoverConfirmation = true
@@ -10834,6 +10919,10 @@ private fun QueueRuleSettingsScreen(
                             }
                         }
                     )
+                    if (testSync != null) {
+                        HorizontalDivider(color = Separator.copy(alpha = .72f))
+                        TestSyncSetting(testSync, unsavedChanges = settingsChanged)
+                    }
                 }
                 SettingsCard("线上登记与 QQ Bot") {
                     QueueRuleSettingRow(
@@ -11359,8 +11448,11 @@ private fun SettingsSyncLine(controller: SettingsSyncController, unsavedChanges:
     if (unsavedChanges && state is SettingsSyncState.Saved) return
     val (text, color) = when (state) {
         SettingsSyncState.Off -> return
-        SettingsSyncState.TestSync -> "测试同步不会把设置保存到服务端" to TertiaryText
-        is SettingsSyncState.Saved -> "已保存到服务端·${formatQueueSnapshotMinute(state.atMillis)}" to TertiaryText
+        is SettingsSyncState.Saved -> if (TestSync.running) {
+            "测试同步中，设置不会保留" to TertiaryText
+        } else {
+            "已保存到服务端·${formatQueueSnapshotMinute(state.atMillis)}" to TertiaryText
+        }
         SettingsSyncState.Waiting -> "等待保存到服务端" to WarningText
         is SettingsSyncState.WaitingToAdopt ->
             if ("请先关闭登记排队" in state.reason) {
@@ -11944,9 +12036,7 @@ private fun QueueSyncModeSetting(
 ) {
     val description = when (mode) {
         QueueSyncMode.UNSPECIFIED ->
-            "沿用当前同步身份；发现其他终端的数据时不会自动接管。需要切换终端时，请选择测试同步或接管同步。"
-        QueueSyncMode.TEST ->
-            "网页端和 QQ Bot 完整使用本机数据，并标记为测试数据；主终端恢复联网后，正式队列会重新生效。"
+            "沿用当前同步身份；发现其他终端的数据时不会自动接管。需要切换终端时，请选择接管同步。"
         QueueSyncMode.TAKEOVER ->
             "网页端和 QQ Bot 将本机队列作为正式数据；仅适合确实更换现场同步终端时使用。"
     }
@@ -11971,7 +12061,7 @@ private fun QueueSyncModeSetting(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             listOf(
-                QueueSyncMode.TEST to "测试同步",
+                QueueSyncMode.UNSPECIFIED to "沿用当前身份",
                 QueueSyncMode.TAKEOVER to "接管同步"
             ).forEach { (candidate, label) ->
                 val selected = mode == candidate
@@ -12004,7 +12094,6 @@ private fun QueueSyncModeSetting(
 
 private fun queueSyncModeLabel(mode: QueueSyncMode): String = when (mode) {
     QueueSyncMode.UNSPECIFIED -> "沿用当前身份"
-    QueueSyncMode.TEST -> "测试同步"
     QueueSyncMode.TAKEOVER -> "接管同步"
 }
 
@@ -13140,6 +13229,7 @@ private fun HomeScreen(
     onRestoreMachine: (MachineId) -> Unit,
     onMachineDetails: (MachineId) -> Unit,
     onVenueDetails: () -> Unit,
+    onTestSync: () -> Unit,
     onRegistrationClick: (MachineId, Int) -> Unit,
     onRegistrationLongPress: (MachineId, Int) -> Unit,
     onPositionClick: (PositionSelection) -> Unit,
@@ -13346,6 +13436,7 @@ private fun HomeScreen(
                 onJoin = onJoin,
                 onMore = onMore,
                 onVenueDetails = onVenueDetails,
+                onTestSync = onTestSync,
                 onSiteCodes = onSiteCodes,
                 onSiteCheckInOnly = !acceptingNewRegistrations,
                 onEnlargeOnSiteCode = onEnlargeOnSiteCode
@@ -13772,6 +13863,7 @@ private fun AppHeader(
     onJoin: () -> Unit,
     onMore: () -> Unit,
     onVenueDetails: () -> Unit,
+    onTestSync: () -> Unit,
     /** The on-site code beside the clock (design T1); null where the terminal shows none. */
     onSiteCodes: OnSiteCodes? = null,
     /** While the queue is being finished at closing time, the code only checks in. */
@@ -13816,6 +13908,10 @@ private fun AppHeader(
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable(onClick = onVenueDetails)
                                 )
+                            }
+                            if (TestSync.running) {
+                                Spacer(Modifier.width(14.dp))
+                                TestSyncBadge(onTestSync, Modifier.align(Alignment.CenterVertically))
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -19316,7 +19412,7 @@ private fun FriendPairFlowDialog(
     /** Asked while the pair is formed: whether it lets the registrations behind it pass. */
     passingOption: SoloPassingOption? = null
 ) {
-    val hostActivity = LocalContext.current as? MainActivity
+    val hostActivity = LocalContext.current.findMainActivity()
     var step by remember(registration.key) {
         mutableStateOf(if (directPartnerKey != null) FriendPairStep.CONFIRM_EXISTING else FriendPairStep.METHOD)
     }
@@ -22725,15 +22821,15 @@ private fun RemoveRegistrationConfirmation(
 }
 
 @Composable
-private fun QueueStateLoadingOverlay() {
+internal fun LoadingOverlay(title: String, detail: String) {
     Box(
         Modifier.fillMaxSize().background(PageBackground),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("正在读取本机数据", color = PrimaryText, fontSize = QueueTextSize.CardTitle, fontWeight = FontWeight.Medium)
+            Text(title, color = PrimaryText, fontSize = QueueTextSize.CardTitle, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(6.dp))
-            Text("请稍候。", color = SecondaryText, fontSize = 12.sp)
+            Text(detail, color = SecondaryText, fontSize = 12.sp)
         }
     }
 }
@@ -24003,7 +24099,7 @@ private fun AppDetailsDialog(
                 AppDetailCardTitle("界面大小")
                 AppDetailSizeSelector(
                     selectedLevel = TerminalSizePreference.level.intValue,
-                    onSelectLevel = { TerminalSizePreference.set(context, it) }
+                    onSelectLevel = { TerminalSizePreference.set(it) }
                 )
             }
         }
@@ -24642,15 +24738,15 @@ private fun queueCloudSyncStatusLabel(status: QueueCloudSyncStatus): String = wh
     QueueCloudSyncPhase.DISABLED -> "与服务端同步已关闭"
     QueueCloudSyncPhase.NOT_CONFIGURED -> "等待服务器配置"
     QueueCloudSyncPhase.CONFIGURED -> "已配置，等待首次同步"
-    QueueCloudSyncPhase.SYNCING -> if (status.syncMode == QueueSyncMode.TEST) {
+    QueueCloudSyncPhase.SYNCING -> if (TestSync.running) {
         "正在同步测试数据"
     } else {
         "正在同步"
     }
     QueueCloudSyncPhase.SYNCED -> status.lastSuccessfulAtMillis?.let {
-        val prefix = if (status.syncMode == QueueSyncMode.TEST) "测试数据已同步" else "已同步"
+        val prefix = if (TestSync.running) "测试数据已同步" else "已同步"
         "$prefix·${SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(it))}"
-    } ?: if (status.syncMode == QueueSyncMode.TEST) "测试数据已同步" else "已同步"
+    } ?: if (TestSync.running) "测试数据已同步" else "已同步"
     QueueCloudSyncPhase.WAITING_TO_RETRY -> status.retryDetail?.let {
         "同步失败，等待重试：$it"
     } ?: "同步失败，等待重试"
@@ -24771,7 +24867,7 @@ private fun StopMachineReasonDialog(
     onDismiss: () -> Unit,
     onSelect: (MachineStopReason, String?) -> Unit
 ) {
-    val hostActivity = LocalContext.current as? MainActivity
+    val hostActivity = LocalContext.current.findMainActivity()
     var enteringOtherReason by remember(machineName) { mutableStateOf(false) }
     var otherReasonDetail by remember(machineName) { mutableStateOf("") }
     ModalSurface(onDismiss, width = 470.dp) {
@@ -25472,7 +25568,7 @@ private fun PositionReorderConfirmation(
 }
 
 @Composable
-private fun ModalSurface(
+internal fun ModalSurface(
     onDismiss: () -> Unit,
     width: androidx.compose.ui.unit.Dp = 440.dp,
     /**

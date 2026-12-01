@@ -564,7 +564,7 @@ internal class HttpQueueStatePublisher(
         val requestConfiguration = configuration
         val currentSchemaAllowed = !installationIdentity?.venueId.isNullOrBlank()
         return withContext(Dispatchers.IO) {
-            runCatching {
+            runCatching { QueueUploads.track {
                 try {
                     publishOnce(
                         configuration = requestConfiguration,
@@ -597,7 +597,7 @@ internal class HttpQueueStatePublisher(
                         installationIdentity = installationIdentity
                     )
                 }
-            }.fold(
+            } }.fold(
                 onSuccess = { QueuePublishResult.Success },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
@@ -3500,7 +3500,9 @@ private fun stablePublicId(value: String): String = MessageDigest.getInstance("S
 internal data class TerminalRuntimeIdentity(
     val terminalId: String,
     val instanceId: String,
-    val instanceGeneration: Long
+    val instanceGeneration: Long,
+    /** The test everything sent with this identity belongs to; null for the venue's own data. */
+    val testSessionId: String? = null
 )
 
 internal fun HttpURLConnection.setTerminalIdentityHeaders(identity: TerminalRuntimeIdentity) {
@@ -3510,6 +3512,7 @@ internal fun HttpURLConnection.setTerminalIdentityHeaders(identity: TerminalRunt
         "X-Terminal-Instance-Generation",
         identity.instanceGeneration.toString()
     )
+    identity.testSessionId?.let { setRequestProperty(TEST_SYNC_HEADER, it) }
 }
 
 /**
@@ -3533,12 +3536,16 @@ internal fun queueVenueHeaderValue(schemaVersion: Int, venueId: String?): String
     }
 
 internal class LocalTerminalIdentity(context: Context) {
+    private val testSessionId = context.testSyncSessionId()
     private val preferences = context.applicationContext.getSharedPreferences(
         "terminal_identity",
         Context.MODE_PRIVATE
     )
 
-    fun getOrCreateRuntimeIdentity(): TerminalRuntimeIdentity = synchronized(identityLock) {
+    fun getOrCreateRuntimeIdentity(): TerminalRuntimeIdentity =
+        terminalRuntimeIdentity().copy(testSessionId = testSessionId)
+
+    private fun terminalRuntimeIdentity(): TerminalRuntimeIdentity = synchronized(identityLock) {
         activeRuntimeIdentity?.let { return@synchronized it }
         val terminalId = preferences.getString(KEY_TERMINAL_ID, null)
             ?.takeIf(::isValidUuid)

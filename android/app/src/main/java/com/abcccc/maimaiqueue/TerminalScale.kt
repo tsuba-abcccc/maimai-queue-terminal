@@ -59,20 +59,31 @@ internal object TerminalSizePreference {
 
     val level = mutableIntStateOf(DEFAULT_TERMINAL_SIZE_LEVEL)
 
+    /** Of the venue's data or of a test's (TestSyncContext), whatever the caller's context is. */
+    private lateinit var store: Context
+
     fun load(context: Context) {
-        level.intValue = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        store = context.applicationContext
+        level.intValue = store.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .getInt(KEY_LEVEL, DEFAULT_TERMINAL_SIZE_LEVEL)
             .coerceIn(0, TERMINAL_SIZE_LEVELS.lastIndex)
     }
 
-    /** [chosenHere]: by the person at this terminal, and not taken over from the server. */
-    fun set(context: Context, value: Int, chosenHere: Boolean = true) {
-        if (chosenHere) LocalSyncedSettingsRepository.markChangedHere(context)
-        val chosen = value.coerceIn(0, TERMINAL_SIZE_LEVELS.lastIndex)
-        level.intValue = chosen
-        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_LEVEL, chosen).apply()
+    /** The level stays; from here on it is kept in [context]. */
+    fun moveTo(context: Context) {
+        store = context.applicationContext
+        save()
     }
+
+    /** [chosenHere]: by the person at this terminal, and not taken over from the server. */
+    fun set(value: Int, chosenHere: Boolean = true) {
+        if (chosenHere) LocalSyncedSettingsRepository.markChangedHere(store)
+        level.intValue = value.coerceIn(0, TERMINAL_SIZE_LEVELS.lastIndex)
+        save()
+    }
+
+    private fun save() = store.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+        .putInt(KEY_LEVEL, level.intValue).apply()
 }
 
 /**

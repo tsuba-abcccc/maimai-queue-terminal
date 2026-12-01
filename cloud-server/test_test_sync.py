@@ -95,7 +95,6 @@ class TestSyncTest(unittest.TestCase):
         return {
             **self.headers,
             "X-Device-ID": device or self.test_device,
-            "X-Queue-Sync-Mode": "test",
             "X-Queue-Test-Session": session["session_id"],
         }
 
@@ -527,6 +526,44 @@ class TestSyncTest(unittest.TestCase):
         finally:
             connection.close()
         self.assertGreater(left, int(time.time()) + 60)
+
+    def test_the_terminals_check_prolongs_the_test_but_does_not_show_it(self):
+        headers = self.start()
+
+        def look(headers):
+            connection = sqlite3.connect(self.database_path)
+            try:
+                connection.execute("UPDATE test_session SET expires_at = ?", (int(time.time()) + 5,))
+                connection.commit()
+            finally:
+                connection.close()
+            payload = self.client.get(
+                "/api/queue-terminal/test-session", headers=headers
+            ).get_json()
+            connection = sqlite3.connect(self.database_path)
+            try:
+                return payload, *connection.execute(
+                    "SELECT expires_at - CAST(strftime('%s', 'now') AS INTEGER), visible"
+                    " FROM test_session"
+                ).fetchone()
+            finally:
+                connection.close()
+
+        payload, left, visible = look(headers)
+        self.assertTrue(payload["active"]["this_terminal"])
+        self.assertGreater(left, 60)
+        self.assertEqual(0, visible)
+        # Once the players see it, they go on seeing it.
+        self.upload(headers)
+        self.assertEqual(1, look(headers)[2])
+        # Only the terminal that tests looks after it.
+        other = {**headers, "X-Device-ID": "terminal-1"}
+        payload, left, _ = look(other)
+        self.assertFalse(payload["active"]["this_terminal"])
+        self.assertIsNone(payload["active"]["session_id"])
+        self.assertLess(left, 60)
+        unnamed = {key: value for key, value in headers.items() if key != "X-Queue-Test-Session"}
+        self.assertLess(look(unnamed)[1], 60)
 
     def test_a_request_that_outlives_the_test_writes_nowhere(self):
         headers = self.started()

@@ -5,6 +5,10 @@
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application>
+        <!-- Hears that the app was swiped away during a test sync, and ends it. -->
+        <service android:name=".TestSyncService"
+            android:exported="false"
+            android:stopWithTask="false" />
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates" android:exported="false"
             android:grantUriPermissions="true">

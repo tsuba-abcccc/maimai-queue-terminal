@@ -17,8 +17,6 @@ internal sealed interface SettingsSyncState {
     /** No server, not connected, or a server without this. */
     data object Off : SettingsSyncState
 
-    data object TestSync : SettingsSyncState
-
     data class Saved(val atMillis: Long) : SettingsSyncState
 
     /** The terminal's settings are not on the server yet. */
@@ -199,7 +197,6 @@ internal fun SettingsSyncEffect(
     controller: SettingsSyncController,
     connected: Boolean,
     reachable: Boolean,
-    testSync: Boolean,
     venueId: String?,
     local: SyncedSettings,
     /** The settings at this moment, also where the page has not been composed again yet. */
@@ -211,10 +208,9 @@ internal fun SettingsSyncEffect(
     val blockReason by rememberUpdatedState(adoptBlockReason)
     val adopt by rememberUpdatedState(onAdopt)
     val now by rememberUpdatedState(localNow)
-    LaunchedEffect(controller, connected, reachable, testSync, venueId, local, adoptKey, controller.refreshKey) {
+    LaunchedEffect(controller, connected, reachable, venueId, local, adoptKey, controller.refreshKey) {
         when {
             !connected || venueId == null -> return@LaunchedEffect controller.show(SettingsSyncState.Off)
-            testSync -> return@LaunchedEffect controller.show(SettingsSyncState.TestSync)
             !reachable -> return@LaunchedEffect controller.showUnreachable()
         }
         if (venueId == null) return@LaunchedEffect

@@ -6,8 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OnlineCheckInWayTest {
-    private fun way(codes: Boolean = true, server: Boolean = true, bound: Boolean = true, test: Boolean = false) =
-        onlineCheckInWay(codes, server, bound, test)
+    private fun way(codes: Boolean = true, server: Boolean = true, bound: Boolean = true) =
+        onlineCheckInWay(codes, server, bound)
 
     @Test
     fun aBoundProfileScansAndAnUnboundOneBindsFirst() {
@@ -24,12 +24,6 @@ class OnlineCheckInWayTest {
         assertEquals(OnlineCheckInWay.ON_TERMINAL, way(codes = false))
         assertEquals(OnlineCheckInWay.ON_TERMINAL, way(server = false, bound = false))
         assertEquals("已到场", OnlineCheckInCopy.actionLabel(way(server = false)))
-    }
-
-    @Test
-    fun withTestDataOnlyABoundProfileCanScan() {
-        assertEquals(OnlineCheckInWay.SCAN, way(test = true))
-        assertEquals(OnlineCheckInWay.ON_TERMINAL, way(test = true, bound = false))
     }
 
     @Test

@@ -9,7 +9,8 @@ import org.json.JSONObject
 
 enum class QueueSyncMode(val headerValue: String?) {
     UNSPECIFIED(null),
-    TEST("test"),
+    // Terminals up to 1.1.2 also kept TEST here; it is read as UNSPECIFIED. A test is not a setting
+    // any more (TestSync).
     TAKEOVER("takeover")
 }
 

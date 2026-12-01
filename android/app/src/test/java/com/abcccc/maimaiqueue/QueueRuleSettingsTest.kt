@@ -135,7 +135,7 @@ class QueueRuleSettingsTest {
         )
         val connectionChange = original.copy(
             websiteSyncEnabled = false,
-            syncMode = QueueSyncMode.TEST,
+            syncMode = QueueSyncMode.TAKEOVER,
             queueSyncEndpoint = "https://backup.example.com/api/queue-status",
             queueSyncToken = "b".repeat(32),
             managementAppBound = false,

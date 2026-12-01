@@ -41,7 +41,10 @@ class MainActivity : ComponentActivity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         enableEdgeToEdge()
         hideSystemBars()
-        if (!BuildConfig.MANAGEMENT_APP) TerminalSizePreference.load(this)
+        if (!BuildConfig.MANAGEMENT_APP) {
+            TestSync.deleteLeftovers(this)
+            if (!TestSync.running) TerminalSizePreference.load(this)
+        }
         // Debug builds only: `am start ... --ez debug_on_site_codes true` shows the on-site codes
         // with made-up values, to look at them without a server (OnSiteCodes.debugPreview).
         if (BuildConfig.DEBUG && intent?.getBooleanExtra(DEBUG_ON_SITE_CODES, false) == true) {
@@ -52,7 +55,7 @@ class MainActivity : ComponentActivity() {
                 if (BuildConfig.MANAGEMENT_APP) {
                     ManagementApp()
                 } else {
-                    TerminalProportionalScale { RegistrationApp() }
+                    TerminalProportionalScale { TerminalRoot() }
                 }
             }
         }
@@ -67,6 +70,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         foregroundRefreshGeneration++
         recordUserInteraction()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Going to the background is not leaving; the activity finishing is.
+        if (isFinishing && !BuildConfig.MANAGEMENT_APP) TestSync.endWithApp(this)
     }
 
     override fun onUserInteraction() {
