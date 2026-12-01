@@ -56,4 +56,47 @@ class MachineGroupTableTest {
         val full = addEmptyMachineGroup(filled)!!
         assertNull(addEmptyMachineGroup(full))
     }
+
+    private fun QueueRuleSettings.typing(machineId: MachineId, change: MachineConfiguration.() -> MachineConfiguration) =
+        copy(machineConfigurations = machineConfigurations + (machineId to machineConfigurationDraft(machineId).change()))
+
+    /** Maintainer, 2026-12-01: an emptied remark stays empty until the settings are saved. */
+    @Test
+    fun anEmptiedRemarkStaysEmptyUntilItIsSaved() {
+        val emptied = threeMachines.typing(MachineId.A) { copy(remark = "") }
+        assertEquals("", emptied.machineConfigurationDraft(MachineId.A).remark)
+        // Whatever else is changed meanwhile.
+        val edited = listOf(
+            appendMachineConfiguration(emptied)!!,
+            removeMachineConfiguration(emptied, MachineId.C)!!,
+            addEmptyMachineGroup(emptied)!!,
+            renameMachineGroup(emptied, emptied.machineGroups.first().id, "1F"),
+            assignMachineToGroup(emptied, MachineId.B, emptied.machineGroups.first().id),
+            setDefaultMachineGroup(emptied, emptied.machineGroups.first().id)
+        )
+        edited.forEach { assertEquals("", it.machineConfigurationDraft(MachineId.A).remark) }
+        // Moved up when the machine before it is removed.
+        val second = threeMachines.typing(MachineId.B) { copy(remark = "") }
+        assertEquals("", removeMachineConfiguration(second, MachineId.A)!!.machineConfigurationDraft(MachineId.A).remark)
+        // Saving fills it.
+        edited.forEach {
+            assertEquals(DEFAULT_MACHINE_A_REMARK, normalizeMachineLayoutSettings(it).machineConfigurationDraft(MachineId.A).remark)
+        }
+    }
+
+    @Test
+    fun aServerOrATypeOfOnesOwnCanBeChosenBeforeItIsTyped() {
+        val chosen = threeMachines.typing(MachineId.A) { copy(gameType = MachineGameType.MAIMAI_DX, server = MachineServer.OTHER) }
+        assertEquals(MachineServer.OTHER, chosen.machineConfigurationDraft(MachineId.A).server)
+        val type = threeMachines.typing(MachineId.A) { copy(gameType = MachineGameType.OTHER, customGameType = "") }
+        assertEquals("", type.machineConfigurationDraft(MachineId.A).customGameType)
+    }
+
+    @Test
+    fun anEmptiedGroupNameStaysEmptyWhileAnotherGroupIsEdited() {
+        val added = addEmptyMachineGroup(threeMachines)!!
+        val emptied = renameMachineGroup(added, added.machineGroups.first().id, "")
+        val edited = renameMachineGroup(emptied, emptied.machineGroups[1].id, "2F")
+        assertEquals(listOf("", "2F"), edited.machineGroups.map { it.name })
+    }
 }

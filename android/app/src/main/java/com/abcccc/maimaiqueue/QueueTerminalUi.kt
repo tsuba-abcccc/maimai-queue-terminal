@@ -10517,9 +10517,6 @@ private fun QueueRuleSettingsScreen(
                 ?: persistedSettings.machineConfiguration(machineId)
         )
     }
-    val remarksValid = settings.configuredMachineIds.all { machineId ->
-        settings.machineConfigurations[machineId]?.remark?.trim()?.isNotBlank() == true
-    }
     val machineDetailsValid = settings.configuredMachineIds.all { machineId ->
         val configuration = settings.machineConfigurations[machineId] ?: return@all false
         (configuration.gameType != MachineGameType.OTHER ||
@@ -10567,7 +10564,7 @@ private fun QueueRuleSettingsScreen(
     val settingsChanged = queueSettingsChanged || installationNamesChanged
     val connectionChangeValid = !queueConnectionChanged ||
         (queueSyncEndpointValid && queueSyncTokenValid)
-    val settingsValid = installationNamesValid && remarksValid &&
+    val settingsValid = installationNamesValid &&
         machineDetailsValid && machineGroupsValid &&
         connectionChangeValid &&
         (!settings.websiteSyncEnabled || queueConnectionConfigured)
@@ -11172,7 +11169,7 @@ private fun QueueRuleSettingsScreen(
                 Spacer(Modifier.height(18.dp))
                 MachineConfigurationEditor(
                     machineId = activeMachineId,
-                    configuration = settings.machineConfiguration(activeMachineId),
+                    configuration = settings.machineConfigurationDraft(activeMachineId),
                     editable = !managementSensitiveControlsLocked,
                     behaviorEditable = !registrationOpen && !managementSensitiveControlsLocked,
                     disabledReason = managementSensitiveSettingsLockReason,
@@ -11200,7 +11197,6 @@ private fun QueueRuleSettingsScreen(
         ) {
             val validationMessage = when {
                 !installationNamesValid -> "请填写有效的机厅名称和终端名称。"
-                !remarksValid -> "请填写所有机台的备注。"
                 !machineDetailsValid -> "请填写选择为“其他”的游戏类型或服务器名称。"
                 !machineGroupsValid -> "请填写所有机台分组的名称。"
                 !connectionChangeValid -> "请填写有效的服务器地址和终端同步令牌。"
@@ -11270,7 +11266,6 @@ private fun QueueRuleSettingsScreen(
                     savingAfterRemoteCommands -> "终端正在处理远程操作，处理完成后会自动保存设置。"
                     !settingsChanged -> "当前没有未保存的设置。"
                     !installationNamesValid -> "请填写有效的机厅名称和终端名称。"
-                    !remarksValid -> "请填写所有机台的备注。"
                     !machineDetailsValid -> "请填写选择为“其他”的机台类型或服务器名称。"
                     !machineGroupsValid -> "请填写所有机台分组的名称。"
                     !connectionChangeValid -> "请填写有效的服务器地址和终端同步令牌。"
@@ -12353,6 +12348,7 @@ private fun MachineConfigurationEditor(
     MachineRemarkField(
         machineLabel = "机台 ${machineId.name}",
         value = configuration.remark,
+        defaultRemark = DEFAULT_MACHINE_REMARKS.getValue(machineId),
         enabled = editable,
         disabledReason = disabledReason,
         onValueChange = {
@@ -12718,6 +12714,8 @@ private fun PlannedRoundMinutesStepper(
 private fun MachineRemarkField(
     machineLabel: String,
     value: String,
+    /** Filled in when the settings are saved with nothing typed, never while typing. */
+    defaultRemark: String,
     onValueChange: (String) -> Unit,
     enabled: Boolean = true,
     disabledReason: String = "当前不能修改这项设置。",
@@ -12730,10 +12728,9 @@ private fun MachineRemarkField(
         value = value,
         onValueChange = { if (enabled) onValueChange(it) else showDisabledActionReason(context, "$machineLabel 备注", disabledReason) },
         placeholder = "例如：入口侧",
-        isError = isBlank,
         help = when {
             !enabled -> disabledReason
-            isBlank -> "请输入备注。"
+            isBlank -> "未填写时，保存后使用默认备注“$defaultRemark”。"
             else -> "最多 $MAX_MACHINE_REMARK_CHARACTERS 个字符。"
         },
         enabled = enabled,

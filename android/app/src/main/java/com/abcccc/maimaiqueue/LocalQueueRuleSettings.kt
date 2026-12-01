@@ -119,6 +119,10 @@ data class QueueRuleSettings(
                 ?: DEFAULT_MACHINE_CONFIGURATIONS.getValue(machineId)
         )
 
+    /** As typed, not corrected; for the settings page. */
+    fun machineConfigurationDraft(machineId: MachineId): MachineConfiguration =
+        machineConfigurations[machineId] ?: DEFAULT_MACHINE_CONFIGURATIONS.getValue(machineId)
+
     fun machineStableId(machineId: MachineId): String =
         normalizeMachineInternalId(
             machineStableIds[machineId],
@@ -806,9 +810,15 @@ internal fun encodeMachineGroups(groups: List<MachineGroupConfiguration>): Strin
  * [keepEmptyGroups]: the group table in the settings keeps a group without machines until the
  * settings are saved, so that a new group can be filled; saving drops it (maintainer, 2026-11-25).
  */
+/**
+ * [keepDraftText] while the settings are being edited: what is typed stays as typed, an emptied
+ * field included; the defaults are filled in only when the settings are saved (maintainer,
+ * 2026-12-01).
+ */
 internal fun normalizeMachineLayoutSettings(
     settings: QueueRuleSettings,
-    keepEmptyGroups: Boolean = false
+    keepEmptyGroups: Boolean = false,
+    keepDraftText: Boolean = false
 ): QueueRuleSettings {
     val machineCount = settings.configuredMachineCount.coerceIn(1, MachineId.entries.size)
     val configuredIds = configuredMachineIds(machineCount)
@@ -834,7 +844,11 @@ internal fun normalizeMachineLayoutSettings(
                 add(
                     MachineGroupConfiguration(
                         id = id,
-                        name = normalizeMachineGroupName(group.name, size)
+                        name = if (keepDraftText) {
+                            limitMachineGroupNameLength(group.name)
+                        } else {
+                            normalizeMachineGroupName(group.name, size)
+                        }
                     )
                 )
             }
@@ -877,7 +891,13 @@ internal fun normalizeMachineLayoutSettings(
 
     return settings.copy(
         configuredMachineCount = machineCount,
-        machineConfigurations = MachineId.entries.associateWith(settings::machineConfiguration),
+        machineConfigurations = MachineId.entries.associateWith { machineId ->
+            if (keepDraftText) {
+                settings.machineConfigurationDraft(machineId)
+            } else {
+                settings.machineConfiguration(machineId)
+            }
+        },
         machineStableIds = normalizedStableIds,
         pairedMachineStableIds = normalizedPairs,
         machineGroupAssignments = finalAssignments,
@@ -891,7 +911,7 @@ internal fun appendMachineConfiguration(
     settings: QueueRuleSettings,
     groupId: String = settings.defaultMachineGroupId
 ): QueueRuleSettings? {
-    val normalized = normalizeMachineLayoutSettings(settings)
+    val normalized = normalizeMachineLayoutSettings(settings, keepDraftText = true)
     if (normalized.configuredMachineCount >= MachineId.entries.size) return null
     val machineId = MachineId.entries[normalized.configuredMachineCount]
     val targetGroupId = groupId.takeIf { requested ->
@@ -906,7 +926,8 @@ internal fun appendMachineConfiguration(
                 (machineId to newMachineInternalId()),
             machineGroupAssignments = normalized.machineGroupAssignments +
                 (machineId to targetGroupId)
-        )
+        ),
+        keepDraftText = true
     )
 }
 
@@ -914,14 +935,14 @@ internal fun removeMachineConfiguration(
     settings: QueueRuleSettings,
     machineId: MachineId
 ): QueueRuleSettings? {
-    val normalized = normalizeMachineLayoutSettings(settings)
+    val normalized = normalizeMachineLayoutSettings(settings, keepDraftText = true)
     val configuredIds = normalized.configuredMachineIds
     val removalIndex = configuredIds.indexOf(machineId)
     if (removalIndex < 0 || configuredIds.size <= 1) return null
     val retainedIds = configuredIds.filterNot { it == machineId }
     val shiftedConfigurations = MachineId.entries.associateWith { targetId ->
         val sourceId = retainedIds.getOrNull(targetId.ordinal)
-        sourceId?.let(normalized::machineConfiguration)
+        sourceId?.let(normalized::machineConfigurationDraft)
             ?: DEFAULT_MACHINE_CONFIGURATIONS.getValue(targetId)
     }
     val shiftedStableIds = MachineId.entries.associateWith { targetId ->
@@ -938,7 +959,8 @@ internal fun removeMachineConfiguration(
             machineConfigurations = shiftedConfigurations,
             machineStableIds = shiftedStableIds,
             machineGroupAssignments = shiftedAssignments
-        )
+        ),
+        keepDraftText = true
     )
 }
 
@@ -989,7 +1011,7 @@ internal fun renameMachineGroup(
     groupId: String,
     requestedName: String
 ): QueueRuleSettings {
-    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true)
+    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true, keepDraftText = true)
     val index = normalized.machineGroups.indexOfFirst { it.id == groupId }
     if (index < 0) return normalized
     val updatedGroups = normalized.machineGroups.toMutableList().apply {
@@ -1205,7 +1227,7 @@ internal fun nextMachineGroupName(groups: List<MachineGroupConfiguration>): Stri
 
 /** Adds an empty group and moves no machine; null when there are as many groups as machines. */
 internal fun addEmptyMachineGroup(settings: QueueRuleSettings): QueueRuleSettings? {
-    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true)
+    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true, keepDraftText = true)
     if (normalized.machineGroups.size >= normalized.configuredMachineCount) return null
     return normalized.copy(
         machineGroups = normalized.machineGroups + MachineGroupConfiguration(
@@ -1221,7 +1243,7 @@ internal fun assignMachineToGroup(
     machineId: MachineId,
     groupId: String
 ): QueueRuleSettings {
-    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true)
+    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true, keepDraftText = true)
     if (machineId !in normalized.configuredMachineIds ||
         normalized.machineGroups.none { it.id == groupId }
     ) {
@@ -1231,13 +1253,13 @@ internal fun assignMachineToGroup(
         normalized.copy(
             machineGroupAssignments = normalized.machineGroupAssignments + (machineId to groupId)
         ),
-        keepEmptyGroups = true
+        keepEmptyGroups = true, keepDraftText = true
     )
 }
 
 /** Removes a group that has no machines; a group with machines is kept. */
 internal fun deleteEmptyMachineGroup(settings: QueueRuleSettings, groupId: String): QueueRuleSettings {
-    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true)
+    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true, keepDraftText = true)
     if (normalized.machineGroups.size <= 1 || normalized.machinesInGroup(groupId).isNotEmpty()) {
         return normalized
     }
@@ -1248,13 +1270,13 @@ internal fun deleteEmptyMachineGroup(settings: QueueRuleSettings, groupId: Strin
             defaultMachineGroupId = normalized.defaultMachineGroupId
                 .takeIf { it != groupId } ?: remaining.first().id
         ),
-        keepEmptyGroups = true
+        keepEmptyGroups = true, keepDraftText = true
     )
 }
 
 /** The group this terminal shows first; a group without machines cannot be it. */
 internal fun setDefaultMachineGroup(settings: QueueRuleSettings, groupId: String): QueueRuleSettings {
-    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true)
+    val normalized = normalizeMachineLayoutSettings(settings, keepEmptyGroups = true, keepDraftText = true)
     if (normalized.machinesInGroup(groupId).isEmpty()) return normalized
     return normalized.copy(defaultMachineGroupId = groupId)
 }
