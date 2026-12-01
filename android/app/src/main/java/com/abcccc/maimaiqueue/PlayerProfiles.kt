@@ -356,6 +356,16 @@ internal fun shouldApplyCloudPlayerProfile(
     return !nicknameConflictsWithQueue(cloudProfile.nickname, cloudProfile.id)
 }
 
+/**
+ * Of two profiles with one nickname the first taken over stays and the other is left out: the
+ * player's own comes first (2026-12-01, as the server's profile_restore_rank).
+ */
+internal val cloudProfileRestoreOrder: Comparator<PlayerProfile> =
+    compareByDescending<PlayerProfile> { it.webAccountBound }
+        .thenByDescending { it.hasValidContact }
+        .thenByDescending { it.setupVersion >= 1 }
+        .thenByDescending { it.lastUsedAtMillis ?: Long.MIN_VALUE }
+
 internal fun PlayerProfile.isContactlessLegacyAliasOf(canonical: PlayerProfile): Boolean =
     id != canonical.id &&
         !hasValidContact &&

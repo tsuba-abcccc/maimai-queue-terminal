@@ -153,7 +153,7 @@ internal class PlayerProfilePersistenceCoordinator(
             .toMutableList()
         val appliedProfiles = mutableListOf<PlayerProfile>()
 
-        cloudProfiles.forEach { cloudProfile ->
+        cloudProfiles.sortedWith(cloudProfileRestoreOrder).forEach { cloudProfile ->
             val equivalentIds = validAliases
                 .filterValues { it == cloudProfile.id }
                 .keys

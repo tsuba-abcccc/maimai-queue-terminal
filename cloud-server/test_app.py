@@ -1677,6 +1677,33 @@ class QueueStatusApiTest(unittest.TestCase):
 
         self.assertEqual(202, own.status_code, own.get_json())
 
+    def test_a_new_terminal_receives_the_players_own_profile_before_an_old_one(self):
+        # 2026-12-01: a new terminal took the first of two profiles with one nickname, an old one
+        # without a QQ, and left out the player's own, which then could not register or log in.
+        snapshot = self.remote_ready_snapshot(revision=4)
+        old = self.player_profile()
+        old.update(
+            profile_id="00000000-0000-0000-0000-000000000001",
+            qq_number=None,
+            default_preference="SOLO",
+            setup_version=0,
+        )
+        snapshot["private_player_profiles"] = [old]
+        snapshot["private_player_contacts"] = []
+        self.publish(snapshot)
+        self.publish(self.remote_ready_snapshot(revision=5))
+
+        received = self.client.get(
+            "/api/queue-terminal/profiles", headers=self.headers
+        ).get_json()["profiles"]
+
+        same_name = [
+            profile["profile_id"]
+            for profile in received
+            if profile["nickname"] == old["nickname"]
+        ]
+        self.assertEqual([self.profile_id, old["profile_id"]], same_name)
+
     def test_signed_in_app_sees_and_registers_only_its_own_profile(self):
         snapshot = self.remote_ready_snapshot(revision=4)
         other = self.player_profile()

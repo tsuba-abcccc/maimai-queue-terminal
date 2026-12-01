@@ -185,6 +185,28 @@ class PlayerProfilePersistenceTest {
         assertEquals(result.profiles, repository.replacedProfiles)
     }
 
+    /** 2026-12-01: a new terminal kept an old profile of the same nickname, and left this one out. */
+    @Test
+    fun aNewTerminalTakesThePlayersOwnOfTwoProfilesWithOneNickname() = runBlocking {
+        val old = profile("00000000-0000-0000-0000-000000000901")
+            .copy(nickname = "同一玩家", qqNumber = null, setupVersion = 0, lastUsedAtMillis = 5_000L)
+        val own = profile("00000000-0000-0000-0000-000000000902").copy(
+            nickname = "同一玩家",
+            qqNumber = "12345678",
+            setupVersion = CURRENT_PLAYER_PROFILE_SETUP_VERSION,
+            webAccountBound = true
+        )
+        listOf(listOf(old, own), listOf(own, old)).forEach { received ->
+            val result = PlayerProfilePersistenceCoordinator(FakePlayerProfileRepository()).reconcileCloudProfiles(
+                cloudProfiles = received,
+                profileAliases = emptyMap(),
+                currentProfiles = { emptyList() },
+                nicknameConflictsWithQueue = { _, _, _ -> false }
+            ) as CloudPlayerProfilePersistenceResult.Success
+            assertEquals(listOf(own.id), result.profiles.map(PlayerProfile::id))
+        }
+    }
+
     @Test
     fun recordOfHavingSeenTheExplanationOnlyEverTurnsOn() = runBlocking {
         val repository = FakePlayerProfileRepository()

@@ -7883,6 +7883,22 @@ def update_bot_identity():
     )
 
 
+def profile_restore_rank(profile: sqlite3.Row) -> tuple:
+    """
+    Of two profiles with one nickname a terminal keeps the one it receives first, so the player's
+    own comes first: bound to an account, with a QQ, completed, used last. 2026-12-01: a new
+    terminal kept two old profiles without a QQ, and left out the ones with a QQ and an account.
+    """
+    return (
+        not profile["web_account_bound"],
+        not profile["qq_number"],
+        profile["setup_version"] < 1,
+        -(profile["last_used_at"] or 0),
+        profile["nickname"],
+        profile["profile_id"],
+    )
+
+
 def read_synced_profiles(*, allow_qq_filter: bool):
     if allow_qq_filter:
         qq_number, filter_error = read_private_qq_filter()
@@ -7934,6 +7950,8 @@ def read_synced_profiles(*, allow_qq_filter: bool):
         canonical_rows = [
             row for row in rows if row["profile_id"] not in profile_aliases
         ]
+        if not allow_qq_filter:
+            canonical_rows.sort(key=profile_restore_rank)
         if qq_number:
             matching_profile_ids = {
                 profile_aliases.get(row["profile_id"], row["profile_id"])
