@@ -11,7 +11,7 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url))
 // --next: the content of the version that is not out yet (content/next, drawings-next.mjs), into dist-next.
 const NEXT = process.argv.includes('--next')
 const DIST = resolve(ROOT, NEXT ? 'dist-next' : 'dist')
-const RENAMED = [['延后这份登记', '延后游玩'], ['从当前机厅的玩家资料库中选择。', '搜索并选择本人的玩家资料。']]
+const RENAMED = []
 const renamed = (s) => RENAMED.reduce((t, [a, n]) => t.replaceAll(a, n), s)
 if (NEXT) {
   for (const set of [drawings, covers]) for (const name of Object.keys(set)) set[name] = renamed(set[name])
@@ -20,9 +20,9 @@ if (NEXT) {
 }
 const next = (path) => join(ROOT, 'content/next', path)
 const source = (path) => readFileSync(NEXT && existsSync(next(path)) ? next(path) : join(ROOT, 'content', path), 'utf8')
-const listed = (dir) => [...new Set([...readdirSync(join(ROOT, 'content', dir)), ...(NEXT ? readdirSync(next(dir)) : [])])].filter((f) => f.endsWith('.md')).sort()
+const listed = (dir) => [...new Set([...readdirSync(join(ROOT, 'content', dir)), ...(NEXT && existsSync(next(dir)) ? readdirSync(next(dir)) : [])])].filter((f) => f.endsWith('.md')).sort()
 const site = JSON.parse(readFileSync(join(ROOT, 'content/site.json'), 'utf8'))
-const releases = [...(NEXT ? JSON.parse(readFileSync(next('releases.json'), 'utf8')) : []), ...JSON.parse(readFileSync(join(ROOT, 'content/releases.json'), 'utf8'))]
+const releases = [...(NEXT && existsSync(next('releases.json')) ? JSON.parse(readFileSync(next('releases.json'), 'utf8')) : []), ...JSON.parse(readFileSync(join(ROOT, 'content/releases.json'), 'utf8'))]
 // Changes with the style sheet and the pictures, so that a page never goes with an older copy in a cache.
 const V = createHash('sha256').update(readFileSync(join(ROOT, 'assets/style.css'))).update(JSON.stringify([drawings, covers])).digest('hex').slice(0, 8)
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -154,7 +154,7 @@ const row = (title, text, href) => href
   : `<div class="row"><b>${title}</b><span>${text}</span></div>`
 const step = (n, title, text) => `<div class="row num-row"><i class="num">${n}</i><b>${title}</b><span>${text}</span></div>`
 
-const order = ['1.1.0-mobile-app', '1.1.0-scan-to-join', '1.1.0-scan-check-in', '1.1.0-player-account', '1.0.2-versions', '1.0.1-registration-menu', '1.0.1-registration-log', '1.0.1-terminal-update', '1.0.0-paired-machines', '1.0.0-solo-pass', '1.0.0-postpone', '1.0.0-wait-estimate', '1.0.0-fixed-pair', '1.0.0-profile-library', '1.0.0-redesign', '0.13.3-scan-create', '0.13.2-avatar', '0.13.0-management', '0.12.0-web-account', '0.11.0-player-number', '0.10.2-local', '0.10.0-groups']
+const order = ['1.1.1-notifications', '1.1.1-recommended-order', '1.1.1-synced-settings', '1.1.0-mobile-app', '1.1.0-scan-to-join', '1.1.0-scan-check-in', '1.1.0-player-account', '1.0.2-versions', '1.0.1-registration-menu', '1.0.1-registration-log', '1.0.1-terminal-update', '1.0.0-paired-machines', '1.0.0-solo-pass', '1.0.0-postpone', '1.0.0-wait-estimate', '1.0.0-fixed-pair', '1.0.0-profile-library', '1.0.0-redesign', '0.13.3-scan-create', '0.13.2-avatar', '0.13.0-management', '0.12.0-web-account', '0.11.0-player-number', '0.10.2-local', '0.10.0-groups']
 const PARTS = [['入门', ['start', 'home']], ['加入排队', ['join-terminal', 'join-phone', 'online']], ['游玩', ['playing', 'postpone', 'together', 'two-machines']], ['管理登记', ['manage', 'fix']], ['资料和手机', ['profile', 'phone']], ['其他', ['venue', 'faq']]]
 const files = listed('posts')
 const rank = (p) => { const i = order.indexOf(p.slug); return i < 0 ? -1 : i } // a new article goes first until it is placed
@@ -210,7 +210,7 @@ ${show('自动在两台机台之间安排登记', ['自然排队时可以两台�
 ${show('结束本轮并自动轮换', ['点击「结束本轮」后，本轮玩家会回到队尾，下一组玩家进入游玩位置。操作后的短时间内可以撤销。', '本轮玩家不再继续游玩时，也可以在这里移除登记。'], pic('t-round', '结束本轮的弹窗', up, 'd'))}
 ${show('符合直觉的拖动调整', ['每份登记和每个等待位置都支持长按拖动，拖到另一台机台上就可以转至那台机台。', '如果调整会延后其他玩家，终端会列出受影响的玩家并要求确认，以避免恶意操作。'], pic('t-drag', '拖动一份登记', up) + pic('t-drag-confirm', '确认调整等待顺序', up, 'd'), true)}
 ${show('按游玩偏好安排拼机', ['选择单人游玩会始终单刷，允许他人加入会按照相邻关系自动拼机，与朋友共同游玩会始终与指定的人拼机。', '默认偏好可以保存在玩家资料中，之后加入排队时直接使用。'], pic('t-preference', '选择本次游玩偏好', up))}
-${show('三种方式延后登记', ['玩家可以按情况选择暂缓一次、轮空一次或暂时离开，每种方式的适用情况与结果都在选择之前写明。', '玩家轮到时不在现场，其他玩家可以记录未到场并选择处理方式。'], pic('t-postpone', '延后这份登记的三种方式', up), true)}
+${show('三种方式延后登记', ['玩家可以按情况选择暂缓一次、轮空一次或暂时离开，每种方式的适用情况与结果都在选择之前写明。', '玩家轮到时不在现场，其他玩家可以记录未到场并选择处理方式。'], pic('t-postpone', '延后登记的三种方式', up), true)}
 ${show('在手机上查看和登记', ['网页端和移动端与现场终端同步，可以查看每台机台的队列与预计等待时间，也可以提前创建线上登记。', '线上登记和普通登记一样排队，到店扫码签到后才会安排上机。移动端还会在通知栏显示位置与预计游玩时间。'], `<div class="phones">${pic('app-queue', '移动端的排队状态', up, 'p')}${pic('app-pending', '移动端的待签到登记', up, 'p')}</div>`)}
 ${show('完整的操作日志', ['队列与每份登记的变化都会记录下来，可以查看一份登记的日志，也可以查看整个机厅的操作日志，为排队争议提供解释。'], pic('t-log', '一份登记的日志', up, 'd'), true)}
 <div class="label">其他功能</div><div class="card rows">${[
@@ -304,7 +304,7 @@ ${idea(place('游玩位置 A', [tile('小雨', '单人游玩')], { right: '已�
     [tile('Yuki', '共同游玩预览', 'solo grey'), '预览', '灰色是系统推算的结果，表示预计会在这一轮共同游玩的玩家。']
   ].map(([t, h, d]) => `<div class="card state">${t}<h3>${h}</h3><p>${d}</p></div>`).join('')}</div>
 <div class="label">操作和图标</div>
-<div class="card ops"><div class="oprow">${round('change-preference', '更改游玩偏好')}${round('transfer', '转至其他机台')}${round('postpone', NEXT ? '延后游玩' : '延后这份登记')}${round('leave-queue', '退出排队', 'redop')}${round('log', '查看日志')}${round('check-in', '扫码签到', 'tealop')}${round('form-pair', '组成固定组合')}${round('dissolve-pair', '解除固定组合')}</div></div>
+<div class="card ops"><div class="oprow">${round('change-preference', '更改游玩偏好')}${round('transfer', '转至其他机台')}${round('postpone', '延后游玩')}${round('leave-queue', '退出排队', 'redop')}${round('log', '查看日志')}${round('check-in', '扫码签到', 'tealop')}${round('form-pair', '组成固定组合')}${round('dissolve-pair', '解除固定组合')}</div></div>
 ${idea(`<img class="pic d" src="${image('t-menu', up)}" alt="登记菜单">`, '登记菜单', ['更改游玩偏好、转至其他机台、延后和退出排队都在登记菜单最上方的圆形按钮中。', '玩家不在现场时，由其他玩家在下方的灰色区域记录未到场。'])}
 <div class="label">两台机台之间的安排</div>
 <div class="card rows">${[
