@@ -19,7 +19,17 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
-from flask import Flask, Request, current_app, g, jsonify, make_response, request, send_file
+from flask import (
+    Flask,
+    Request,
+    current_app,
+    g,
+    has_request_context,
+    jsonify,
+    make_response,
+    request,
+    send_file,
+)
 
 
 PUBLIC_SCHEMA_VERSION = 8
@@ -802,6 +812,8 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         ALLOWED_DEVICE_ID=os.getenv("QUEUE_DEVICE_ID", ""),
         PRIMARY_DEVICE_ID=os.getenv("QUEUE_PRIMARY_DEVICE_ID", ""),
         ONLINE_TIMEOUT_SECONDS=int(os.getenv("QUEUE_ONLINE_TIMEOUT_SECONDS", "90")),
+        # A test sync ends when its terminal has not uploaded for this long.
+        TEST_SESSION_LEASE_SECONDS=int(os.getenv("QUEUE_TEST_SESSION_LEASE_SECONDS", "90")),
         COMMAND_TIMEOUT_SECONDS=int(os.getenv("QUEUE_COMMAND_TIMEOUT_SECONDS", "600")),
         COMMAND_CLAIM_LEASE_SECONDS=int(
             os.getenv("QUEUE_COMMAND_CLAIM_LEASE_SECONDS", "15")
@@ -916,19 +928,330 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         app.config["DATABASE_PATH"],
         profile_scope_id=app.config["PROFILE_SCOPE_ID"],
     )
+    remove_stale_test_databases(app.config["DATABASE_PATH"])
     register_routes(app)
     return app
 
 
-@contextmanager
-def open_database():
-    connection = sqlite3.connect(current_app.config["DATABASE_PATH"], timeout=10)
+def connect_database(path: str, *, existing: bool = False) -> sqlite3.Connection:
+    connection = (
+        sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=rw", uri=True, timeout=10)
+        if existing
+        else sqlite3.connect(path, timeout=10)
+    )
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA secure_delete = ON")
+    return connection
+
+
+@contextmanager
+def open_official_database():
+    """The venue's own data, also while a test sync is shown."""
+    connection = connect_database(current_app.config["DATABASE_PATH"])
     try:
         yield connection
     finally:
         connection.close()
+
+
+@contextmanager
+def open_database():
+    """The data of this request: the venue's own, or the copy of the test sync it belongs to."""
+    session = request_test_session()
+    if session is None:
+        connection = connect_database(current_app.config["DATABASE_PATH"])
+    else:
+        try:
+            # Never created anew: a request that outlives its test must not write anywhere.
+            connection = connect_database(
+                test_database_path(current_app.config["DATABASE_PATH"], session["session_id"]),
+                existing=True,
+            )
+        except sqlite3.OperationalError as error:
+            raise TestSessionEnded() from error
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+# --- test sync (docs/plans/test-sync-plan-2026-12.md) ---------------------------------------------
+# A test sync works on a copy of the whole database, made when it starts and deleted when it ends.
+# The terminal that tests and the players' pages and apps are served from the copy; every other
+# terminal, the management app and the Bot go on with the venue's own data, which a test cannot
+# reach. Which request belongs to it is decided in one place, request_test_session.
+
+TEST_SESSION_HEADER = "X-Queue-Test-Session"
+TEST_SESSION_ENDED_DETAIL = "测试同步已经结束，这次操作没有执行，请重新提交。"
+TEST_DATABASE_PREFIX = "test-sync-"
+REQUEST_TEST_SESSION = "maimai_q.test_session"
+
+
+class TestSessionEnded(Exception):
+    """The test sync of this request ended while it was being answered."""
+
+
+def test_database_path(database_path: str, session_id: str) -> str:
+    return str(Path(database_path).resolve().parent / f"{TEST_DATABASE_PREFIX}{session_id}.db")
+
+
+def remove_test_database(database_path: str, session_id: str) -> None:
+    path = Path(test_database_path(database_path, session_id))
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+
+
+def remove_stale_test_databases(database_path: str) -> None:
+    """What a server that stopped in the middle of a test left behind."""
+    connection = connect_database(database_path)
+    try:
+        active = {
+            row["session_id"] for row in connection.execute("SELECT session_id FROM test_session")
+        }
+    finally:
+        connection.close()
+    for path in Path(database_path).resolve().parent.glob(f"{TEST_DATABASE_PREFIX}*"):
+        session_id = path.name[len(TEST_DATABASE_PREFIX):].split(".", 1)[0]
+        if session_id not in active:
+            path.unlink(missing_ok=True)
+
+
+def active_test_session() -> sqlite3.Row | None:
+    with open_official_database() as connection:
+        session = connection.execute("SELECT * FROM test_session WHERE id = 1").fetchone()
+    if session is None:
+        return None
+    if session["expires_at"] <= int(time.time()):
+        end_test_session(session["session_id"])
+        return None
+    return session
+
+
+def request_test_session() -> sqlite3.Row | None:
+    """The test sync this request belongs to, decided once for the whole request."""
+    if not has_request_context():
+        return None
+    if REQUEST_TEST_SESSION not in request.environ:
+        session = active_test_session()
+        request.environ[REQUEST_TEST_SESSION] = (
+            session if session is not None and request_belongs_to_test(session) else None
+        )
+    return request.environ[REQUEST_TEST_SESSION]
+
+
+def is_terminal_request() -> bool:
+    return request.path.startswith("/api/queue-terminal/") or (
+        request.path == "/api/queue-status" and request.method == "POST"
+    )
+
+
+def request_belongs_to_test(session: sqlite3.Row) -> bool:
+    if (
+        request.path == "/healthz"
+        or request.path == "/api/queue-terminal/test-session"
+        or request.path.startswith(("/api/queue-management/", "/api/queue-bot/"))
+    ):
+        return False
+    if is_terminal_request():
+        if request.headers.get("X-Device-ID", "").strip() != session["device_id"]:
+            return False
+        # A terminal that names its test names it in everything that belongs to it; what it sends
+        # without is the venue's. Terminals up to 1.1.2 name none.
+        return not session["named"] or (
+            request.headers.get(TEST_SESSION_HEADER, "").strip() == session["session_id"]
+        )
+    # Players see the test from the terminal's first upload on.
+    return bool(session["visible"])
+
+
+def start_test_session(device_id: str, *, named: bool) -> sqlite3.Row | None:
+    """
+    Copies the venue's data for [device_id] to test on, with no queue. Null when another terminal
+    is testing. A test of the same terminal that is still open is dropped.
+    """
+    database_path = current_app.config["DATABASE_PATH"]
+    now = int(time.time())
+    session_id = str(uuid4())
+    replaced: str | None = None
+    with open_official_database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = connection.execute("SELECT * FROM test_session WHERE id = 1").fetchone()
+        if current is not None:
+            if current["expires_at"] > now and current["device_id"] != device_id:
+                connection.rollback()
+                return None
+            replaced = current["session_id"]
+        path = test_database_path(database_path, session_id)
+        try:
+            copy_database_for_test(database_path, path)
+        except Exception:
+            remove_test_database(database_path, session_id)
+            raise
+        connection.execute(
+            """
+            INSERT INTO test_session
+                (id, session_id, device_id, named, started_at, expires_at, visible)
+            VALUES (1, ?, ?, ?, ?, ?, 0)
+            ON CONFLICT(id) DO UPDATE SET
+                session_id = excluded.session_id,
+                device_id = excluded.device_id,
+                named = excluded.named,
+                started_at = excluded.started_at,
+                expires_at = excluded.expires_at,
+                visible = 0
+            """,
+            (
+                session_id,
+                device_id,
+                int(named),
+                now,
+                now + current_app.config["TEST_SESSION_LEASE_SECONDS"],
+            ),
+        )
+        session = connection.execute("SELECT * FROM test_session WHERE id = 1").fetchone()
+        connection.commit()
+    if replaced is not None:
+        discard_test_data(replaced)
+    return session
+
+
+def copy_database_for_test(database_path: str, path: str) -> None:
+    source = connect_database(database_path)
+    target = connect_database(path)
+    try:
+        source.backup(target)
+        target.execute("PRAGMA journal_mode = WAL")
+        # The test starts with an empty queue, and nothing open of the venue's goes on in it.
+        for table in (
+            "test_session",
+            "queue_snapshot",
+            "queue_private_contact",
+            "queue_event_recipient",
+            "queue_event_notice",
+            "terminal_command",
+        ):
+            target.execute(f"DELETE FROM {table}")
+        target.execute(
+            "UPDATE mobile_registration_session SET status = 'INVALIDATED' WHERE status = 'OPEN'"
+        )
+        target.commit()
+    finally:
+        target.close()
+        source.close()
+
+
+def extend_test_session(session_id: str) -> None:
+    with open_official_database() as connection:
+        connection.execute(
+            "UPDATE test_session SET expires_at = ?, visible = 1 WHERE session_id = ?",
+            (
+                int(time.time()) + current_app.config["TEST_SESSION_LEASE_SECONDS"],
+                session_id,
+            ),
+        )
+        connection.commit()
+
+
+def end_test_session(session_id: str) -> bool:
+    with open_official_database() as connection:
+        ended = connection.execute(
+            "DELETE FROM test_session WHERE session_id = ?", (session_id,)
+        ).rowcount
+        connection.commit()
+    discard_test_data(session_id)
+    return bool(ended)
+
+
+def discard_test_data(session_id: str) -> None:
+    database_path = current_app.config["DATABASE_PATH"]
+    path = test_database_path(database_path, session_id)
+    if Path(path).is_file():
+        references = []
+        for source in (path, database_path):
+            connection = connect_database(source)
+            try:
+                references.append(
+                    {
+                        row["avatar_reference"]
+                        for row in connection.execute(
+                            "SELECT avatar_reference FROM player_profile"
+                            " WHERE avatar_reference IS NOT NULL"
+                        )
+                    }
+                )
+            finally:
+                connection.close()
+        for reference in references[0] - references[1]:
+            (
+                Path(current_app.config["PLAYER_AVATAR_DIRECTORY"]) / f"{reference}.webp"
+            ).unlink(missing_ok=True)
+    remove_test_database(database_path, session_id)
+
+
+def test_session_ended_response():
+    return jsonify(
+        {"ok": False, "code": "TEST_SESSION_ENDED", "error": TEST_SESSION_ENDED_DETAIL}
+    ), 409
+
+
+def read_or_change_test_session():
+    """GET, POST and DELETE /api/queue-terminal/test-session."""
+    device_id = request.headers.get("X-Device-ID", "").strip()
+    if not device_id or len(device_id) > 128:
+        return jsonify({"ok": False, "error": "终端编号无效。"}), 400
+    if request.method == "DELETE":
+        session = active_test_session()
+        if session is not None and session["device_id"] == device_id:
+            supplied = request.headers.get(TEST_SESSION_HEADER, "").strip()
+            if not supplied or supplied == session["session_id"]:
+                end_test_session(session["session_id"])
+        return jsonify({"ok": True, "active": None})
+    if request.method == "POST":
+        session = start_test_session(device_id, named=True)
+        if session is None:
+            return jsonify(
+                {
+                    "ok": False,
+                    "code": "TEST_SESSION_BUSY",
+                    "error": "另一台终端正在测试同步，结束后才能开始。",
+                }
+            ), 409
+        return jsonify({"ok": True, "active": serialize_test_session(session, device_id)}), 201
+    session = active_test_session()
+    with open_official_database() as connection:
+        row = connection.execute(
+            "SELECT device_id, payload, received_at FROM queue_snapshot WHERE id = 1"
+        ).fetchone()
+    official = None
+    if row is not None:
+        snapshot = json.loads(row["payload"])
+        official = {
+            "online": int(time.time()) - row["received_at"]
+            <= current_app.config["ONLINE_TIMEOUT_SECONDS"],
+            "this_terminal": row["device_id"] == device_id,
+            "registration_count": len(list(snapshot_registration_ids(snapshot))),
+        }
+    return jsonify(
+        {
+            "ok": True,
+            "active": serialize_test_session(session, device_id) if session else None,
+            "official": official,
+        }
+    )
+
+
+def serialize_test_session(session: sqlite3.Row, device_id: str) -> dict[str, Any]:
+    return {
+        "session_id": session["session_id"] if session["device_id"] == device_id else None,
+        "this_terminal": session["device_id"] == device_id,
+        "started_at": session["started_at"] * 1000,
+        "expires_at": session["expires_at"] * 1000,
+        "lease_seconds": current_app.config["TEST_SESSION_LEASE_SECONDS"],
+    }
+
+
+def shows_test_data(snapshot: dict[str, Any]) -> bool:
+    return bool(snapshot.get("test_data", False)) or request_test_session() is not None
 
 
 def generate_venue_code(connection: sqlite3.Connection) -> str:
@@ -1275,6 +1598,19 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             CREATE UNIQUE INDEX IF NOT EXISTS player_profile_unique_public_id
             ON player_profile(device_id, public_player_id)
             WHERE public_player_id IS NOT NULL
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS test_session (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                session_id TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                named INTEGER NOT NULL,
+                started_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                visible INTEGER NOT NULL DEFAULT 0
+            )
             """
         )
         connection.execute(
@@ -1710,6 +2046,20 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
 
 
 def register_routes(app: Flask) -> None:
+    @app.before_request
+    def refuse_requests_of_an_ended_test():
+        supplied = request.headers.get(TEST_SESSION_HEADER, "").strip()
+        if not supplied or request.path == "/api/queue-terminal/test-session":
+            return None
+        session = request_test_session()
+        if is_terminal_request() and (session is None or session["session_id"] != supplied):
+            return test_session_ended_response()
+        return None
+
+    @app.errorhandler(TestSessionEnded)
+    def test_session_ended(_error):
+        return test_session_ended_response()
+
     @app.after_request
     def add_response_headers(response):
         origin = current_app.config["CORS_ORIGIN"]
@@ -1718,7 +2068,7 @@ def register_routes(app: Flask) -> None:
         response.headers["Access-Control-Allow-Headers"] = (
             "Authorization, Content-Type, X-Device-ID, X-Queue-Schema-Version, "
             "X-Queue-Venue-ID, X-CSRF-Token, "
-            "X-Queue-Sync-Mode, X-Terminal-Instance-ID, "
+            "X-Queue-Sync-Mode, X-Queue-Test-Session, X-Terminal-Instance-ID, "
             "X-Terminal-Instance-Generation"
         )
         if origin:
@@ -2080,6 +2430,16 @@ def register_routes(app: Flask) -> None:
         if venue_error is not None:
             return venue_error
         return read_terminal_commands()
+
+    @app.route("/api/queue-terminal/test-session", methods=["GET", "POST", "DELETE"])
+    def queue_terminal_test_session():
+        authorization_error = authorize_terminal()
+        if authorization_error is not None:
+            return authorization_error
+        venue_error = authorize_terminal_venue()
+        if venue_error is not None:
+            return venue_error
+        return read_or_change_test_session()
 
     @app.get("/api/queue-terminal/profiles")
     def queue_terminal_profiles():
@@ -4916,6 +5276,15 @@ def logout_player_account():
                 (int(time.time()), session["session_id"]),
             )
         connection.commit()
+    if current is not None and request_test_session() is not None:
+        # Signing out is not undone by the end of a test.
+        with open_official_database() as connection:
+            connection.execute(
+                "UPDATE player_web_session SET revoked_at = ?"
+                " WHERE session_id = ? AND revoked_at IS NULL",
+                (int(time.time()), current[0]["session_id"]),
+            )
+            connection.commit()
     response = make_response(jsonify({"ok": True}))
     clear_player_account_cookies(response)
     return response
@@ -5052,6 +5421,31 @@ def publish_snapshot():
         contact["registration_id"] for contact in private_contacts
     }
     now = int(time.time())
+
+    if requested_sync_mode == "test":
+        if request_test_session() is None:
+            # Terminals up to 1.1.2 only say that they test.
+            started = start_test_session(device_id, named=False)
+            if started is None:
+                return jsonify(
+                    {
+                        "ok": False,
+                        "code": "TEST_SESSION_BUSY",
+                        "error": "另一台终端正在测试同步，结束后才能开始。",
+                    }
+                ), 409
+            request.environ[REQUEST_TEST_SESSION] = started
+    elif not request.headers.get(TEST_SESSION_HEADER, "").strip():
+        testing = active_test_session()
+        if testing is not None and testing["device_id"] == device_id and (
+            testing["named"] or requested_sync_mode
+        ):
+            # The terminal no longer tests.
+            end_test_session(testing["session_id"])
+            request.environ[REQUEST_TEST_SESSION] = None
+    if request_test_session() is not None:
+        # In the copy its queue is the only one.
+        requested_sync_mode = ""
 
     with open_database() as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -5715,6 +6109,8 @@ def publish_snapshot():
                 )
         connection.commit()
 
+    if request_test_session() is not None:
+        extend_test_session(request_test_session()["session_id"])
     return "", 204
 
 
@@ -6463,7 +6859,10 @@ def read_or_update_synced_settings():
     terminal_id = request.headers.get("X-Device-ID", "").strip()
     if not terminal_id or len(terminal_id) > 100:
         return jsonify({"ok": False, "error": "终端编号无效。"}), 400
-    if request.headers.get("X-Queue-Sync-Mode", "").strip().lower() == "test":
+    if (
+        request.headers.get("X-Queue-Sync-Mode", "").strip().lower() == "test"
+        and request_test_session() is None
+    ):
         return jsonify(
             {"ok": False, "code": "TEST_DATA", "error": "测试同步不读取也不保存机厅的设置。"}
         ), 409
@@ -6839,6 +7238,7 @@ def read_snapshot():
     now = int(time.time())
     last_seen_seconds = max(0, now - row["received_at"])
     payload["received_at"] = row["received_at"] * 1000
+    payload["test_data"] = shows_test_data(payload)
     terminal_online = last_seen_seconds <= current_app.config["ONLINE_TIMEOUT_SECONDS"]
     payload["terminal"] = {
         **payload.get("terminal", {}),
@@ -7658,7 +8058,7 @@ def read_bot_players():
             "revision": snapshot_row["revision"],
             "received_at": snapshot_row["received_at"] * 1000,
             "registration_open": snapshot.get("registration_open", True),
-            "test_data": bool(snapshot.get("test_data", False)),
+            "test_data": shows_test_data(snapshot),
             "business_hours": snapshot.get("business_hours")
             or normalize_public_business_hours(None),
             "queue_rules": snapshot.get("queue_rules")
@@ -7786,7 +8186,7 @@ def read_bot_events():
             "queue_id": snapshot_row["queue_id"],
             "notification_scope_id": queue_storage_id,
             "revision": snapshot_row["revision"],
-            "test_data": bool(snapshot.get("test_data", False)),
+            "test_data": shows_test_data(snapshot),
             "events": events,
             "next_cursor": last_scanned_cursor,
             "latest_cursor": event_rows[-1]["id"] if event_rows else after,

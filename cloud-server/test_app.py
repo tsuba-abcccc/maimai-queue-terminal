@@ -386,9 +386,16 @@ class QueueStatusApiTest(unittest.TestCase):
             headers={**self.headers, "X-Queue-Sync-Mode": "test"},
         )
         self.assertEqual(204, started.status_code, started.get_json())
-        # Even a request that leaves the header out.
-        saved = self.put_synced_settings(self.synced_venue_settings(size_level=1), 1, confirmed=True)
-        self.assertEqual("NOT_SYNCING_TERMINAL", saved.get_json()["code"])
+        self.put_synced_settings(self.synced_venue_settings(size_level=1), 1, confirmed=True)
+        connection = sqlite3.connect(self.database_path)
+        try:
+            kept = connection.execute(
+                "SELECT revision, settings_json FROM venue_synced_settings"
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertEqual(1, kept[0])
+        self.assertNotEqual(1, json.loads(kept[1])["size_level"])
 
     def test_every_replaced_version_is_kept(self):
         self.publish(self.remote_ready_snapshot())
@@ -1358,9 +1365,7 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual([], answer["events"])
         self.assertGreater(answer["latest_event_cursor"], start["latest_event_cursor"])
 
-    def test_signed_in_app_is_told_that_test_data_takes_no_account_registrations(self):
-        # 2026-11-30: a terminal in test sync keeps its own profiles, so the account (of the
-        # venue's real profiles) cannot register there; the app is told why, not “another venue”.
+    def test_signed_in_app_registers_on_a_terminal_that_tests(self):
         snapshot = self.remote_ready_snapshot(revision=4)
         self.publish(snapshot)
         bearer = self.mobile_bearer_for_bound_profile()
@@ -1376,9 +1381,8 @@ class QueueStatusApiTest(unittest.TestCase):
 
         response = self.app.test_client().get(f"/api/queue-mobile/sessions/{token}", headers=bearer)
 
-        self.assertEqual(409, response.status_code)
-        self.assertEqual("TEST_DATA", response.get_json()["code"])
-        self.assertEqual("当前数据是测试数据，不能使用玩家账户登记。", response.get_json()["error"])
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual([self.profile_id], [item["profile_id"] for item in response.get_json()["profiles"]])
 
     def on_site_code(self, minutes_ago=0, machine_id=None, device_id="terminal-1"):
         """The terminal's on-site code (S7) as the terminal works it out."""
@@ -4995,11 +4999,11 @@ class QueueStatusApiTest(unittest.TestCase):
 
         self.assertEqual(204, started.status_code, started.get_json())
         self.assertTrue(self.client.get("/api/queue-status").get_json()["test_data"])
-        self.assertEqual({"official": False, "test": False}, before)
+        self.assertEqual({"official": False}, before)
         self.assertEqual(202, applied.status_code, applied.get_json())
-        self.assertEqual({"official": False, "test": False}, after_request)
+        self.assertEqual({"official": False}, after_request)
         self.assertEqual("APPLIED", completed.get_json()["status"], completed.get_json())
-        self.assertEqual({"official": False, "test": True}, records())
+        self.assertEqual({"official": False}, records())
 
     def test_online_join_with_the_tick_box_off_records_nothing(self):
         self.publish(self.paired_remote_snapshot())
@@ -8612,8 +8616,11 @@ class QueueStatusApiTest(unittest.TestCase):
             ).status_code,
         )
 
+        self.assertEqual("terminal-2", self.client.get("/api/queue-status").get_json()["terminal"]["id"])
         connection = sqlite3.connect(self.database_path)
         try:
+            connection.execute("UPDATE test_session SET expires_at = 0")
+            connection.commit()
             retired_queue_ids = {
                 row[0] for row in connection.execute("SELECT queue_id FROM retired_queue")
             }
@@ -8657,164 +8664,6 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(204, response.status_code)
         self.assertEqual("terminal-2", current["terminal"]["id"])
         self.assertFalse(current["test_data"])
-
-    def test_primary_restore_rejects_only_commands_created_for_test_terminal(self):
-        self.app.config["ALLOWED_DEVICE_ID"] = ""
-        self.app.config["PRIMARY_DEVICE_ID"] = "terminal-1"
-        primary = self.snapshot(queue_id="00000000-0000-0000-0000-000000000021")
-        primary["schema_version"] = 3
-        primary["private_player_profiles"] = [self.player_profile()]
-        primary["private_player_contacts"] = []
-        self.client.post("/api/queue-status", json=primary, headers=self.headers)
-        connection = sqlite3.connect(self.database_path)
-        try:
-            connection.execute(
-                "UPDATE queue_snapshot SET received_at = ? WHERE id = 1",
-                (int(time.time()) - 91,),
-            )
-            connection.commit()
-        finally:
-            connection.close()
-
-        test_snapshot = copy.deepcopy(primary)
-        test_snapshot["queue_id"] = "00000000-0000-0000-0000-000000000022"
-        secondary_headers = {
-            **self.headers,
-            "X-Device-ID": "terminal-2",
-            "X-Queue-Sync-Mode": "test",
-        }
-        self.client.post(
-            "/api/queue-status", json=test_snapshot, headers=secondary_headers
-        )
-        command_id = "00000000-0000-0000-0000-000000000784"
-        created = self.client.patch(
-            f"/api/queue-bot/profiles/{self.profile_id}",
-            json={
-                "request_id": command_id,
-                "actor_qq": "12345678",
-                "nickname": "测试资料修改",
-            },
-            headers=self.bot_headers,
-        )
-        self.assertEqual(202, created.status_code)
-
-        primary["revision"] += 1
-        restored = self.client.post(
-            "/api/queue-status", json=primary, headers=self.headers
-        )
-        command = self.client.get(
-            f"/api/queue-bot/commands/{command_id}", headers=self.bot_headers
-        ).get_json()
-
-        self.assertEqual(204, restored.status_code)
-        self.assertEqual("REJECTED", command["status"])
-        self.assertEqual("SERVER_MIGRATION", command["result_source"])
-        self.assertIn("测试同步已经结束", command["result_detail"])
-
-    def test_same_terminal_scope_change_preserves_a_claimed_command_result(self):
-        snapshot = self.remote_ready_snapshot(revision=7)
-        self.assertEqual(
-            204,
-            self.client.post(
-                "/api/queue-status", json=snapshot, headers=self.headers
-            ).status_code,
-        )
-        command_id = "00000000-0000-0000-0000-000000000787"
-        self.assertEqual(
-            202,
-            self.client.post(
-                "/api/queue-online/join",
-                json={
-                    "request_id": command_id,
-                    "qq": "12345678",
-                    "machine_id": "A",
-                },
-            ).status_code,
-        )
-        claimed = self.client.get(
-            "/api/queue-terminal/commands", headers=self.headers
-        ).get_json()["commands"]
-        self.assertIn(command_id, {command["command_id"] for command in claimed})
-
-        test_snapshot = copy.deepcopy(snapshot)
-        test_snapshot["revision"] = 8
-        switched = self.client.post(
-            "/api/queue-status",
-            json=test_snapshot,
-            headers={**self.headers, "X-Queue-Sync-Mode": "test"},
-        )
-        pending = self.client.get(
-            f"/api/queue-online/commands/{command_id}"
-        ).get_json()
-        completed = self.client.post(
-            f"/api/queue-terminal/commands/{command_id}/result",
-            json={
-                "status": "APPLIED",
-                "detail": "线上登记已保存。",
-                "result_registration_id": "e" * 24,
-            },
-            headers=self.headers,
-        )
-
-        self.assertEqual(204, switched.status_code)
-        self.assertEqual("PENDING", pending["status"])
-        self.assertEqual("APPLIED", completed.get_json()["status"])
-        self.assertEqual("TERMINAL", completed.get_json()["result_source"])
-
-    def test_same_terminal_restore_rejects_a_claimed_test_command(self):
-        snapshot = self.remote_ready_snapshot(revision=8)
-        self.assertEqual(
-            204,
-            self.client.post(
-                "/api/queue-status", json=snapshot, headers=self.headers
-            ).status_code,
-        )
-        test_snapshot = copy.deepcopy(snapshot)
-        test_snapshot["revision"] = 9
-        self.assertEqual(
-            204,
-            self.client.post(
-                "/api/queue-status",
-                json=test_snapshot,
-                headers={**self.headers, "X-Queue-Sync-Mode": "test"},
-            ).status_code,
-        )
-        command_id = "00000000-0000-0000-0000-000000000790"
-        self.assertEqual(
-            202,
-            self.client.post(
-                "/api/queue-online/join",
-                json={
-                    "request_id": command_id,
-                    "qq": "12345678",
-                    "machine_id": "A",
-                },
-            ).status_code,
-        )
-        claimed = self.client.get(
-            "/api/queue-terminal/commands", headers=self.headers
-        ).get_json()["commands"]
-        self.assertIn(command_id, {command["command_id"] for command in claimed})
-
-        restored_snapshot = copy.deepcopy(snapshot)
-        restored_snapshot["revision"] = 10
-        restored = self.client.post(
-            "/api/queue-status",
-            json=restored_snapshot,
-            headers={**self.headers, "X-Queue-Sync-Mode": "takeover"},
-        )
-        command = self.client.get(
-            f"/api/queue-online/commands/{command_id}"
-        ).get_json()
-        available = self.client.get(
-            "/api/queue-terminal/commands", headers=self.headers
-        ).get_json()["commands"]
-
-        self.assertEqual(204, restored.status_code)
-        self.assertEqual("REJECTED", command["status"])
-        self.assertEqual("SERVER_MIGRATION", command["result_source"])
-        self.assertIn("测试同步已经结束", command["result_detail"])
-        self.assertNotIn(command_id, {value["command_id"] for value in available})
 
     def test_recent_join_guard_does_not_cross_official_and_test_scopes(self):
         snapshot = self.remote_ready_snapshot(revision=10)
@@ -8864,155 +8713,6 @@ class QueueStatusApiTest(unittest.TestCase):
 
         self.assertEqual(202, test_join.status_code, test_join.get_json())
         self.assertNotIn("_queue_storage_id", test_join.get_json()["payload"])
-        connection = sqlite3.connect(self.database_path)
-        try:
-            stored_scope = connection.execute(
-                "SELECT json_extract(payload, '$._queue_storage_id') "
-                "FROM terminal_command WHERE command_id = ?",
-                (test_request_id,),
-            ).fetchone()[0]
-        finally:
-            connection.close()
-        self.assertTrue(stored_scope.startswith("test:terminal-1:"))
-
-    def test_test_sync_isolates_same_queue_profiles_events_and_higher_revision(self):
-        self.app.config["ALLOWED_DEVICE_ID"] = ""
-        self.app.config["PRIMARY_DEVICE_ID"] = "terminal-1"
-        primary = self.remote_ready_snapshot(revision=5, with_registration=True)
-        primary["recent_events"] = [
-            self.event(
-                "00000000-0000-0000-0000-000000000111",
-                "REGISTRATION_UPDATED",
-                1_000_001,
-            )
-        ]
-        published = self.client.post(
-            "/api/queue-status", json=primary, headers=self.headers
-        )
-        self.assertEqual(204, published.status_code, published.get_json())
-        official_command_id = "00000000-0000-0000-0000-000000000785"
-        self.assertEqual(
-            202,
-            self.client.patch(
-                f"/api/queue-bot/profiles/{self.profile_id}",
-                json={
-                    "request_id": official_command_id,
-                    "actor_qq": "12345678",
-                    "nickname": "正式资料待处理",
-                },
-                headers=self.bot_headers,
-            ).status_code,
-        )
-
-        connection = sqlite3.connect(self.database_path)
-        try:
-            connection.execute(
-                "UPDATE queue_snapshot SET received_at = ? WHERE id = 1",
-                (int(time.time()) - 91,),
-            )
-            connection.commit()
-        finally:
-            connection.close()
-
-        test_snapshot = copy.deepcopy(primary)
-        test_snapshot["revision"] = 99
-        test_snapshot["private_player_profiles"][0]["nickname"] = "测试资料"
-        test_snapshot["private_player_profiles"][0]["profile_revision"] = 99
-        test_snapshot["recent_events"][0]["detail"] = "这是测试终端产生的事件。"
-        secondary_headers = {
-            **self.headers,
-            "X-Device-ID": "terminal-2",
-            "X-Queue-Sync-Mode": "test",
-        }
-        started = self.client.post(
-            "/api/queue-status", json=test_snapshot, headers=secondary_headers
-        )
-        self.assertEqual(204, started.status_code)
-
-        test_profiles = self.client.get(
-            "/api/queue-bot/profiles", headers=self.bot_headers
-        ).get_json()
-        test_events = self.client.get(
-            "/api/queue-bot/events?after=0&limit=100", headers=self.bot_headers
-        ).get_json()
-        self.assertEqual("测试资料", test_profiles["profiles"][0]["nickname"])
-        self.assertTrue(test_events["test_data"])
-        self.assertTrue(test_events["notification_scope_id"].startswith("test:"))
-        self.assertEqual(
-            "这是测试终端产生的事件。", test_events["events"][0]["detail"]
-        )
-        official_command = self.client.get(
-            f"/api/queue-bot/commands/{official_command_id}",
-            headers=self.bot_headers,
-        ).get_json()
-        self.assertEqual("PENDING", official_command["status"])
-
-        test_command_id = "00000000-0000-0000-0000-000000000786"
-        self.assertEqual(
-            202,
-            self.client.patch(
-                f"/api/queue-bot/profiles/{self.profile_id}",
-                json={
-                    "request_id": test_command_id,
-                    "actor_qq": "12345678",
-                    "nickname": "测试资料待处理",
-                },
-                headers=self.bot_headers,
-            ).status_code,
-        )
-
-        primary["revision"] = 6
-        restored = self.client.post(
-            "/api/queue-status", json=primary, headers=self.headers
-        )
-        self.assertEqual(204, restored.status_code)
-        current = self.client.get("/api/queue-status").get_json()
-        restored_profiles = self.client.get(
-            "/api/queue-bot/profiles", headers=self.bot_headers
-        ).get_json()
-        restored_events = self.client.get(
-            "/api/queue-bot/events?after=0&limit=100", headers=self.bot_headers
-        ).get_json()
-        self.assertFalse(current["test_data"])
-        self.assertEqual(6, current["revision"])
-        self.assertEqual("公开昵称", restored_profiles["profiles"][0]["nickname"])
-        self.assertFalse(restored_events["test_data"])
-        self.assertEqual(primary["queue_id"], restored_events["notification_scope_id"])
-        self.assertEqual(
-            "“公开昵称”的排队状态已更新。",
-            restored_events["events"][0]["detail"],
-        )
-        official_command = self.client.get(
-            f"/api/queue-bot/commands/{official_command_id}",
-            headers=self.bot_headers,
-        ).get_json()
-        test_command = self.client.get(
-            f"/api/queue-bot/commands/{test_command_id}",
-            headers=self.bot_headers,
-        ).get_json()
-        self.assertEqual("PENDING", official_command["status"])
-        self.assertEqual("REJECTED", test_command["status"])
-
-        connection = sqlite3.connect(self.database_path)
-        try:
-            profile_scopes = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT DISTINCT device_id FROM player_profile"
-                )
-            }
-            stored_queue_ids = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT DISTINCT queue_id FROM queue_event"
-                )
-            }
-        finally:
-            connection.close()
-        self.assertIn("default", profile_scopes)
-        self.assertIn("default:test:terminal-2", profile_scopes)
-        self.assertIn(primary["queue_id"], stored_queue_ids)
-        self.assertIn(f"test:terminal-2:{primary['queue_id']}", stored_queue_ids)
 
     def test_schema_v2_preserves_valid_machine_names(self):
         snapshot = self.snapshot()
