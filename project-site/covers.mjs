@@ -41,3 +41,4 @@ export const covers = {
   groups: R(22, 56, 287, 78, 18, '#E8E8ED') + R(27, 61, 136, 68, 14, C.card) + mid(95, 84, '1F', 18, { w: 600 }) + mid(95, 110, '机台 A、B', 12, { c: C.sec }) + mid(236, 84, '2F', 18, { w: 600, c: C.sec }) + mid(236, 110, '机台 C、D', 12, { c: C.sec })
 }
 for (const name of Object.keys(covers)) covers[name] = cover(covers[name])
+export { cover, card, mid, reg, disc, pill }

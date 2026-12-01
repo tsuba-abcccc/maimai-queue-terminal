@@ -50,3 +50,4 @@ local.properties
 
 # 项目网站的构建结果
 /project-site/dist/
+/project-site/dist-next/

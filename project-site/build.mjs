@@ -1,22 +1,35 @@
 // Builds the project's own site (maimaiq.abcccc.top) into dist/. No dependencies: node build.mjs
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, cpSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, cpSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { drawings } from './drawings.mjs'
 import { covers } from './covers.mjs'
+import * as coming from './drawings-next.mjs'
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url))
-const DIST = resolve(ROOT, 'dist')
+// --next: the content of the version that is not out yet (content/next, drawings-next.mjs), into dist-next.
+const NEXT = process.argv.includes('--next')
+const DIST = resolve(ROOT, NEXT ? 'dist-next' : 'dist')
+const RENAMED = [['延后这份登记', '延后游玩']]
+const renamed = (s) => RENAMED.reduce((t, [a, n]) => t.replaceAll(a, n), s)
+if (NEXT) {
+  for (const set of [drawings, covers]) for (const name of Object.keys(set)) set[name] = renamed(set[name])
+  Object.assign(drawings, coming.drawings)
+  Object.assign(covers, coming.covers)
+}
+const next = (path) => join(ROOT, 'content/next', path)
+const source = (path) => readFileSync(NEXT && existsSync(next(path)) ? next(path) : join(ROOT, 'content', path), 'utf8')
+const listed = (dir) => [...new Set([...readdirSync(join(ROOT, 'content', dir)), ...(NEXT ? readdirSync(next(dir)) : [])])].filter((f) => f.endsWith('.md')).sort()
 const site = JSON.parse(readFileSync(join(ROOT, 'content/site.json'), 'utf8'))
-const releases = JSON.parse(readFileSync(join(ROOT, 'content/releases.json'), 'utf8'))
+const releases = [...(NEXT ? JSON.parse(readFileSync(next('releases.json'), 'utf8')) : []), ...JSON.parse(readFileSync(join(ROOT, 'content/releases.json'), 'utf8'))]
 // Changes with the style sheet and the pictures, so that a page never goes with an older copy in a cache.
 const V = createHash('sha256').update(readFileSync(join(ROOT, 'assets/style.css'))).update(JSON.stringify([drawings, covers])).digest('hex').slice(0, 8)
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 // --- articles -------------------------------------------------------------
 function readPost(file) {
-  const raw = readFileSync(join(ROOT, 'content/posts', file), 'utf8')
+  const raw = source(`posts/${file}`)
   const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
   if (!m) throw new Error(`${file}: no front matter`)
   const meta = {}
@@ -99,7 +112,9 @@ function plain(post) {
   const out = [`【新功能：${post.title}】`]
   for (const b of post.blocks) {
     if (b.kind === 'p') out.push(b.text)
-    if (b.kind === 'rule') out.push(b.lines.join('\n'))
+    if (b.kind === 'rule' || b.kind === 'tip') out.push(b.lines.join('\n'))
+    if (b.kind === 'h2') out.push(b.text)
+    if (b.kind === 'rows' || b.kind === 'steps') out.push(b.lines.map((l) => l.split('|').map((x) => x.trim()).join('：')).join('\n'))
     if (b.kind === 'timeline') out.push(b.lines.map((l) => { const [t, a, n] = l.split('|').map((x) => x.trim()); return `${t} ${a} → ${n}` }).join('\n'))
     if (b.kind === 'queue') out.push(b.lines.map((l) => {
       const [t, spec] = l.split('|').map((x) => x.trim())
@@ -141,13 +156,13 @@ const step = (n, title, text) => `<div class="row num-row"><i class="num">${n}</
 
 const order = ['1.1.0-mobile-app', '1.1.0-scan-to-join', '1.1.0-scan-check-in', '1.1.0-player-account', '1.0.2-versions', '1.0.1-registration-menu', '1.0.1-registration-log', '1.0.1-terminal-update', '1.0.0-paired-machines', '1.0.0-solo-pass', '1.0.0-postpone', '1.0.0-wait-estimate', '1.0.0-fixed-pair', '1.0.0-profile-library', '1.0.0-redesign', '0.13.3-scan-create', '0.13.2-avatar', '0.13.0-management', '0.12.0-web-account', '0.11.0-player-number', '0.10.2-local', '0.10.0-groups']
 const PARTS = [['入门', ['start', 'home']], ['加入排队', ['join-terminal', 'join-phone', 'online']], ['游玩', ['playing', 'postpone', 'together', 'two-machines']], ['管理登记', ['manage', 'fix']], ['资料和手机', ['profile', 'phone']], ['其他', ['venue', 'faq']]]
-const files = readdirSync(join(ROOT, 'content/posts')).filter((f) => f.endsWith('.md'))
+const files = listed('posts')
 const rank = (p) => { const i = order.indexOf(p.slug); return i < 0 ? -1 : i } // a new article goes first until it is placed
 const posts = files.map(readPost).sort((a, b) => rank(a) - rank(b) || b.date.localeCompare(a.date))
 const pinned = posts.filter((p) => p.pinned).sort((x, y) => x.pinned - y.pinned)
 const latest = releases[0]
-const chapters = readdirSync(join(ROOT, 'content/guide')).filter((f) => f.endsWith('.md')).sort().map((file) => {
-  const [, head, body] = readFileSync(join(ROOT, 'content/guide', file), 'utf8').match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
+const chapters = listed('guide').map((file) => {
+  const [, head, body] = (NEXT ? renamed(source(`guide/${file}`)) : source(`guide/${file}`)).match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
   const meta = Object.fromEntries(head.split('\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]))
   if (!PARTS.some(([, slugs]) => slugs.includes(file.slice(3, -3)))) throw new Error(`${file}: not in any part of the guide`)
   return { ...meta, slug: file.slice(3, -3), blocks: parse(body, file) }
@@ -289,7 +304,7 @@ ${idea(place('游玩位置 A', [tile('小雨', '单人游玩')], { right: '已�
     [tile('Yuki', '共同游玩预览', 'solo grey'), '预览', '灰色是系统推算的结果，表示预计会在这一轮共同游玩的玩家。']
   ].map(([t, h, d]) => `<div class="card state">${t}<h3>${h}</h3><p>${d}</p></div>`).join('')}</div>
 <div class="label">操作和图标</div>
-<div class="card ops"><div class="oprow">${round('change-preference', '更改游玩偏好')}${round('transfer', '转至其他机台')}${round('postpone', '延后这份登记')}${round('leave-queue', '退出排队', 'redop')}${round('log', '查看日志')}${round('check-in', '扫码签到', 'tealop')}${round('form-pair', '组成固定组合')}${round('dissolve-pair', '解除固定组合')}</div></div>
+<div class="card ops"><div class="oprow">${round('change-preference', '更改游玩偏好')}${round('transfer', '转至其他机台')}${round('postpone', NEXT ? '延后游玩' : '延后这份登记')}${round('leave-queue', '退出排队', 'redop')}${round('log', '查看日志')}${round('check-in', '扫码签到', 'tealop')}${round('form-pair', '组成固定组合')}${round('dissolve-pair', '解除固定组合')}</div></div>
 ${idea(`<img class="pic d" src="${image('t-menu', up)}" alt="登记菜单">`, '登记菜单', ['更改游玩偏好、转至其他机台、延后和退出排队都在登记菜单最上方的圆形按钮中。', '玩家不在现场时，由其他玩家在下方的灰色区域记录未到场。'])}
 <div class="label">两台机台之间的安排</div>
 <div class="card rows">${[

@@ -1,0 +1,13 @@
+// Pictures that differ in the next version: shown by build.mjs --next only, moved into drawings.mjs at the release.
+import { C, T, R, L, I, AV, svg } from './drawings.mjs'
+import { cover, card, mid, disc } from './covers.mjs'
+const badge = (y) => `<circle cx="36" cy="${y + 38}" r="16" fill="#4B5C92"/><path d="M40.5 ${y + 43.8}A8 8 0 1 1 43.8 ${y + 40.5}" fill="none" stroke="#fff" stroke-width="2.5"/><circle cx="38" cy="${y + 39.5}" r="2.6" fill="#fff"/><circle cx="43.4" cy="${y + 44.6}" r="1.5" fill="#fff"/>`
+const status = () => svg(490, 220, R(0, 0, 490, 220, 22, '#E7E6EF') + badge(0) + T(64, 38, 'maimai Q', 14, { c: '#4A4A55' }) + T(64, 78, '约 24 分钟后游玩·位置 A2', 19) + R(64, 104, 394, 5, 2.5, '#B4B2BD') + R(64, 104, 249, 5, 2.5, '#4B5C92') + T(64, 144, '左侧·机台 A·约 22:03 游玩', 16, { c: '#4A4A55' }) + T(64, 186, '查看排队状态', 15, { w: 500, c: '#4B5C92' }) + T(190, 186, '延后游玩', 15, { w: 500, c: '#4B5C92' }))
+const turn = () => { const one = (y, t, a, b) => R(0, y, 490, 146, 22, '#E7E6EF') + badge(y) + T(64, y + 38, 'maimai Q · 轮到游玩', 14, { c: '#4A4A55' }) + T(64, y + 70, t, 18, { w: 500 }) + T(64, y + 97, a, 14.5, { c: '#4A4A55' }) + T(64, y + 118, b, 14.5, { c: '#4A4A55' }); return svg(490, 306, one(0, '即将轮到这份登记', '这份登记当前在位置 A1，约 6 分钟后游玩。', '请回到 左侧·机台 A 附近。') + one(160, '现在轮到本人游玩', '这份登记已进入游玩位置 A，与“小雨”共同游玩。', '请前往 左侧·机台 A。')) }
+export const drawings = { 'app-notice': status(), 'app-turn': turn() }
+const bell = (cx, cy) => `<path d="M${cx - 9} ${cy + 6}h18c-2-2-3-4-3-9a6 6 0 0 0-12 0c0 5-1 7-3 9zM${cx - 2.5} ${cy + 10}a2.6 2.6 0 0 0 5 0" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
+export const covers = {
+  notifications: cover(card(36, 30, 259, 62) + R(48, 43, 36, 36, 12, C.soft) + bell(66, 61) + T(98, 51, '即将轮到这份登记', 14, { w: 600 }) + T(98, 72, '约 6 分钟后游玩', 11.5, { c: C.sec }) + card(36, 100, 259, 62) + R(48, 113, 36, 36, 12, C.soft) + bell(66, 131) + T(98, 121, '现在轮到本人游玩', 14, { w: 600 }) + T(98, 142, '请前往 左侧·机台 A', 11.5, { c: C.sec })),
+  'recommended-order': cover(['Mika', 'Rin', 'Kai'].map((n, i) => card(54, 26 + i * 47, 223, 42) + disc(80, 47 + i * 47, 13, n[0], AV[i]) + T(104, 47 + i * 47, n, 14, { w: 600 }) + mid(254, 47 + i * 47, String(i + 1), 13, { w: 600, c: i ? C.ter : C.blue })).join('')),
+  'synced-settings': cover(card(28, 46, 112, 98) + R(62, 64, 44, 32, 5, 'none', C.blue, 2) + mid(84, 121, '现场终端', 13, { w: 600 }) + `<path d="M152 88h27M172 82l7 6-7 6M179 106h-27M159 100l-7 6 7 6" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` + card(191, 46, 112, 98) + R(227, 62, 40, 15, 4, 'none', C.blue, 2) + R(227, 81, 40, 15, 4, 'none', C.blue, 2) + mid(247, 121, '服务端', 13, { w: 600 }))
+}

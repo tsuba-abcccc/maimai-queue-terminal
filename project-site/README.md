@@ -26,5 +26,6 @@ node project-site/build.mjs
 - `assets/og.png`：分享链接时显示的图，由 `t-home` 生成。
 - `content/releases.json`：各版本写给玩家和机厅的改动、下载文件。
 - 每篇介绍另生成一份纯文字 `news/<文件名>/text.txt`，可以单独发布。
+- 还没有发布的版本写在 `content/next/`（文章、指南的整章替换、`releases.json` 的新条目）和 `drawings-next.mjs`，`node project-site/build.mjs --next` 输出到 `dist-next/` 供预览，平时的构建不含它们。发布后把这些内容移到正式位置，改好日期，并把 `RENAMED` 里的改名落到原文。
 - 样式取自产品（`QueueUiTokens.kt`、`docs/ui-guide.md`）。
 - 新文章放进 `content/posts/` 后排在最前；要指定位置时改 `build.mjs` 里的 `order`。
