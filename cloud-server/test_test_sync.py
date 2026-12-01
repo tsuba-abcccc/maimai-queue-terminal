@@ -646,6 +646,28 @@ class TestSyncTest(unittest.TestCase):
         self.assertEqual([], self.copies())
         self.assert_venue_data(before)
 
+    def test_a_picture_replaced_during_a_test_is_not_taken_for_one_of_the_test(self):
+        pictures = Path(self.app.config["PLAYER_AVATAR_DIRECTORY"])
+        pictures.mkdir(parents=True, exist_ok=True)
+
+        def use(reference):
+            (pictures / f"{reference}.webp").write_bytes(b"picture")
+            connection = sqlite3.connect(self.database_path)
+            try:
+                connection.execute("UPDATE player_profile SET avatar_reference = ?", (reference,))
+                connection.commit()
+            finally:
+                connection.close()
+
+        use("a" * 64)
+        headers = self.started()
+        use("b" * 64)
+        self.end(headers)
+        self.assertEqual(
+            ["a" * 64 + ".webp", "b" * 64 + ".webp"],
+            sorted(path.name for path in pictures.glob("*.webp")),
+        )
+
     def test_only_one_terminal_tests_and_starting_again_starts_afresh(self):
         first = self.started()
         self.assertEqual("TEST_SESSION_BUSY", self.start("terminal-3", 409)["code"])

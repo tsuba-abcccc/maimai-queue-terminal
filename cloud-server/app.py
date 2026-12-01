@@ -1008,15 +1008,19 @@ def remove_stale_test_databases(database_path: str) -> None:
     """What a server that stopped in the middle of a test left behind."""
     connection = connect_database(database_path)
     try:
+        # A worker that starts while another one copies for a test waits for it: until then the
+        # copy has no session and would be taken for a leftover.
+        connection.execute("BEGIN IMMEDIATE")
         active = {
             row["session_id"] for row in connection.execute("SELECT session_id FROM test_session")
         }
+        for path in Path(database_path).resolve().parent.glob(f"{TEST_DATABASE_PREFIX}*"):
+            session_id = path.name[len(TEST_DATABASE_PREFIX):].split(".", 1)[0]
+            if session_id not in active:
+                path.unlink(missing_ok=True)
+        connection.rollback()
     finally:
         connection.close()
-    for path in Path(database_path).resolve().parent.glob(f"{TEST_DATABASE_PREFIX}*"):
-        session_id = path.name[len(TEST_DATABASE_PREFIX):].split(".", 1)[0]
-        if session_id not in active:
-            path.unlink(missing_ok=True)
 
 
 def active_test_session() -> sqlite3.Row | None:
@@ -1156,6 +1160,11 @@ def copy_database_for_test(database_path: str, path: str) -> None:
         target.execute(
             "UPDATE mobile_registration_session SET status = 'INVALIDATED' WHERE status = 'OPEN'"
         )
+        # The pictures the test did not bring (discard_test_data).
+        target.execute(
+            "CREATE TABLE test_sync_avatar AS SELECT DISTINCT avatar_reference"
+            " FROM player_profile WHERE avatar_reference IS NOT NULL"
+        )
         target.commit()
     finally:
         target.close()
@@ -1190,22 +1199,26 @@ def discard_test_data(session_id: str) -> None:
     database_path = current_app.config["DATABASE_PATH"]
     path = test_database_path(database_path, session_id)
     if Path(path).is_file():
-        references = []
-        for source in (path, database_path):
+
+        def references(source: str, table: str) -> set[str]:
             connection = connect_database(source)
             try:
-                references.append(
-                    {
-                        row["avatar_reference"]
-                        for row in connection.execute(
-                            "SELECT avatar_reference FROM player_profile"
-                            " WHERE avatar_reference IS NOT NULL"
-                        )
-                    }
-                )
+                return {
+                    row["avatar_reference"]
+                    for row in connection.execute(
+                        f"SELECT avatar_reference FROM {table} WHERE avatar_reference IS NOT NULL"
+                    )
+                }
             finally:
                 connection.close()
-        for reference in references[0] - references[1]:
+
+        # Uploaded in the test, and nowhere else: a picture the venue had when the test started is
+        # kept also when it has another one since, as terminals may still name it.
+        for reference in (
+            references(path, "player_profile")
+            - references(path, "test_sync_avatar")
+            - references(database_path, "player_profile")
+        ):
             (
                 Path(current_app.config["PLAYER_AVATAR_DIRECTORY"]) / f"{reference}.webp"
             ).unlink(missing_ok=True)
