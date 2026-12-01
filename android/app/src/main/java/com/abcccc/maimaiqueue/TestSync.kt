@@ -321,6 +321,7 @@ internal object TestSync {
             stopService(application)
         }
         deleteTestPreferences(application)
+        TerminalSizePreference.load(application)
     }
 
     /** What a test left behind that ended with the process. */
