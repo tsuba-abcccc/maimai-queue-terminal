@@ -356,7 +356,7 @@ private fun MenuContent(actions: OwnActions, view: QueueView, onLog: () -> Unit,
     }
     val facts = listOf(
         QueueSnapshot.registrationTimeText(registration.createdAt, "尚无记录", view.nowMillis).let { "${it}创建" },
-        QueueSnapshot.registrationTimeText(registration.lastPlayedAt, "尚未游玩", view.nowMillis),
+        QueueSnapshot.registrationTimeText(registration.lastPlayedAt, "", view.nowMillis).let { if (it.isEmpty()) "尚未游玩" else "${it}游玩过" },
         view.selfState?.let { QueueSnapshot.selfStatusTitle(it) }
     ).filterNotNull().joinToString("·")
     Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
