@@ -38,7 +38,7 @@
 | [wait-estimate-2026-11.md](plans/wait-estimate-2026-11.md) | 等待时间估算的算法 |
 | [solo-pass-plan-2026-11.md](plans/solo-pass-plan-2026-11.md)、[fixed-pair-pass-plan-2026-11.md](plans/fixed-pair-pass-plan-2026-11.md) | 单人游玩、固定组合允许后方的登记越过 |
 | [ui-redesign-2026-11.md](plans/ui-redesign-2026-11.md) | 现场终端界面重新设计 |
-| [test-sync-plan-2026-12.md](plans/test-sync-plan-2026-12.md) | 测试同步改版（方案已定，没有动手） |
+| [test-sync-plan-2026-12.md](plans/test-sync-plan-2026-12.md) | 测试同步改版（代码已做，没有部署） |
 | [notifications-plan-2026-11.md](plans/notifications-plan-2026-11.md) | 排队通知改版：四类、默认值、文字和兼容（已实现，1.1.1） |
 | [recommended-order-2026-11.md](plans/recommended-order-2026-11.md)、[settings-sync-plan-2026-11.md](plans/settings-sync-plan-2026-11.md) | 推荐排序的新算法、设置保存到服务端（已实现，1.1.1） |
 | [0.10.0-plan.md](plans/0.10.0-plan.md)、[0.10.1-plan.md](plans/0.10.1-plan.md)、[0.11.0-plan.md](plans/0.11.0-plan.md)、[0.12.0-plan.md](plans/0.12.0-plan.md)、[0.13.0-management-app-plan.md](plans/0.13.0-management-app-plan.md) | 0.10 至 0.13 各版本的开发计划 |

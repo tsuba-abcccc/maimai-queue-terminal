@@ -269,7 +269,10 @@ fun OwnActionSheets(actions: OwnActions, view: QueueView, onLog: () -> Unit) {
     AppSheet(onDismiss = close, dismissible = !waiting) {
         when (sheet) {
             OwnSheet.Log, is OwnSheet.Explain, is OwnSheet.Waiting, is OwnSheet.Failed -> Unit
-            else -> TestSheetNotice()
+            else -> if (LocalTesting.current) {
+                TestSheetNotice()
+                Spacer(Modifier.height(12.dp))
+            }
         }
         when (sheet) {
             OwnSheet.Menu -> MenuContent(actions, view, onLog, close)

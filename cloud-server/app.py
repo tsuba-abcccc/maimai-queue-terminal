@@ -5589,7 +5589,7 @@ def publish_snapshot():
                     {
                         "ok": False,
                         "code": "TERMINAL_STILL_ONLINE",
-                        "error": "另一终端仍在线，暂不能开始测试同步或接管同步。",
+                        "error": "另一终端仍在线，暂不能接管同步。",
                     }
                 ), 409
             if not requested_sync_mode:
@@ -7201,7 +7201,7 @@ def sync_mode_required_response(
         {
             "ok": False,
             "code": "SYNC_MODE_REQUIRED",
-            "error": "请选择测试同步或接管同步后再继续。",
+            "error": "请选择接管同步后再继续。",
             "current_registration_count": snapshot_registration_count(current_payload),
             "local_registration_count": snapshot_registration_count(incoming_payload),
             "current_terminal_online": current_online,

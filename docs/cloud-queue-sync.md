@@ -378,7 +378,7 @@ Content-Type: application/json; charset=utf-8
 
 服务端不会把这份时间表写进队列快照；快照中的 `business_hours_settings` 始终来自终端上传。
 
-终端持有机厅 ID、线上访问已放行且同步方式不是测试同步时，每 `30` 秒读取一次。服务端返回 `null` 或本机有尚未上传的修改时，终端用 `PUT` 提交本机时间表；服务端的时间表与本机不同时，本机改用服务端的版本。收到 `VENUE_MISMATCH` 时终端进入机厅不一致状态；收到 `404` 或 `405` 时 `5` 分钟后再试；其他失败从 `2` 秒开始重试，间隔逐次加倍，最长 `60` 秒。
+终端持有机厅 ID、线上访问已放行时，每 `30` 秒读取一次。服务端返回 `null` 或本机有尚未上传的修改时，终端用 `PUT` 提交本机时间表；服务端的时间表与本机不同时，本机改用服务端的版本。收到 `VENUE_MISMATCH` 时终端进入机厅不一致状态；收到 `404` 或 `405` 时 `5` 分钟后再试；其他失败从 `2` 秒开始重试，间隔逐次加倍，最长 `60` 秒。
 
 ### 读取和保存终端设置（1.1.1 起）
 
@@ -392,7 +392,7 @@ Content-Type: application/json; charset=utf-8
 
 `PUT` 的请求体是 `expected_revision`（要替换的那一份的编号，还没有时为 `0`）、`settings` 和 `confirmed`（布尔值：现场的人确认过丢弃服务端的设置）。内容与已保存的相同时不产生新编号。以下情况不保存，返回 `409` 和当前的 `kept`：
 
-- `NOT_SYNCING_TERMINAL`：`X-Device-ID` 不是当前正式队列所属的终端，或当前是测试数据。
+- `NOT_SYNCING_TERMINAL`：`X-Device-ID` 不是当前队列所属的终端。
 - `SETTINGS_CHANGED`：编号不符，别处改过。
 - `SETTINGS_UNREADABLE`：已保存的设置无法读取，而 `confirmed` 不是 `true`。
 
@@ -433,15 +433,15 @@ Content-Type: application/json; charset=utf-8
 
 1. 服务端还没有快照：接受。
 2. 上传方是 `QUEUE_PRIMARY_DEVICE_ID` 指定的主终端：立即接受，不要求同步方式，即使另一终端仍在线。
-3. 当前终端仍在线：返回 `409` `TERMINAL_STILL_ONLINE`，文本为 `另一终端仍在线，暂不能开始测试同步或接管同步`。是否携带 `X-Queue-Sync-Mode` 都一样。
+3. 当前终端仍在线：返回 `409` `TERMINAL_STILL_ONLINE`，文本为 `另一终端仍在线，暂不能接管同步。`。是否携带 `X-Queue-Sync-Mode: takeover` 都一样。
 4. 当前终端已离线，请求没有 `X-Queue-Sync-Mode`：返回 `409` `SYNC_MODE_REQUIRED`。
-5. 当前终端已离线，请求带有 `X-Queue-Sync-Mode`：接受，按所选方式保存为测试数据或正式数据。
+5. 当前终端已离线，请求带有 `X-Queue-Sync-Mode: takeover`：接受，上传方成为权威终端。
 
 ```json
 {
   "ok": false,
   "code": "SYNC_MODE_REQUIRED",
-  "error": "请选择测试同步或接管同步后再继续",
+  "error": "请选择接管同步后再继续。",
   "current_registration_count": 6,
   "local_registration_count": 0,
   "current_terminal_online": false
@@ -452,35 +452,80 @@ Content-Type: application/json; charset=utf-8
 
 `QUEUE_PRIMARY_DEVICE_ID` 和 `QUEUE_DEVICE_ID` 在部署示例中默认留空，即没有主终端，也不限制终端编号。配置了 `QUEUE_DEVICE_ID` 时，只有该编号能通过终端鉴权，其他终端也就无法进行测试同步或接管同步。
 
+测试同步不经过这里的判断：它不上传正式数据，另一终端在线时也可以开始，见“测试同步”。
+
 ### 同步方式
 
-`X-Queue-Sync-Mode` 决定被接受的上传以什么身份保存：
+`X-Queue-Sync-Mode` 决定被接受的正式上传以什么身份保存：
 
-- `test`（测试同步）：保存为测试数据，快照带有 `test_data: true`。
-- `takeover`（接管同步）：保存为正式数据，上传方成为权威终端。
-- 不发送：同一终端沿用当前快照的身份，原来是测试数据就仍是测试数据；服务端的第一份快照和主终端的上传为正式数据。
+- `takeover`（接管同步）：上传方成为权威终端。
+- 不发送：同一终端继续作为权威终端；服务端的第一份快照和主终端的上传也不需要它。
+- `test`：只有 1.1.2 及以前的现场终端发送，见“测试同步”最后一段。
 
-同一终端也可以用这个请求头在测试数据和正式数据之间切换。
+终端把同步方式保存为设置，共两个取值：“沿用当前身份”不发送请求头，“接管同步”在每次上传时发送。选择接管同步需要在终端上二次确认，后台重试不会自行改为接管。1.1.2 及以前保存的“测试同步”读作“沿用当前身份”。
 
-终端把同步方式保存为设置，共三个取值：“沿用当前身份”不发送请求头，“测试同步”和“接管同步”在每次上传时发送对应取值。选择接管同步需要在终端上二次确认，后台重试不会自行改为接管。
+### 测试同步
 
-### 测试数据
+测试同步让一台终端、网页端和移动端在一份临时数据上试用，结束后全部丢弃。方案和取舍见 [`plans/test-sync-plan-2026-12.md`](plans/test-sync-plan-2026-12.md)。
 
-测试数据与机厅的正式数据分开保存：事件、登记绑定和批次结束标记记在 `test:<X-Device-ID>:<queue_id>` 之下，玩家资料记在 `<QUEUE_PROFILE_SCOPE_ID>:test:<X-Device-ID>` 之下，不会并入机厅的玩家资料库。
+测试开始时服务端把整个数据库复制成一份副本，清空其中的队列、登记绑定、命令和待发的通知，其余（玩家资料、账户、登录状态、设置、营业时间、历史事件）原样保留。属于这次测试的请求全部读写副本，测试结束时删除副本和测试中上传的头像。正式数据照常更新，测试碰不到它。
 
-当前快照是测试数据时：
+哪些请求属于测试：
 
-- 公开快照带有 `test_data: true`。
-- 不能绑定玩家账户，也不能扫码创建玩家账户，对应接口分别返回 `409` `TEST_DATA_ACCOUNT_BINDING_UNAVAILABLE` 和 `409` `TEST_DATA_PROFILE_CREATION_UNAVAILABLE`。
-- 另一台终端的测试数据生效期间，正式数据的待执行命令仍归原来的正式终端。
-- 处于测试同步的终端不读取也不保存机厅营业时间。
+- 现场终端：测试终端带有 `X-Queue-Test-Session: <测试编号>` 的请求。同一终端不带这个请求头的请求、其他终端的请求都属于正式数据。
+- 玩家（公开队列、日志、扫码、线上登记、玩家账户）：测试终端第一次上传队列以后，到测试结束为止。
+- 管理端、QQ Bot 和 `/healthz`：始终是正式数据。
 
-测试数据与正式数据之间每发生一次切换，上一份快照所属终端仍开放的移动设备登记会话都会失效。同一终端自行切换时，它的待执行命令还会被拒绝，`result_detail` 为 `测试同步已经结束，这次操作没有执行，请重新提交。`：从测试数据回到正式数据时拒绝全部，进入测试数据时只拒绝尚未被领取的。
+```text
+GET    /api/queue-terminal/test-session
+POST   /api/queue-terminal/test-session
+DELETE /api/queue-terminal/test-session
+```
 
-正式数据由另一台终端恢复时，测试终端的全部待执行命令以同样的说明被拒绝。恢复的方式取决于是否配置了主终端：
+三个接口与其他终端接口使用相同的令牌、`X-Device-ID`、`X-Queue-Schema-Version` 和 `X-Queue-Venue-ID`，机厅不一致时同样返回 `VENUE_MISMATCH`。
 
-- 配置了 `QUEUE_PRIMARY_DEVICE_ID`：主终端再次上传即恢复正式数据，即使测试终端仍在运行。
-- 没有配置：原来的正式终端与其他终端没有区别，测试终端在线期间得到 `TERMINAL_STILL_ONLINE`，测试终端离线后需要以 `takeover` 上传。
+`GET` 返回现在的情况，开始测试前用来提示：
+
+```json
+{
+  "ok": true,
+  "active": {
+    "session_id": "b7c1…",
+    "this_terminal": true,
+    "started_at": 1796108742000,
+    "expires_at": 1796108922000,
+    "lease_seconds": 180
+  },
+  "official": { "online": true, "this_terminal": false, "registration_count": 6 }
+}
+```
+
+- `active`：正在进行的测试，没有时为 `null`。另一台终端的测试不给出 `session_id`。
+- `official`：正式队列是否在线、是否属于这台终端、有几份登记；服务端还没有快照时为 `null`。
+- 测试终端带着自己的 `X-Queue-Test-Session` 读取时，这次测试同时续租。
+
+`POST` 开始测试，返回 `201` 和 `active`。另一台终端正在测试时返回 `409` `TEST_SESSION_BUSY`；这台终端上一次没有结束的测试直接丢弃，重新开始。
+
+`DELETE` 结束测试，没有正在进行的测试时也返回 `200`。
+
+测试在以下情况结束：
+
+- 测试终端结束测试，或退出应用（返回键退出、从最近任务划掉）时调用 `DELETE`。
+- 租约到期：测试终端超过 `180` 秒（`QUEUE_TEST_SESSION_LEASE_SECONDS`）没有上传队列，也没有读取自己的测试。切到后台不算退出，但系统暂停应用超过这个时间，测试会结束。
+- 测试终端不带 `X-Queue-Test-Session` 上传队列：应用已经重新打开，回到了正式数据。
+
+测试结束以后，仍带着这个编号的请求返回 `409` `TEST_SESSION_ENDED`，不会写进正式数据。现场终端每 `10` 秒读取一次自己的测试，发现已经结束就回到正式数据并提示。
+
+测试期间：
+
+- 公开快照带有 `test_data: true`，玩家账户状态（`GET /api/player-account/status`）同样。网页端和移动端据此写明“现场正在测试，操作不会保留”。
+- 扫码、签到、绑定玩家账户、扫码创建玩家账户、修改资料和应用设置都可以使用，测试结束时一并丢弃。退出登录例外，同时在正式数据中生效。
+- 管理总览带有 `test_session`：`started_at` 和 `this_terminal`（正式终端自己在测试，暂时不处理管理端的操作）；没有测试时为 `null`。
+- 测试中的事件使用单独的编号：开始测试时，正式事件的下一个编号跳过 `100000`，因此测试中的事件总在这之前。移动端按编号判断哪些通知没有看过，不会把测试之后的正式通知当成看过的。
+
+现场终端在测试中使用另一份本机数据（`TestSync.kt`）：本机的偏好文件全部换成 `test_sync.<测试编号>.` 开头的一份，正式的队列、资料、设置和日志原样留着，结束时删除。每个请求带不带测试编号，由发出它的客户端在创建时决定；测试结束时还没有返回的请求不会写进正式数据。
+
+1.1.2 及以前的现场终端没有这些接口，只在上传时发送 `X-Queue-Sync-Mode: test`。服务端为它自动开始一次没有编号的测试，它的全部请求都落在副本上，改用 `takeover` 上传时结束。旧终端本机的改动不会丢弃，租约到期后再次上传会自动开始新的测试。
 
 ### 接管与待执行命令
 
@@ -575,7 +620,7 @@ Content-Type: application/json; charset=utf-8
 
 终端在上传前先整理本机资料库：丢弃 UUID 无效或昵称为空的资料，把昵称截断到 `18` 个字符；同一 UUID 或同一昵称（不区分大小写）只保留 `updated_at` 最新的一份；多份资料使用同一个 QQ 时，这些资料都按 `qq_number: null` 上传。终端不限制上传的资料数量，超过 `500` 份时快照被拒绝。
 
-服务端按 `QUEUE_PROFILE_SCOPE_ID`（默认 `default`）保存机厅资料库；测试同步的资料保存在独立的作用域中，见“权威终端与同步方式”。上传按资料 UUID 逐份合并，不是整体替换：快照中没有出现的资料不会被删除，空数组也不会清空服务器备份。每份资料按以下规则处理：
+服务端按 `QUEUE_PROFILE_SCOPE_ID`（默认 `default`）保存机厅资料库；测试同步使用数据库的副本，见“测试同步”。上传按资料 UUID 逐份合并，不是整体替换：快照中没有出现的资料不会被删除，空数组也不会清空服务器备份。每份资料按以下规则处理：
 
 - 已由管理端删除的 UUID：忽略，不会重新建立。
 - 服务端没有的 UUID：保存为新资料。
@@ -1058,7 +1103,7 @@ Vary: Origin
 
 `qq_number` 在每份登记上都存在，默认为 `null`。只有同一次上传中该登记的绑定指向一份 `qq_visibility` 为 `PUBLIC_WEBSITE` 的玩家资料时，服务端才写入对应的 QQ，供网站登记详情显示；`TEMPORARY` 登记和版本 5 之前的上传始终为 `null`。是否公开在上传时确定，保持到下一次上传；登记离开队列后，其 QQ 不再出现在公开快照中。
 
-`test_data` 由服务端在接受上传时按同步模式写入：请求带有 `X-Queue-Sync-Mode: test`，或同一终端没有带该请求头而当前快照已是测试数据。请求体中的同名字段不会被采用。为 `true` 时，网站和 QQ Bot 会提示当前数据是测试数据，该批次的日志、登记绑定和玩家资料与正式数据隔离保存。
+`test_data` 由服务端写入：读到的是测试同步的副本时为 `true`，见“测试同步”。请求体中的同名字段不会被采用。为 `true` 时，网页端和移动端写明“现场正在测试，操作不会保留”。1.1.2 及以前的服务端留下的测试快照也是 `true`，直到有终端上传正式数据；下文各接口所说的“当前快照是测试数据”指的是这种快照，测试同步期间不受这些限制。
 
 公开快照不是终端上传内容的原样转发。服务端在保存前移除三个私有字段，并按固定字段重建每一个对象；未知字段要么被丢弃，要么使整份上传被拒绝，不会进入响应。读取时只补写 `received_at`、`terminal` 中由服务端计算的字段、`venue` 和 `capabilities`，并去掉所有字符串中 `·` 两侧的空格，已保存的其余内容不会重新规范化。因此服务端升级后、终端下一次上传被接受之前，响应仍是旧版本服务端保存的形状，`schema_version` 可能还是旧值，后来新增的字段可能缺失。
 
@@ -1120,7 +1165,7 @@ Vary: Origin
 
 参数无效时返回 `400`：`source` 不在上述取值内、`limit` 不是 `1` 至 `100` 的整数、`before` 不是正整数，或 `queue_id` 不是 UUID。省略 `queue_id` 且终端从未上传过快照时返回 `404`。格式正确但没有事件的 `queue_id` 返回 `200` 和空的 `logs`。
 
-每个批次最多保留最新的 `2000` 条事件，更早的事件在该批次的快照上传时删除。过去批次的事件不会按时间清理，仍可以用原来的 `queue_id` 读取。测试同步批次的事件单独保存，只有该测试快照是当前快照时才能读取；测试快照与正式批次使用同一个 `queue_id` 时，这期间读不到正式批次的事件。
+每个批次最多保留最新的 `2000` 条事件，更早的事件在该批次的快照上传时删除。过去批次的事件不会按时间清理，仍可以用原来的 `queue_id` 读取。测试同步期间读到的是副本中的事件，测试结束后删除。
 
 管理端使用的 `GET /api/queue-management/logs` 是同一实现，但需要管理令牌。
 
@@ -1254,7 +1299,7 @@ Vary: Origin
 {"qq":"12345678"}
 ```
 
-服务端依次检查：已有快照（否则 `404`）、终端在线（`503`）、与服务端同步已开启（`503`）、不处于闭店收尾（`409`）、现场规则允许线上登记（`503`）。登记排队是否开放不在这一步检查，而是通过 `registration_open` 返回。随后在当前玩家资料范围内按 QQ 查找资料，测试同步期间查找的是隔离保存的测试资料。该 QQ 没有关联玩家资料时返回 `404` 和 `PROFILE_NOT_FOUND`；该 QQ 命中的资料只是另一份资料的旧别名，而后者尚未在现场终端保存这个 QQ 时，返回 `409` 和 `PROFILE_SYNC_PENDING`。
+服务端依次检查：已有快照（否则 `404`）、终端在线（`503`）、与服务端同步已开启（`503`）、不处于闭店收尾（`409`）、现场规则允许线上登记（`503`）。登记排队是否开放不在这一步检查，而是通过 `registration_open` 返回。随后在当前玩家资料范围内按 QQ 查找资料，测试同步期间查找的是副本中的资料。该 QQ 没有关联玩家资料时返回 `404` 和 `PROFILE_NOT_FOUND`；该 QQ 命中的资料只是另一份资料的旧别名，而后者尚未在现场终端保存这个 QQ 时，返回 `409` 和 `PROFILE_SYNC_PENDING`。
 
 成功时返回：
 
@@ -1875,7 +1920,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 移动端在玩家有有效登记期间，每隔几秒调用一次，用来更新通知栏的常驻通知和发出提醒。需要登录，未登录返回 `401` 和 `ACCOUNT_LOGIN_REQUIRED`。
 
-- `version`：当前队列批次和终端快照修订号，形如 `<queue_id>:<revision>`。请求带上上次收到的值作为 `since` 且两者相同时，返回 `changed: false`，不读取快照内容，响应只有 `version`、`changed`、`terminal_online`、`events` 和 `latest_event_cursor`。终端只发心跳、修订号未变时也是如此。
+- `version`：当前队列批次和终端快照修订号，形如 `<queue_id>:<revision>`。请求带上上次收到的值作为 `since` 且两者相同时，返回 `changed: false`，不读取快照内容，响应只有 `version`、`changed`、`terminal_online`、`test_data`、`events`、`notices` 和 `latest_event_cursor`。终端只发心跳、修订号未变时也是如此。
 - 不同或没有 `since` 时返回 `changed: true`，并带有与 `GET /api/player-account/queue` 相同的 `queue` 和 `registrations`。每份登记另有 `next_group`（见快照字段 `next_group`）。
 - `notices_supported`：只在 `changed: true` 时出现，等于快照的 `player_notices_supported`。为 `true` 时移动端按 `notices` 提醒，不看 `events`；为 `false`（1.1.0 及更早的终端）时按 `events` 提醒。
 - `notices`：`after_event` 之后通知本人的内容，按游标从小到大，范围到 `latest_event_cursor` 为止；`changed: false` 时同样返回。每条含 `cursor`、`notice_id`、`occurred_at`、`registration_id`、`kind`、`category`、`topic`、`title`、`text` 和 `quiet`，见“玩家通知”。
@@ -1944,7 +1989,7 @@ Authorization: Bearer <QUEUE_BOT_TOKEN>
 
 `POST` 和 `PATCH` 请求使用 `Content-Type: application/json`，请求体必须是 JSON 对象。错误响应为 `{"ok": false, "error": "<说明>"}`，只有请求排队操作的四种错误另带 `code`；Koishi 把 `error` 文本直接回复给玩家，不读取 `code`。时间字段都是毫秒时间戳。响应头和 `1 MiB` 的请求体限制与“公开接口”的“通用约定”相同。
 
-除上报 Bot QQ 与版本、查询命令外，各接口都以服务端保存的当前队列快照为准：终端从未上传过快照时返回 `404`，说明为 `排队终端暂未同步`。当前快照是测试数据时，登记绑定、通知事件和玩家资料读取的都是隔离保存的测试数据，查询玩家和查询通知事件的响应带有 `test_data: true`，见“权威终端与同步方式”。本节接口不返回机厅名称和机厅 ID，Koishi 从公开的 `GET /api/queue-status` 读取机厅名称。
+除上报 Bot QQ 与版本、查询命令外，各接口都以服务端保存的当前队列快照为准：终端从未上传过快照时返回 `404`，说明为 `排队终端暂未同步`。测试同步期间仍然使用正式数据，见“测试同步”。本节接口不返回机厅名称和机厅 ID，Koishi 从公开的 `GET /api/queue-status` 读取机厅名称。
 
 现场终端的“QQ Bot 联动”开关随快照上传为顶层字段 `onebot_sync_enabled`，缺省视为开启。当前快照中该字段为 `false` 时，除 `POST /api/queue-bot/identity` 外，所有 `/api/queue-bot/` 接口返回 `503`，说明为 `QQ Bot 联动已关闭`。服务端只按已保存的快照判断：通过管理端修改这个开关时，要等终端应用并上传新的快照后才生效。
 
@@ -2162,7 +2207,7 @@ Koishi 在连接 OneBot 后上报实际登录 QQ，并定期刷新：每 `30` �
 - `next_cursor`：本页最后一条被扫描事件的游标，没有事件时等于请求中的 `after`，不会是 `null`。
 - `latest_cursor`：`after` 之后已保存的最新事件的游标，没有时等于 `after`。
 - `has_more`：本页达到 `limit` 且之后还有事件。为 `true` 时把 `next_cursor` 作为下一次请求的 `after` 继续读取。
-- `notification_scope_id`：事件所属的数据范围。正式数据等于 `queue_id`，测试数据为 `test:<终端 X-Device-ID>:<queue_id>`。Koishi 按这个值分别保存游标和投递记录，测试数据与正式数据使用同一个 `queue_id` 时不会互相补发历史消息；旧版本服务端没有这个字段时，Koishi 改用 `queue_id`。
+- `notification_scope_id`：事件所属的数据范围。正式数据等于 `queue_id`；1.1.2 及以前的服务端保存的测试数据为 `test:<终端 X-Device-ID>:<queue_id>`。Koishi 按这个值分别保存游标和投递记录，测试数据与正式数据使用同一个 `queue_id` 时不会互相补发历史消息；旧版本服务端没有这个字段时，Koishi 改用 `queue_id`。
 - `capabilities`：三个值固定为示例中的内容。
 
 `affected_players` 是事件第一次保存时固定下来的收件人。服务器对事件涉及的每份带有登记绑定的登记，按对应玩家资料当时的通知设置过滤后建立收件关系，QQ 取终端当时随登记绑定上传的值；之后资料设置或 QQ 发生变化，已有的收件关系不会改写。`QUEUE_RESET` 事件的收件人是上一个队列批次最后一份快照中仍然存在的登记的绑定，即被新队列清除的那些登记；此前已经离开那个队列的玩家不在其中。上一个批次与新批次一个是测试数据、一个不是时，没有收件人。QQ Bot 第一次进入一个队列批次时把此前的事件当作历史、不发送，但 `QUEUE_RESET` 是这个批次自己的第一条事件，照常发送。没有收件人的事件同样返回，`affected_players` 为空数组。每条事件的 `affected_players` 会包含当时固定的全部 QQ 收件人，因此该响应属于私有数据，不能转发到群聊或公开日志。
@@ -2522,7 +2567,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 写接口回传的值与响应字段的对应关系：`expected_queue_id` 取 `queue.queue_id`，`expected_queue_revision` 取 `queue.revision`，`expected_machine_configuration_revision` 取 `queue.machine_configuration_revision`，`expected_policy_revision` 和 `expected_management_policy_revision` 取 `queue.terminal_policy.revision`，`expected_settings_revision` 取 `queue.terminal_settings.revision`，`expected_registration_open` 取 `queue.registration_open`，机台稳定身份取机台的 `stable_id`，资料版本取资料的 `profile_revision` 和 `updated_at`。
 
-服务端还没有队列快照时返回 `404` `排队终端暂未同步。`。终端离线不是错误，响应照常返回，`terminal.online` 为 `false`。这个接口对快照的协议版本没有要求：没有声明管理能力的旧版本终端同样可以读取，只是 `terminal_policy.supported` 和 `terminal_settings.supported` 为 `false`。当前快照是测试同步数据时，玩家资料和登记的联系信息取自隔离保存的测试数据。
+服务端还没有队列快照时返回 `404` `排队终端暂未同步。`。终端离线不是错误，响应照常返回，`terminal.online` 为 `false`。这个接口对快照的协议版本没有要求：没有声明管理能力的旧版本终端同样可以读取，只是 `terminal_policy.supported` 和 `terminal_settings.supported` 为 `false`。测试同步期间仍然返回正式数据，并带有 `test_session`，见“测试同步”。
 
 管理端每 `30` 秒读取一次管理总览，并在每次命令请求成功返回后再读取一次；请求失败时和重置玩家账户密码之后不会额外读取。
 
@@ -3159,7 +3204,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 
 资料删除不通过这个接口传播：响应不含已删除资料的列表，删除只以 `DELETE_PLAYER_PROFILE` 命令到达当时的权威终端。仍保留这份资料的终端会继续上传它，服务端每次都忽略。
 
-这个接口不把 `X-Device-ID` 与当前快照所属的终端比较，资料作用域取自服务端当前保存的快照，而不是请求方。当前快照是测试数据时，任何通过鉴权的终端读到的都是该测试终端的隔离资料库。
+这个接口不把 `X-Device-ID` 与当前快照所属的终端比较，资料作用域取自服务端当前保存的快照，而不是请求方。测试同步期间，测试终端读到的是副本中的资料库，其他终端读到正式的资料库。
 
 ### 拉取命令
 
@@ -3448,7 +3493,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 }
 ```
 
-- `status` 为 `OPEN`、`SUBMITTED` 或 `INVALIDATED`。提交被接受后变为 `SUBMITTED`，同时写入 `command_id`。终端上传的快照关闭了与服务端同步时，该终端仍为 `OPEN` 的会话变为 `INVALIDATED`；上传的快照使服务端在测试数据与正式数据之间切换时，切换前的快照对应的终端仍为 `OPEN` 的会话变为 `INVALIDATED`。
+- `status` 为 `OPEN`、`SUBMITTED` 或 `INVALIDATED`。提交被接受后变为 `SUBMITTED`，同时写入 `command_id`。终端上传的快照关闭了与服务端同步时，该终端仍为 `OPEN` 的会话变为 `INVALIDATED`；测试同步开始时，副本中仍为 `OPEN` 的会话变为 `INVALIDATED`，正式数据中的不变。
 - `registration_url` 是 `QUEUE_PUBLIC_SITE_URL` 加上 `mobile_registration` 查询参数。`QUEUE_PUBLIC_SITE_URL` 为空时使用 `<QUEUE_CORS_ORIGIN>/queue-status`；两者都为空时返回 `503`。
 - 有效期为 `QUEUE_MOBILE_SESSION_TTL_SECONDS`，默认 `600` 秒，最短 `60` 秒。会话在提交或过期 `QUEUE_MOBILE_SESSION_RETENTION_SECONDS`（默认 `86400` 秒）之后删除。
 - 终端只读取 `session_id`、`registration_url` 和 `expires_at`。响应不含机台配置，机台配置由登记页面读取会话时取得。
