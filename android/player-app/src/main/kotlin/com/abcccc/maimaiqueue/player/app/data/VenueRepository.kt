@@ -102,12 +102,15 @@ class VenueRepository(
                 val read = withContext(Dispatchers.Default) { QueueSnapshot.read(raw, clock()) }
                 waits = newRegistrationWaits(raw)
                 terminal = terminalName(raw)
-                runCatching { cacheFile.writeText(raw.toString()) }
+                // A test's queue is not what a later start should begin with.
+                if (!read.fields.testData) runCatching { cacheFile.writeText(raw.toString()) }
                 read
             } catch (_: Exception) {
                 null
             }
             var account = mutableState.value.account
+            // A profile changed in a test is another one after it, and the other way round.
+            if (queue != null && queue.fields.testData != (mutableState.value.snapshot?.fields?.testData ?: false)) account = null
             var accountQueue = mutableState.value.accountQueue
             var expired = false
             if (signedIn()) {

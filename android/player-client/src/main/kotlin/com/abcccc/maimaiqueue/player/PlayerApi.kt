@@ -144,7 +144,9 @@ data class AccountStatus(
     /** What the terminal tells this player; empty from servers up to 1.1.0. */
     val notices: List<AccountNotice> = emptyList(),
     /** The terminal tells its players itself; null in the short answer, where nothing changed. */
-    val noticesSupported: Boolean? = null
+    val noticesSupported: Boolean? = null,
+    /** Of a test sync of the terminal; never from servers up to 1.1.2. */
+    val testData: Boolean = false
 ) {
     companion object {
         fun fromJson(source: JSONObject): AccountStatus = AccountStatus(
@@ -156,7 +158,8 @@ data class AccountStatus(
             events = source.array("events")?.objects().orEmpty().map(AccountEvent::fromJson),
             latestEventCursor = source.long("latest_event_cursor") ?: 0L,
             notices = source.array("notices")?.objects().orEmpty().map(AccountNotice::fromJson),
-            noticesSupported = if (source.flag("changed")) source.flag("notices_supported") else null
+            noticesSupported = if (source.flag("changed")) source.flag("notices_supported") else null,
+            testData = source.flag("test_data")
         )
     }
 }

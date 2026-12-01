@@ -57,6 +57,7 @@ import com.abcccc.maimaiqueue.SuccessText
 import com.abcccc.maimaiqueue.SystemBlue
 import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.Text
+import com.abcccc.maimaiqueue.player.TestNotice
 
 // The bottom sheets of the phone (design 1.3): a handle, the 22 title (with the operation's icon
 // where it has one), the 14 text, a notice, the content, the buttons, and 取消 or 关闭 at the bottom.
@@ -122,6 +123,12 @@ fun SheetText(text: String, centred: Boolean = false, emphasized: String = "") {
         textAlign = if (centred) TextAlign.Center else null,
         modifier = Modifier.padding(top = 6.dp).fillMaxWidth()
     )
+}
+
+/** In a sheet that offers operations, while a test is shown. */
+@Composable
+fun TestSheetNotice() {
+    if (LocalTesting.current) SheetNotice(TestNotice.LINE)
 }
 
 /** A notice in a sheet: orange for a state, red for what cannot be undone (design 1.3). */

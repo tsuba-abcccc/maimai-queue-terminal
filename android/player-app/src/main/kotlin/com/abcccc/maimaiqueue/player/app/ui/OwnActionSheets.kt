@@ -268,6 +268,10 @@ fun OwnActionSheets(actions: OwnActions, view: QueueView, onLog: () -> Unit) {
     val waiting = sheet is OwnSheet.Waiting
     AppSheet(onDismiss = close, dismissible = !waiting) {
         when (sheet) {
+            OwnSheet.Log, is OwnSheet.Explain, is OwnSheet.Waiting, is OwnSheet.Failed -> Unit
+            else -> TestSheetNotice()
+        }
+        when (sheet) {
             OwnSheet.Menu -> MenuContent(actions, view, onLog, close)
             OwnSheet.Preference -> PreferenceContent(actions, view, registration, close)
             is OwnSheet.Transfer -> TransferContent(actions, view, registration, sheet.targetId, close)

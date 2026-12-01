@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +71,7 @@ import com.abcccc.maimaiqueue.TertiaryText
 import com.abcccc.maimaiqueue.Text
 import com.abcccc.maimaiqueue.WarningBackground
 import com.abcccc.maimaiqueue.WarningText
+import com.abcccc.maimaiqueue.player.TestNotice
 
 // The kinds of page of the player app (design 1.2) with the measurements of the approved mockup
 // (player-app-mockup-2.html): 16 at the sides, a tab page's 30 title, a full page's 26 title with
@@ -187,6 +189,10 @@ fun FullPage(
                     modifier = Modifier.padding(top = 6.dp).fillMaxWidth(),
                     textAlign = if (titleCentred) androidx.compose.ui.text.style.TextAlign.Center else null
                 )
+            }
+            // A page with a button at the bottom changes something.
+            if (bottom != null && title.isNotEmpty() && LocalTesting.current) {
+                NoticeBox(null, TestNotice.LINE, NoticeTone.WARNING)
             }
             content()
         }
@@ -385,6 +391,15 @@ fun PageNote(text: String, color: Color = SecondaryText, centred: Boolean = fals
 
 /** ONLINE: the teal of 待签到 (J4); ABSENCE: the orange of 暂缓 and 为他人创建线上登记 (J4-a). */
 enum class NoticeTone { WARNING, DANGER, INFO, ONLINE, ABSENCE }
+
+/** Whether the app shows a test sync of the terminal ([TestNotice]). */
+val LocalTesting = compositionLocalOf { false }
+
+/** On the tabs, while a test is shown. */
+@Composable
+fun TestNoticeBox() {
+    if (LocalTesting.current) NoticeBox(TestNotice.TITLE, TestNotice.TEXT, NoticeTone.WARNING)
+}
 
 /** A notice box (.notice): a bold first line and the explanation. */
 @Composable

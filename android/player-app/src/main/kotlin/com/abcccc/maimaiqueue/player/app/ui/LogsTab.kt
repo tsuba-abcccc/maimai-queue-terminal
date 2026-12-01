@@ -121,6 +121,7 @@ fun logTimeText(millis: Long?, zone: ZoneId = ZoneId.systemDefault()): String {
 @Composable
 fun LogsTab(state: LogsState, machines: List<QueueMachine>, ownRegistrationIds: Set<String>, onRetry: () -> Unit, onMore: () -> Unit) {
     TabPageHeader("操作日志")
+    TestNoticeBox()
     Text(
         "仅显示与公开排队状态有关的变动，不包含联系方式或玩家资料。",
         color = SecondaryText,

@@ -60,6 +60,7 @@ import com.abcccc.maimaiqueue.player.app.ui.OnlineJoinCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.OnlineJoinScreen
 import com.abcccc.maimaiqueue.player.app.ui.BackgroundRunningSheet
 import com.abcccc.maimaiqueue.player.app.ui.JoinChooserSheet
+import com.abcccc.maimaiqueue.player.app.ui.LocalTesting
 import com.abcccc.maimaiqueue.player.app.ui.ScanJoinCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.ScanJoinScreen
 import com.abcccc.maimaiqueue.player.app.ui.ScanSheetCallbacks
@@ -96,6 +97,9 @@ import com.abcccc.maimaiqueue.player.app.ui.VenueAddressScreen
 import com.abcccc.maimaiqueue.player.app.ui.WelcomeScreen
 import com.abcccc.maimaiqueue.ui.theme.MaimaiQueueTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -157,7 +161,14 @@ class MainActivity : ComponentActivity() {
                             state.openFromNotification(tap.action, tap.scan)
                         }
                     }
-                    PlayerApp(state)
+                    val testing by remember(state.repository) {
+                        (state.repository?.state ?: MutableStateFlow(VenueScreenData()))
+                            .map { it.snapshot?.fields?.testData == true }
+                            .distinctUntilChanged()
+                    }.collectAsState(false)
+                    CompositionLocalProvider(LocalTesting provides testing) {
+                        PlayerApp(state)
+                    }
                 }
             }
         }

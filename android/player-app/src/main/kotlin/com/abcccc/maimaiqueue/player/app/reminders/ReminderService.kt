@@ -2,6 +2,7 @@ package com.abcccc.maimaiqueue.player.app.reminders
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -20,7 +21,9 @@ import com.abcccc.maimaiqueue.player.RegistrationPlace
 import com.abcccc.maimaiqueue.player.ReminderButton
 import com.abcccc.maimaiqueue.player.QueueActionMode
 import com.abcccc.maimaiqueue.player.Reminder
+import com.abcccc.maimaiqueue.player.ReminderSession
 import com.abcccc.maimaiqueue.player.Reminders
+import com.abcccc.maimaiqueue.player.TestNotice
 import com.abcccc.maimaiqueue.player.app.R
 import com.abcccc.maimaiqueue.player.app.appGraph
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +48,9 @@ import kotlinx.coroutines.launch
 class ReminderService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
+
+    /** A test of the terminal is shown ([TestNotice]). */
+    private var testing = false
 
     /** What the ongoing notification says, until the next reading. */
     private var lastOngoing = OngoingNotification("maimai Q", "")
@@ -73,6 +79,8 @@ class ReminderService : Service() {
         var profile: PlayerProfile? = null
         var profileReadAt = 0L
         var since: String? = null
+        var session: ReminderSession? = null
+        var sessionOrigin: String? = null
         while (scope.isActive) {
             val venue = graph.preferences.currentVenue()
             if (venue == null || graph.tokens.read(venue.origin) == null || !graph.preferences.remindersEnabled) {
@@ -88,9 +96,22 @@ class ReminderService : Service() {
                     profile = account.profile
                     profileReadAt = now
                 }
-                val memory = graph.preferences.reminderMemory(venue.origin)
-                val status = api.readStatus(since, memory.lastEventCursor)
+                if (session == null || sessionOrigin != venue.origin) {
+                    sessionOrigin = venue.origin
+                    session = ReminderSession(
+                        official = { graph.preferences.reminderMemory(venue.origin) },
+                        saveOfficial = { graph.preferences.saveReminderMemory(venue.origin, it) }
+                    )
+                }
+                val status = api.readStatus(since, session.memory.lastEventCursor)
                 since = status.version
+                // The player's settings may have been changed in the test: read again with the next.
+                if (session.reading(status.testData)) profileReadAt = 0L
+                testing = session.testing
+                // What a test said no longer holds once it is over, also one that ended while the
+                // reminders did not run.
+                if (!testing) cancelTestReminders()
+                val memory = session.memory
                 terminalOnline = status.terminalOnline
                 status.registrations?.let { registrations = it }
                 val decision = Reminders.decide(
@@ -103,16 +124,20 @@ class ReminderService : Service() {
                     notices = status.notices,
                     noticesSupported = status.noticesSupported
                 )
-                graph.preferences.saveReminderMemory(venue.origin, decision.memory)
-                decision.cancelled.forEach { tag -> NotificationManagerCompat.from(this).cancel(tag, REMINDER_ID) }
+                session.decided(decision.memory, registrations)
+                decision.cancelled.forEach { tag -> NotificationManagerCompat.from(this).cancel(tag, reminderId()) }
                 decision.reminders.forEach(::post)
                 val shown = registrations.firstOrNull()
-                if (shown == null) {
+                if (session.over(registrations)) {
                     stopReminding(removeNotification = true)
                     return
                 }
                 startInForeground(
-                    Reminders.ongoing(shown, terminalOnline, System.currentTimeMillis())
+                    if (shown == null) {
+                        OngoingNotification(TestNotice.NOTIFICATION, TestNotice.REGISTRATION_HIDDEN)
+                    } else {
+                        Reminders.ongoing(shown, terminalOnline, System.currentTimeMillis())
+                    }
                 )
                 if (registrations.any { it.nextGroup || it.position == RegistrationPlace.PLAYING }) wait = CLOSE_INTERVAL_MS
             } catch (error: PlayerApiException) {
@@ -139,6 +164,7 @@ class ReminderService : Service() {
             .setContentText(ongoing.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(ongoing.text))
             .setOngoing(true)
+            .setSubText(TestNotice.NOTIFICATION.takeIf { testing })
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(NotificationTaps.queue(this))
@@ -170,6 +196,7 @@ class ReminderService : Service() {
             .setContentTitle(reminder.title)
             .setContentText(reminder.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(reminder.text))
+            .setSubText(TestNotice.NOTIFICATION.takeIf { testing })
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
@@ -190,10 +217,18 @@ class ReminderService : Service() {
             .build()
         try {
             // A later one of the same tag takes the place of the earlier one.
-            NotificationManagerCompat.from(this).notify(reminder.tag, REMINDER_ID, notification)
+            NotificationManagerCompat.from(this).notify(reminder.tag, reminderId(), notification)
         } catch (_: SecurityException) {
             // The permission was withdrawn meanwhile.
         }
+    }
+
+    private fun reminderId(): Int = if (testing) TEST_REMINDER_ID else REMINDER_ID
+
+    private fun cancelTestReminders() {
+        val notifications = getSystemService(NotificationManager::class.java)
+        notifications.activeNotifications.filter { it.id == TEST_REMINDER_ID }
+            .forEach { notifications.cancel(it.tag, it.id) }
     }
 
     private fun stopReminding(removeNotification: Boolean) {
@@ -204,6 +239,7 @@ class ReminderService : Service() {
     companion object {
         private const val ONGOING_ID = 1
         private const val REMINDER_ID = 2
+        private const val TEST_REMINDER_ID = 3
         private const val PROGRESS_MAX = 1000
         private const val NORMAL_INTERVAL_MS = 15_000L
         private const val CLOSE_INTERVAL_MS = 5_000L

@@ -207,6 +207,15 @@ import {
   toNonNegativeInteger,
   uncertainEstimateNote
 } from './queueSnapshot.js'
+import {
+  TEST_BEGUN_JOIN_TEXT,
+  TEST_BEGUN_TITLE,
+  TEST_ENDED_JOIN_TEXT,
+  TEST_ENDED_TITLE,
+  TEST_NOTICE_LINE,
+  TEST_NOTICE_TEXT,
+  TEST_NOTICE_TITLE
+} from './testNotice.js'
 // The confirmations reached from the cards under 延后游玩; their 返回 goes back to the cards.
 const POSTPONE_CONFIRMATION_MODES = ['defer', 'skip_one_turn', 'temporary_leave']
 
@@ -272,6 +281,8 @@ const terminal = ref(null)
 const venue = ref(null)
 const capabilities = ref({})
 const testData = ref(false)
+// The queue of the test that is or was shown.
+const testQueueId = ref(null)
 const capturedAt = ref(null)
 const queueId = ref(null)
 const machineConfigurationRevision = ref(1)
@@ -791,10 +802,14 @@ const onlineJoinPostApplyEvent = computed(() => {
     onlineJoinQueueId.value && queueId.value &&
     onlineJoinQueueId.value !== queueId.value
   ) {
+    // Made in a test that is over, or hidden by one that began.
+    const joinedInTest = onlineJoinQueueId.value === testQueueId.value
     return {
       type: 'QUEUE_RESET',
-      title: '现场已经开始新的队列',
-      detail: '现场已经开始新的队列，这份线上登记不再有效。',
+      title: joinedInTest ? TEST_ENDED_TITLE : testData.value ? TEST_BEGUN_TITLE : '现场已经开始新的队列',
+      detail: joinedInTest
+        ? TEST_ENDED_JOIN_TEXT
+        : testData.value ? TEST_BEGUN_JOIN_TEXT : '现场已经开始新的队列，这份线上登记不再有效。',
       registrationIds: [registrationId]
     }
   }
@@ -1001,8 +1016,17 @@ function applyServerData(data) {
   terminal.value = fields.terminal
   venue.value = fields.venue
   capabilities.value = fields.capabilities
+  const testEnded = testData.value && !fields.testData
   testData.value = fields.testData
+  if (fields.testData) testQueueId.value = nextQueueId
   queueId.value = nextQueueId
+  if (testEnded) {
+    // Back to the mark of before the test.
+    markedSelf.value = null
+    markedSelfLogs.value = []
+    pendingSelfRegistration.value = null
+    restoreMarkedSelf()
+  }
   capturedAt.value = fields.capturedAt
   hasSnapshot.value = true
   loadError.value = false
@@ -1452,6 +1476,8 @@ function saveMarkedSelf(identity) {
 function persistMarkedSelf(identity) {
   const normalizedIdentity = normalizeMarkedSelfIdentity(identity)
   markedSelf.value = normalizedIdentity
+  // A mark of a test sync is gone with it; the one kept in the browser is the venue's.
+  if (testData.value) return
   try {
     window.localStorage.setItem(SELF_STORAGE_KEY, JSON.stringify(normalizedIdentity))
     selfStorageAvailable.value = true
@@ -1594,6 +1620,7 @@ function clearMarkedSelf() {
   markedSelf.value = null
   markedSelfLogs.value = []
   pendingSelfRegistration.value = null
+  if (testData.value) return
   try {
     window.localStorage.removeItem(SELF_STORAGE_KEY)
   } catch {
@@ -3277,7 +3304,10 @@ onBeforeUnmount(() => {
 
     <section v-if="hasSnapshot && testData" class="queue-test-notice" aria-live="polite">
       <TriangleAlert :size="17" aria-hidden="true" />
-      <strong>当前数据是测试数据。</strong>
+      <div>
+        <strong>{{ TEST_NOTICE_TITLE }}</strong>
+        <span>{{ TEST_NOTICE_TEXT }}</span>
+      </div>
     </section>
 
     <section v-if="hasSnapshot && snapshotStale" class="queue-stale-notice" aria-live="polite">
@@ -3593,6 +3623,7 @@ onBeforeUnmount(() => {
         :binding-token="playerAccountBindingToken"
         :focus-registration-id="playerAccountFocusRegistrationId"
         :capabilities="capabilities"
+        :testing="testData"
         :solo-pass-states="soloPassStates"
         :queue-page-places="queuePagePlaces"
         :waiting-position-counts="waitingPositionCounts"
@@ -3685,6 +3716,7 @@ onBeforeUnmount(() => {
                 <X :size="20" aria-hidden="true" />
               </button>
             </header>
+            <p v-if="testData" class="queue-test-line">{{ TEST_NOTICE_LINE }}</p>
 
             <section v-if="onlineJoinStep === 'SELF_LOADING'" class="queue-online-result" aria-live="polite">
               <span class="queue-online-result-icon">
@@ -3991,6 +4023,7 @@ onBeforeUnmount(() => {
                 <X :size="20" aria-hidden="true" />
               </button>
             </header>
+            <p v-if="testData && selectedDetail.kind === 'registration'" class="queue-test-line">{{ TEST_NOTICE_LINE }}</p>
 
             <template v-if="selectedDetail.kind === 'pairedPreview' && selectedPairedPreview">
               <div v-if="selectedPairedPreview.homePosition && selectedPairedPreview.destinationPosition" class="queue-preview-places">
@@ -4584,9 +4617,12 @@ button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transpar
 .queue-version-button:active, .queue-refresh:active:not(:disabled) { transform: scale(.95); }
 .queue-refresh:focus-visible, button:focus-visible, [role='button']:focus-visible { outline: 2px solid var(--queue-blue); outline-offset: 2px; }
 .spinning { animation: queue-spin .8s linear infinite; }
-.queue-test-notice { display: flex; margin: 0 0 16px; padding: 10px 12px; align-items: center; gap: 8px; border-left: 3px solid #ff9500; color: var(--queue-orange); background: color-mix(in srgb, var(--queue-soft-orange) 68%, var(--queue-card)); }
-.queue-test-notice svg { display: block; flex: 0 0 auto; }
-.queue-test-notice strong { font-size: 11px; font-weight: 620; line-height: 1.45; }
+.queue-test-notice { display: flex; margin: 0 0 16px; padding: 11px 12px; align-items: flex-start; gap: 9px; border-left: 3px solid #ff9500; color: var(--queue-orange); background: color-mix(in srgb, var(--queue-soft-orange) 68%, var(--queue-card)); }
+.queue-test-notice svg { display: block; flex: 0 0 auto; margin-top: 1px; }
+.queue-test-notice div, .queue-test-notice strong, .queue-test-notice span { display: block; }
+.queue-test-notice strong { font-size: 12px; font-weight: 650; line-height: 1.4; }
+.queue-test-notice span { margin-top: 2px; color: var(--queue-secondary); font-size: 11px; line-height: 1.55; }
+.queue-test-line { margin: 12px 0 14px; padding: 9px 12px; border-radius: 10px; color: var(--queue-orange); background: color-mix(in srgb, var(--queue-soft-orange) 68%, var(--queue-card)); font-size: 12px; line-height: 1.5; }
 .queue-stale-notice { display: flex; margin: 0 0 16px; padding: 11px 12px; align-items: flex-start; gap: 9px; border-left: 3px solid #ff9500; color: var(--queue-orange); background: color-mix(in srgb, var(--queue-soft-orange) 62%, var(--queue-card)); }
 .queue-stale-notice svg { display: block; flex: 0 0 auto; margin-top: 1px; }
 .queue-stale-notice div, .queue-stale-notice strong, .queue-stale-notice span { display: block; }

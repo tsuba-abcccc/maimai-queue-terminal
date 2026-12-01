@@ -985,6 +985,8 @@ def open_database():
 TEST_SESSION_HEADER = "X-Queue-Test-Session"
 TEST_SESSION_ENDED_DETAIL = "测试同步已经结束，这次操作没有执行，请重新提交。"
 TEST_DATABASE_PREFIX = "test-sync-"
+# More than any test brings about.
+TEST_EVENT_IDS = 100_000
 REQUEST_TEST_SESSION = "maimai_q.test_session"
 
 
@@ -1088,6 +1090,7 @@ def start_test_session(device_id: str, *, named: bool) -> sqlite3.Row | None:
         except Exception:
             remove_test_database(database_path, session_id)
             raise
+        leave_event_ids_to_test(connection)
         connection.execute(
             """
             INSERT INTO test_session
@@ -1114,6 +1117,24 @@ def start_test_session(device_id: str, *, named: bool) -> sqlite3.Row | None:
     if replaced is not None:
         discard_test_data(replaced)
     return session
+
+
+def leave_event_ids_to_test(connection: sqlite3.Connection) -> None:
+    """
+    The ids after the copy belong to the test. An app that followed the test asks for what came
+    after the last id it saw; the venue's events from here on must come after all of those.
+    """
+    connection.execute(
+        """
+        INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'queue_event', 0
+        WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'queue_event')
+        """
+    )
+    connection.execute(
+        "UPDATE sqlite_sequence SET seq = seq + ? WHERE name = 'queue_event'",
+        (TEST_EVENT_IDS,),
+    )
 
 
 def copy_database_for_test(database_path: str, path: str) -> None:
@@ -5157,6 +5178,7 @@ def read_current_player_account_status():
                     "version": "",
                     "changed": since != "",
                     "terminal_online": False,
+                    "test_data": request_test_session() is not None,
                     "queue": None,
                     "registrations": [],
                     "events": events,
@@ -5174,6 +5196,7 @@ def read_current_player_account_status():
                     "version": version,
                     "changed": False,
                     "terminal_online": terminal_online,
+                    "test_data": request_test_session() is not None,
                     "events": events,
                     "notices": notices,
                     "latest_event_cursor": latest_cursor,
@@ -5197,6 +5220,8 @@ def read_current_player_account_status():
             "version": f"{full_row['queue_id']}:{full_row['revision']}",
             "changed": True,
             "terminal_online": player_terminal_online(full_row, now),
+            # A test sync is shown: what the app does is not kept, and its reminders end with it.
+            "test_data": request_test_session() is not None,
             "queue": serialize_account_queue_context(full_row, snapshot, now),
             "registrations": serialize_account_registrations(snapshot, contexts),
             # Whether the terminal says what each player is told; the app then goes by the
@@ -10336,10 +10361,20 @@ def read_management_overview():
     )
     terminal_last_seen_at = snapshot_row["received_at"]
     terminal_online = snapshot_is_online(snapshot_row)
+    testing = active_test_session()
     return jsonify(
         {
             "ok": True,
             "venue": serialize_venue(venue),
+            # The management app shows the venue's own data also while a test is shown to the players.
+            "test_session": (
+                {
+                    "started_at": testing["started_at"] * 1000,
+                    "this_terminal": testing["device_id"] == snapshot_row["device_id"],
+                }
+                if testing is not None
+                else None
+            ),
             "terminal": {
                 "id": snapshot_row["device_id"],
                 "name": terminal_name,

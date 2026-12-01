@@ -717,6 +717,15 @@ private fun ManagementTopBar(
                     color = TertiaryText,
                     style = MaterialTheme.typography.labelSmall
                 )
+                it.testSession?.let { testSession ->
+                    Text(
+                        text = testSession.notice,
+                        modifier = Modifier.fillMaxWidth().background(WarningBackground)
+                            .padding(horizontal = 18.dp, vertical = 9.dp),
+                        color = WarningText,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
     }

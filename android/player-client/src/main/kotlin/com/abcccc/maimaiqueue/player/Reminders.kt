@@ -90,6 +90,44 @@ data class ReminderMemory(
     }
 }
 
+/**
+ * Whose memory a reading belongs to. A test sync of the terminal has one of its own, gone with it:
+ * its registrations and notices are not the venue's, and what was remembered of those goes on where
+ * it stood ([TestNotice]).
+ */
+class ReminderSession(private val official: () -> ReminderMemory, private val saveOfficial: (ReminderMemory) -> Unit) {
+    var testing = false
+        private set
+    private var ofTest = ReminderMemory()
+
+    /** The player has a registration in the venue's queue, as last read. */
+    private var registered = false
+
+    val memory: ReminderMemory
+        get() = if (testing) ofTest else official()
+
+    /** Told before [memory] decides on a reading; true where a test began or ended with it. */
+    fun reading(testData: Boolean): Boolean {
+        if (testData == testing) return false
+        testing = testData
+        ofTest = ReminderMemory()
+        return true
+    }
+
+    fun decided(memory: ReminderMemory, registrations: List<AccountRegistration>) {
+        if (testing) {
+            ofTest = memory
+        } else {
+            saveOfficial(memory)
+            registered = registrations.isNotEmpty()
+        }
+    }
+
+    /** Nothing is left to remind of; a registration that a test only hides is waited for. */
+    fun over(registrations: List<AccountRegistration>): Boolean =
+        registrations.isEmpty() && !(testing && registered)
+}
+
 /** The ongoing notification while a registration is in the queue. */
 data class OngoingNotification(
     val title: String,

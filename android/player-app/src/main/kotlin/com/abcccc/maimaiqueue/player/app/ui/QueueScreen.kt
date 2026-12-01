@@ -159,6 +159,7 @@ fun QueueStatusTab(
         modifier = Modifier.padding(top = 1.dp)
     )
     if (banner != null) ResultBannerView(banner, onCloseBanner)
+    TestNoticeBox()
     val availability = state?.let(QueueSnapshot::availability)
     if (availability != null && (availability.tone == "offline" || view.data.loadError)) {
         NoticeBox(availability.label, "连接中断，当前显示上次同步结果", NoticeTone.WARNING)

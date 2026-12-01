@@ -155,8 +155,19 @@ internal data class ManagementOverview(
     val terminalSettings: ManagementTerminalSettings,
     val machines: List<ManagementMachine>,
     val profiles: List<ManagementProfile>,
-    val capabilities: ManagementCapabilities
+    val capabilities: ManagementCapabilities,
+    /** A test sync is shown to the players; what is shown here is the venue's own data. */
+    val testSession: ManagementTestSession? = null
 )
+
+internal data class ManagementTestSession(
+    /** The venue's terminal tests, so it does not work on the venue's queue meanwhile. */
+    val thisTerminal: Boolean
+) {
+    val notice: String
+        get() = "测试同步中。这里显示正式数据，网页端和移动端正在显示测试数据。" +
+            if (thisTerminal) "现场终端正在测试，测试结束后才能处理这里的操作。" else ""
+}
 
 internal data class ManagementCommandResult(
     val commandId: String,
@@ -822,6 +833,9 @@ internal fun parseOverview(response: String): ManagementOverview {
         ?.toBusinessHoursSettingsOrNull()
         ?: BusinessHoursSettings()
     return ManagementOverview(
+        testSession = source.optJSONObject("test_session")?.let {
+            ManagementTestSession(thisTerminal = it.optBoolean("this_terminal", false))
+        },
         // venue.name is null until it is filled in; optString would turn that into "null".
         venueName = venue.optionalString("name") ?: "未命名机厅",
         venueCode = venue.optionalString("code"),

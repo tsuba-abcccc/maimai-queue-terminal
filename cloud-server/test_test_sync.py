@@ -54,8 +54,8 @@ class TestSyncTest(unittest.TestCase):
 
     # --- helpers --------------------------------------------------------------------------------
 
-    def rows(self, path=None, *, but=("test_session",)):
-        """Everything in a database, table by table."""
+    def rows(self, path=None, *, but=("test_session", "sqlite_sequence")):
+        """Everything in a database, table by table; the ids a test is left are not the venue's data."""
         connection = sqlite3.connect(path or self.database_path)
         try:
             tables = [
@@ -185,6 +185,10 @@ class TestSyncTest(unittest.TestCase):
         ).get_json()
         self.assertIn(self.official["queue_id"], json.dumps(overview))
         self.assertNotIn(self.its_snapshot()["queue_id"], json.dumps(overview))
+        self.assertFalse(overview["test_session"]["this_terminal"])
+        self.assertAlmostEqual(
+            time.time() * 1000, overview["test_session"]["started_at"], delta=5_000
+        )
         players = self.client.get("/api/queue-bot/players", headers=self.bot_headers).get_json()
         self.assertEqual(self.official["queue_id"], players["queue_id"])
         self.assertFalse(players["test_data"])
@@ -448,6 +452,69 @@ class TestSyncTest(unittest.TestCase):
             "/api/player-account/login", json={"qq": "12345678", "password": "first-password"}
         )
         self.assertEqual(200, old_password.status_code, old_password.get_json())
+
+    def test_the_events_of_a_test_come_before_the_venues_next_ones(self):
+        """An app that followed the test must not take what comes after it for something it knows."""
+
+        def latest():
+            return self.phone.get("/api/player-account/status").get_json()["latest_event_cursor"]
+
+        def events(snapshot, *ids):
+            return {
+                **snapshot,
+                "recent_events": [
+                    self.event(
+                        f"00000000-0000-0000-0000-0000000000{number:02d}",
+                        "ABSENCE_CHANGED",
+                        990_000 + number,
+                    )
+                    for number in ids
+                ],
+            }
+
+        def official(revision, *ids):
+            self.publish(events(self.remote_ready_snapshot(revision=revision, with_registration=True), *ids))
+
+        official(5, 11)
+        before = latest()
+        headers = self.start()
+        response = self.client.post(
+            "/api/queue-status", json=events(self.its_snapshot(), 12, 13), headers=headers
+        )
+        self.assertEqual(204, response.status_code, response.get_json())
+        seen = latest()
+        self.assertGreater(seen, before)
+        # The venue's terminal goes on meanwhile.
+        official(6, 11, 14)
+        self.assertEqual(seen, latest())
+        self.end(headers)
+        meanwhile = latest()
+        self.assertGreater(meanwhile, seen)
+        official(7, 11, 14, 15)
+        self.assertGreater(latest(), meanwhile)
+
+    def test_the_app_is_told_that_a_test_is_shown(self):
+        def status(**arguments):
+            return self.phone.get("/api/player-account/status", query_string=arguments).get_json()
+
+        self.assertFalse(status()["test_data"])
+        headers = self.start()
+        self.assertFalse(status()["test_data"])
+        self.upload(headers)
+        shown = status()
+        self.assertTrue(shown["test_data"])
+        # Also in the short answer.
+        unchanged = status(since=shown["version"])
+        self.assertFalse(unchanged["changed"])
+        self.assertTrue(unchanged["test_data"])
+        self.end(headers)
+        after = status(since=shown["version"])
+        self.assertTrue(after["changed"])
+        self.assertFalse(after["test_data"])
+        overview = self.client.get(
+            "/api/queue-management/overview", headers=self.management_headers
+        ).get_json()
+        self.assertIsNone(overview["test_session"])
 
     def test_the_venues_terminal_works_on_during_a_test(self):
         self.started()

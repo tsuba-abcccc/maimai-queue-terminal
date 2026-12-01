@@ -2,6 +2,7 @@
 import { Bell, Camera, ChevronDown, ChevronRight, CircleCheck, Clock3, LogIn, LogOut, Pencil, Save, ShieldCheck, TriangleAlert, UserRound, X } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FriendPairFlow from './FriendPairFlow.vue'
+import { TEST_NOTICE_LINE } from './testNotice.js'
 import {
   NOTIFICATION_KINDS,
   NOTIFICATIONS_LINE,
@@ -84,6 +85,8 @@ const props = defineProps({
   // The status page's `capabilities`: which operations the terminal has declared. The account's
   // own queue API does not report them.
   capabilities: { type: Object, default: () => ({}) },
+  // The page shows a test sync: nothing done here is kept.
+  testing: { type: Boolean, default: false },
   // From the status page's public queue, for each registration that lets others pass over it:
   // whether it is about to be passed over or is being passed over now (soloPassCopy.js). The
   // account's own queue API lists only the player's registrations, so it cannot tell.
@@ -1067,6 +1070,7 @@ onBeforeUnmount(() => {
           <X :size="20" />
         </button>
       </header>
+      <p v-if="testing" class="account-test-line">{{ TEST_NOTICE_LINE }}</p>
 
       <div v-if="loading" class="account-loading" aria-live="polite">正在读取账户信息</div>
 
@@ -1623,6 +1627,7 @@ onBeforeUnmount(() => {
    and Android's Noto Sans CJK (0.38), so within half a pixel on either; half of 22 is 11. */
 .account-title-icon { margin-right: 10px; vertical-align: calc(0.36em - 11px); }
 .account-dialog header > button { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.account-test-line { margin: 12px 0 0; padding: 9px 12px; border-radius: 10px; color: var(--queue-orange, #b85c00); background: color-mix(in srgb, var(--queue-orange) 12%, transparent); font-size: 12px; line-height: 1.5; }
 .account-dialog header > button:hover { background: var(--queue-soft, #f5f5f7); }
 .account-dialog header > button:disabled { opacity: .45; cursor: default; }
 .account-loading { padding: 42px 0 26px; color: var(--queue-secondary, #6e6e73); text-align: center; }

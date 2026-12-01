@@ -70,6 +70,7 @@ fun ProfileTab(
     onCloseBanner: () -> Unit = {}
 ) {
     TabPageHeader("玩家资料")
+    TestNoticeBox()
     if (banner != null) ResultBannerView(banner, onCloseBanner)
     if (account == null) {
         RowGroup(top = 12.dp) {
