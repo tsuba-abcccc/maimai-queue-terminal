@@ -11,7 +11,7 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url))
 // --next: the content of the version that is not out yet (content/next, drawings-next.mjs), into dist-next.
 const NEXT = process.argv.includes('--next')
 const DIST = resolve(ROOT, NEXT ? 'dist-next' : 'dist')
-const RENAMED = [['延后这份登记', '延后游玩']]
+const RENAMED = [['延后这份登记', '延后游玩'], ['从当前机厅的玩家资料库中选择。', '搜索并选择本人的玩家资料。']]
 const renamed = (s) => RENAMED.reduce((t, [a, n]) => t.replaceAll(a, n), s)
 if (NEXT) {
   for (const set of [drawings, covers]) for (const name of Object.keys(set)) set[name] = renamed(set[name])

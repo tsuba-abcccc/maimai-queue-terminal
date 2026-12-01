@@ -1021,7 +1021,7 @@ onBeforeUnmount(() => {
             <div>
               <span>现场登记</span>
               <h2>选择玩家资料</h2>
-              <p>从当前机厅的玩家资料库中选择。此浏览器会记住上次成功使用的玩家资料，下次打开时直接进入确认页面，也可以返回选择其他玩家资料。</p>
+              <p>{{ searchOnly ? '搜索并选择本人的玩家资料。' : '从当前机厅的玩家资料库中选择。' }}此浏览器会记住上次成功使用的玩家资料，下次打开时直接进入确认页面，也可以返回选择其他玩家资料。</p>
             </div>
             <button type="button" @click="beginNewProfile"><UserPlus :size="17" aria-hidden="true" />创建玩家资料</button>
           </section>
