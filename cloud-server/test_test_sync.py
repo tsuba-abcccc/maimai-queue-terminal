@@ -741,6 +741,26 @@ class TestSyncTest(unittest.TestCase):
         self.assertTrue(self.shown()["test_data"])
         self.assert_venue_data(before)
 
+    def test_a_terminal_updated_in_the_middle_of_an_older_test_is_the_venues_again(self):
+        older = {**self.headers, "X-Device-ID": self.test_device, "X-Queue-Sync-Mode": "test"}
+        self.upload(older)
+        self.assertTrue(self.shown()["test_data"])
+        # The newer app does not go on testing, and says nothing of a test.
+        newer = {**self.headers, "X-Device-ID": self.test_device}
+        self.expire_official()
+        self.upload(newer, 2, 409)
+        self.assertFalse(self.shown()["test_data"])
+        self.assertEqual([], self.copies())
+        self.assertEqual(self.official["queue_id"], self.shown()["queue_id"])
+
+    def test_the_venues_own_terminal_updated_in_the_middle_of_an_older_test_goes_on(self):
+        own = {**self.headers, "X-Device-ID": self.headers["X-Device-ID"]}
+        self.upload({**own, "X-Queue-Sync-Mode": "test"})
+        self.assertTrue(self.shown()["test_data"])
+        self.publish(self.remote_ready_snapshot(revision=9, with_registration=True))
+        self.assertFalse(self.shown()["test_data"])
+        self.assertEqual([], self.copies())
+
     def test_the_terminal_reads_what_is_going_on_before_it_starts(self):
         headers = {**self.headers, "X-Device-ID": self.test_device}
         idle = self.client.get("/api/queue-terminal/test-session", headers=headers).get_json()

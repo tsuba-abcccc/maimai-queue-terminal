@@ -5486,10 +5486,9 @@ def publish_snapshot():
             request.environ[REQUEST_TEST_SESSION] = started
     elif not request.headers.get(TEST_SESSION_HEADER, "").strip():
         testing = active_test_session()
-        if testing is not None and testing["device_id"] == device_id and (
-            testing["named"] or requested_sync_mode
-        ):
-            # The terminal no longer tests.
+        if testing is not None and testing["device_id"] == device_id:
+            # The terminal no longer tests. One up to 1.1.2 says in every upload that it does, so
+            # one without is also from a newer app that took its place in the middle of a test.
             end_test_session(testing["session_id"])
             request.environ[REQUEST_TEST_SESSION] = None
     if request_test_session() is not None:
