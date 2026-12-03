@@ -384,7 +384,7 @@ Content-Type: application/json; charset=utf-8
 
 `GET /api/queue-terminal/synced-settings`、`PUT /api/queue-terminal/synced-settings`
 
-现场终端的应用设置，按机厅保存一份，供重装或更换的终端取回。营业时间仍走上面的接口；服务器地址、令牌、同步开关和同步方式、管理端接管状态不在其中。认证和机厅核对与营业时间接口相同，另外必须带 `X-Device-ID`（记录由哪台终端保存）。带 `X-Queue-Sync-Mode: test` 时返回 `409` `TEST_DATA`。
+现场终端的应用设置，按机厅保存一份，供重装或更换的终端取回。营业时间仍走上面的接口；服务器地址、令牌、同步开关和同步方式、管理端接管状态不在其中。认证和机厅核对与营业时间接口相同，另外必须带 `X-Device-ID`（记录由哪台终端保存）。1.1.2 及以前的终端在测试中带 `X-Queue-Sync-Mode: test`，而它的测试已经结束时，返回 `409` `TEST_DATA`。
 
 响应包含 `ok`、`venue` 和 `kept`。从未保存过时 `kept` 为 `null`；否则是 `revision`、`updated_at`（毫秒）、`terminal_id`、`terminal_name` 和 `settings`。已保存的内容无法通过校验时 `settings` 为 `null`，`revision` 不变。
 
@@ -1103,7 +1103,7 @@ Vary: Origin
 
 `qq_number` 在每份登记上都存在，默认为 `null`。只有同一次上传中该登记的绑定指向一份 `qq_visibility` 为 `PUBLIC_WEBSITE` 的玩家资料时，服务端才写入对应的 QQ，供网站登记详情显示；`TEMPORARY` 登记和版本 5 之前的上传始终为 `null`。是否公开在上传时确定，保持到下一次上传；登记离开队列后，其 QQ 不再出现在公开快照中。
 
-`test_data` 由服务端写入：读到的是测试同步的副本时为 `true`，见“测试同步”。请求体中的同名字段不会被采用。为 `true` 时，网页端和移动端写明“现场正在测试，操作不会保留”。1.1.2 及以前的服务端留下的测试快照也是 `true`，直到有终端上传正式数据；下文各接口所说的“当前快照是测试数据”指的是这种快照，测试同步期间不受这些限制。
+`test_data` 由服务端写入：读到的是测试同步的副本时为 `true`，见“测试同步”。请求体中的同名字段不会被采用。为 `true` 时，网页端和移动端写明“现场正在测试，操作不会保留”。1.1.2 及以前的服务端把测试数据与正式数据存在同一个库里，升级时留下的旧测试快照也显示为 `true`，直到有终端上传正式数据。
 
 公开快照不是终端上传内容的原样转发。服务端在保存前移除三个私有字段，并按固定字段重建每一个对象；未知字段要么被丢弃，要么使整份上传被拒绝，不会进入响应。读取时只补写 `received_at`、`terminal` 中由服务端计算的字段、`venue` 和 `capabilities`，并去掉所有字符串中 `·` 两侧的空格，已保存的其余内容不会重新规范化。因此服务端升级后、终端下一次上传被接受之前，响应仍是旧版本服务端保存的形状，`schema_version` 可能还是旧值，后来新增的字段可能缺失。
 
@@ -1382,7 +1382,7 @@ Vary: Origin
 - `TERMINAL`：终端的处理结果。
 - `SERVER_TIMEOUT`：命令在 `QUEUE_COMMAND_TIMEOUT_SECONDS`（默认 `600` 秒）内没有得到处理，被服务端拒绝。
 - `SYNC_DISABLED`：终端关闭了与服务端同步，尚未被领取的命令被服务端拒绝。
-- `SERVER_MIGRATION`：测试数据与正式数据之间发生切换，或终端接管、更换运行实例后 `queue_id` 或各机台字母对应的 `stable_id` 已经变化，原命令被服务端拒绝。
+- `SERVER_MIGRATION`：终端接管、更换运行实例后 `queue_id` 或各机台字母对应的 `stable_id` 已经变化，原命令被服务端拒绝。
 
 因超时被拒绝的命令不一定是最终状态：此前已领取该命令的终端实例之后仍可以提交实际结果，状态可能由 `REJECTED` 变为 `APPLIED`。已完成的命令保留 `QUEUE_COMMAND_RETENTION_SECONDS`（默认 `2592000` 秒），之后被删除，再查询时返回 `404`。
 
@@ -1522,7 +1522,6 @@ Vary: Origin
 服务端依次检查：
 
 - 请求必须来自当前队列快照对应的终端运行实例，否则返回 `409` 和 `STALE_TERMINAL_INSTANCE`。服务端还没有队列快照时也返回这个错误，而不是 `404`。
-- 当前快照是测试数据时返回 `409` 和 `TEST_DATA_ACCOUNT_BINDING_UNAVAILABLE`。
 - 资料必须属于当前机厅，并且在终端当前资料库（终端最近一次上传的资料集合）中，否则返回 `404`。
 - 资料尚未完成必填设置或没有 QQ 时返回 `409` 和 `PLAYER_PROFILE_INCOMPLETE`。
 - 资料已经绑定玩家账户时返回 `409` 和 `PLAYER_ACCOUNT_ALREADY_BOUND`。
@@ -1581,7 +1580,7 @@ Vary: Origin
 
 会话带 `check_in`（1.1.0）时，服务端在同一事务中为这份资料的待签到线上登记创建一条 `CHECK_IN` 命令，与 `POST /api/queue-mobile/on-site` 相同，响应另有 `check_in`，内容与该接口签到时的响应相同；不能创建时 `check_in` 中是 `error`，绑定仍然完成。这份资料没有待签到的线上登记时，响应不带 `check_in`。命令的结果只有这名玩家能读取。
 
-除此之外，完成绑定不读取队列快照，不检查终端是否在线、与服务端同步是否开启或当前是否为测试数据；终端运行实例和测试数据只在创建绑定会话时检查。资料变更在终端下一次同步云端资料时到达现场终端。
+除此之外，完成绑定不读取队列快照，不检查终端是否在线或与服务端同步是否开启；终端运行实例只在创建绑定会话时检查。资料变更在终端下一次同步云端资料时到达现场终端。
 
 ### 创建建档会话
 
@@ -1614,7 +1613,6 @@ Vary: Origin
 - 服务端已配置网页地址，否则返回 `503` 和 `PLAYER_ACCOUNT_SITE_NOT_CONFIGURED`。
 - 已有队列快照，否则返回 `404`；终端在线，否则返回 `503`。
 - 请求来自当前快照对应的终端，否则返回 `409`；并且来自同一运行实例，否则返回 `409` 和 `STALE_TERMINAL_INSTANCE`。
-- 当前快照不是测试数据，否则返回 `409` 和 `TEST_DATA_PROFILE_CREATION_UNAVAILABLE`。
 - 快照的 `website_remote_enabled` 为 `true`，否则返回 `409` 和 `WEBSITE_SYNC_DISABLED`。
 
 会话记录创建它的终端、运行实例编号、实例代次和当时的资料作用域。有效期由 `QUEUE_PLAYER_PROFILE_CREATION_TTL_SECONDS` 决定，默认 `600` 秒，最短 `60` 秒。已完成或已过期的会话在 `QUEUE_PLAYER_PROFILE_CREATION_SESSION_RETENTION_SECONDS`（默认 `86400` 秒）之后删除。
@@ -1662,7 +1660,7 @@ Vary: Origin
 - 会话状态，错误与读取建档会话相同。
 - 当前快照仍来自创建会话的终端和同一运行实例，否则返回 `409` 和 `PLAYER_PROFILE_CREATION_STALE`。终端重启后旧二维码因此失效。
 - 终端在线，否则返回 `503`。
-- 当前快照不是测试数据且 `website_remote_enabled` 为 `true`，否则返回 `409` 和 `PLAYER_PROFILE_CREATION_UNAVAILABLE`。
+- `website_remote_enabled` 为 `true`，否则返回 `409` 和 `PLAYER_PROFILE_CREATION_UNAVAILABLE`。
 - 快照对应的资料作用域与创建会话时相同，否则返回 `409` 和 `PLAYER_PROFILE_CREATION_STALE`。
 - 作用域内没有资料使用相同的 QQ 或相同的昵称（不区分大小写），否则返回 `409` 和 `QQ_ALREADY_USED` 或 `NICKNAME_ALREADY_USED`，不带 `field`。已绑定玩家资料的 QQ 不能另外创建玩家账户：`QQ_ALREADY_USED` 带 `qq_state`，为 `ACCOUNT` 时说明是 `这个 QQ 已绑定玩家账户，请直接登录。`，为 `PROFILE` 时说明这个 QQ 已绑定玩家资料、要在现场终端为这份资料绑定玩家账户（1.1.0 起）。昵称和 QQ 分别与不同资料冲突时只返回其中一个，客户端不应假定哪一个优先。
 
@@ -2307,7 +2305,7 @@ QQ 不能通过此接口修改。`setup_version`、头像、`terminal_editing_al
 - `TERMINAL`：终端的处理结果。
 - `SERVER_TIMEOUT`：命令在 `QUEUE_COMMAND_TIMEOUT_SECONDS`（默认 `600` 秒）内没有得到处理，被服务端拒绝，`result_detail` 为 `终端未在有效时间内处理这次操作，请重新提交。`。
 - `BOT_DISABLED`：现场终端关闭了 QQ Bot 联动，尚未被领取的命令被服务端拒绝。
-- `SERVER_MIGRATION`：测试数据与正式数据之间发生切换，或终端接管、更换运行实例后队列批次或机台稳定身份已经变化，原命令被服务端拒绝，见“权威终端与同步方式”。对 Bot 创建的命令，接管只拒绝排队操作命令，待执行的资料修改命令仍交给接管后的终端处理。
+- `SERVER_MIGRATION`：终端接管、更换运行实例后队列批次或机台稳定身份已经变化，原命令被服务端拒绝，见“权威终端与同步方式”。对 Bot 创建的命令，接管只拒绝排队操作命令，待执行的资料修改命令仍交给接管后的终端处理。
 - `SYNC_DISABLED`：现场终端关闭了与服务端同步。Bot 创建的命令不会得到这个结果，它只出现在其他来源的命令上。
 
 服务端在每次创建或查询命令时处理超时。因超时被拒绝的命令不一定是最终状态：此前已领取该命令的终端实例之后仍可以提交实际结果。已完成的命令保留 `QUEUE_COMMAND_RETENTION_SECONDS`（默认 `2592000` 秒），之后被删除，再查询时返回 `404`。命令不存在时同样返回 `404`，说明为 `没有找到这条命令`；`command_id` 不是 UUID 时返回 `400`。
@@ -3130,7 +3128,7 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
 - `SERVER_TIMEOUT`：命令在 `QUEUE_COMMAND_TIMEOUT_SECONDS`（默认 `600` 秒）内没有得到回执，被服务端拒绝，说明为 `终端未在有效时间内处理这次操作，请重新提交。`。此前已领取该命令的终端运行实例之后仍可以提交实际结果，状态可能由 `REJECTED` 变为 `APPLIED`。
 - `SYNC_DISABLED`：终端上传的快照表明与服务端同步已关闭，尚未被领取的终端队列操作、策略、设置、登记排队开关、机台状态和删除玩家资料命令被服务端拒绝。管理端创建的 `QUEUE_OPERATION` 和 `UPDATE_PLAYER_PROFILE` 命令不在此列；终端关闭与服务端同步后不再读取命令，其中的 `QUEUE_OPERATION` 命令会一直等到超时；终端关闭同步时上传的快照同时把 `onebot_sync_enabled` 报为 `false`，尚未被领取的 `UPDATE_PLAYER_PROFILE` 命令因此以 `BOT_DISABLED` 被拒绝。
 - `BOT_DISABLED`：终端上传的快照表明 QQ Bot 联动已关闭，尚未被领取的 `UPDATE_PLAYER_PROFILE` 命令被服务端拒绝。
-- `SERVER_MIGRATION`：测试数据与正式数据之间发生切换，或终端接管、更换运行实例后队列批次或机台稳定身份已经变化，见“权威终端与同步方式”。
+- `SERVER_MIGRATION`：终端接管、更换运行实例后队列批次或机台稳定身份已经变化，见“权威终端与同步方式”。
 
 已完成的命令保留 `QUEUE_COMMAND_RETENTION_SECONDS`（默认 `2592000` 秒），之后删除。
 

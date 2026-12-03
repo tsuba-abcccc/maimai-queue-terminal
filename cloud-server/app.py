@@ -310,7 +310,6 @@ ABSENCE_STATUSES = {"NONE", "DEFER_ONE_ROUND", "SKIP_ONE_TURN", "TEMPORARILY_AWA
 BOT_DISABLED_DETAIL = "QQ Bot 联动已关闭，这次操作没有执行。"
 SYNC_DISABLED_DETAIL = "与服务端同步已关闭，这次操作没有执行。"
 MOBILE_SESSION_INVALIDATED_DETAIL = "这次移动设备登记已经失效，请在终端重新打开移动设备登记。"
-TEST_SYNC_ENDED_DETAIL = "测试同步已经结束，这次操作没有执行，请重新提交。"
 TAKEOVER_QUEUE_CONTEXT_CHANGED_DETAIL = (
     "现场终端已经接管，原队列或机台配置发生变化，这次操作没有执行，"
     "请重新查询后再提交。"
@@ -3242,16 +3241,6 @@ def create_player_binding_session():
                     "error": TERMINAL_INSTANCE_CONFLICT_DETAIL,
                 }
             ), 409
-        snapshot_payload = json.loads(snapshot["payload"])
-        if snapshot_payload.get("test_data", False):
-            connection.rollback()
-            return jsonify(
-                {
-                    "ok": False,
-                    "code": "TEST_DATA_ACCOUNT_BINDING_UNAVAILABLE",
-                    "error": "当前数据是测试数据，不能绑定玩家账户。",
-                }
-            ), 409
         profile = connection.execute(
             """
             SELECT profile_id, public_player_id, nickname, qq_number, setup_version,
@@ -3777,15 +3766,6 @@ def create_player_profile_creation_session():
                 }
             ), 409
         snapshot = json.loads(snapshot_row["payload"])
-        if snapshot.get("test_data", False):
-            connection.rollback()
-            return jsonify(
-                {
-                    "ok": False,
-                    "code": "TEST_DATA_PROFILE_CREATION_UNAVAILABLE",
-                    "error": "当前数据是测试数据，不能创建玩家账户。",
-                }
-            ), 409
         if not snapshot.get("website_remote_enabled", False):
             connection.rollback()
             return jsonify(
@@ -3941,9 +3921,7 @@ def complete_player_profile_creation_session(session_token: str):
                 {"ok": False, "error": "现场终端暂时离线，请稍后重试。"}
             ), 503
         snapshot = json.loads(snapshot_row["payload"])
-        if snapshot.get("test_data", False) or not snapshot.get(
-            "website_remote_enabled", False
-        ):
+        if not snapshot.get("website_remote_enabled", False):
             connection.rollback()
             return jsonify(
                 {
@@ -5546,8 +5524,6 @@ def publish_snapshot():
             """
         ).fetchone()
         current_payload = json.loads(current["payload"]) if current is not None else None
-        current_is_test = bool(current_payload and current_payload.get("test_data", False))
-        incoming_is_test = requested_sync_mode == "test"
         primary_device_id = current_app.config["PRIMARY_DEVICE_ID"]
         incoming_is_primary = bool(primary_device_id) and device_id == primary_device_id
         current_is_online = bool(
@@ -5561,10 +5537,10 @@ def publish_snapshot():
             and current["instance_id"] != instance_id
         )
 
+        # There is no existing queue to displace when there is none yet, so the first
+        # authenticated terminal establishes the official snapshot without a takeover choice.
         if current is None:
-            # There is no existing queue to displace, so the first authenticated terminal can
-            # establish the official snapshot without a takeover choice.
-            incoming_is_test = requested_sync_mode == "test"
+            pass
         elif current["device_id"] == device_id:
             if instance_generation < current["instance_generation"]:
                 connection.rollback()
@@ -5588,12 +5564,9 @@ def publish_snapshot():
                         "error": TERMINAL_INSTANCE_CONFLICT_DETAIL,
                     }
                 ), 409
-            if not requested_sync_mode:
-                incoming_is_test = current_is_test
         elif incoming_is_primary:
-            # The configured primary terminal always restores the official view. This is what
-            # makes a test session temporary even if the test terminal is still running.
-            incoming_is_test = requested_sync_mode == "test"
+            # The configured primary terminal always restores the official view.
+            pass
         else:
             if current_is_online:
                 connection.rollback()
@@ -5610,7 +5583,9 @@ def publish_snapshot():
                     current_payload, normalized, current_is_online
                 )
 
-        normalized["test_data"] = incoming_is_test
+        # A test sync works on a copy of the database (test_session); what is stored here is the
+        # venue's own data. Servers up to 1.1.2 kept test data beside it, marked here.
+        normalized["test_data"] = False
         queue_storage_id = queue_storage_id_for_snapshot(
             queue_id, normalized, device_id
         )
@@ -5622,13 +5597,6 @@ def publish_snapshot():
             if current is not None
             else None
         )
-        if current_is_test and not incoming_is_test:
-            # Releases before 0.10.1 stored test retirement markers under the public
-            # queue id. The returning official terminal is the source of truth.
-            connection.execute(
-                "DELETE FROM retired_queue WHERE queue_id = ?",
-                (queue_storage_id,),
-            )
         deleted_profile_ids = {
             row["profile_id"]
             for row in connection.execute(
@@ -5657,7 +5625,6 @@ def publish_snapshot():
         if (
             current is not None
             and current["queue_id"] != queue_id
-            and current_is_test == incoming_is_test
         ):
             # The contacts of a queue also keep players who left it earlier, for events
             # that are replayed. A new queue clears the registrations that were still in the
@@ -5690,7 +5657,6 @@ def publish_snapshot():
         elif (
             current is not None
             and current["device_id"] == device_id
-            and current_is_test == incoming_is_test
         ):
             connection.execute(
                 "INSERT OR IGNORE INTO retired_queue (queue_id, retired_at) VALUES (?, ?)",
@@ -5725,35 +5691,6 @@ def publish_snapshot():
                 now,
             ),
         )
-        data_scope_changed = bool(
-            current is not None and current_is_test != incoming_is_test
-        )
-        if data_scope_changed:
-            connection.execute(
-                """
-                UPDATE mobile_registration_session
-                SET status = 'INVALIDATED'
-                WHERE status = 'OPEN' AND device_id = ?
-                """,
-                (current["device_id"],),
-            )
-            if current["device_id"] == device_id:
-                connection.execute(
-                    """
-                    UPDATE terminal_command
-                    SET status = 'REJECTED', completed_at = ?, result_detail = ?,
-                        result_source = ?
-                    WHERE status = 'PENDING' AND device_id = ?
-                      AND (claimed_at IS NULL OR ?)
-                    """,
-                    (
-                        now,
-                        TEST_SYNC_ENDED_DETAIL,
-                        RESULT_SOURCE_SERVER_MIGRATION,
-                        device_id,
-                        int(current_is_test and not incoming_is_test),
-                    ),
-                )
         if current_instance_changed:
             if takeover_changes_queue_context(current_payload, normalized):
                 connection.execute(
@@ -5791,7 +5728,6 @@ def publish_snapshot():
         if (
             current is not None
             and current_queue_storage_id != queue_storage_id
-            and current_is_test == incoming_is_test
         ):
             connection.execute(
                 "DELETE FROM queue_private_contact WHERE queue_id = ?",
@@ -6103,58 +6039,38 @@ def publish_snapshot():
             (queue_storage_id, queue_storage_id),
         )
         if current is not None and current["device_id"] != device_id:
-            if incoming_is_test:
-                # Official commands remain assigned to the official terminal while a temporary
-                # test queue is active.
-                pass
-            elif current_is_test:
+            if takeover_changes_queue_context(current_payload, normalized):
                 connection.execute(
                     """
                     UPDATE terminal_command
                     SET status = 'REJECTED', completed_at = ?, result_detail = ?,
                         result_source = ?
-                    WHERE status = 'PENDING' AND device_id = ?
+                    WHERE status = 'PENDING'
+                      AND command_type IN (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         now,
-                        TEST_SYNC_ENDED_DETAIL,
+                        TAKEOVER_QUEUE_CONTEXT_CHANGED_DETAIL,
                         RESULT_SOURCE_SERVER_MIGRATION,
-                        current["device_id"],
+                        QUEUE_OPERATION_COMMAND,
+                        MANAGEMENT_QUEUE_ACTION_COMMAND,
+                        MOBILE_REGISTRATION_COMMAND,
+                        TERMINAL_POLICY_COMMAND,
+                        REGISTRATION_AVAILABILITY_COMMAND,
+                        TERMINAL_SETTINGS_COMMAND,
+                        MACHINE_STATUS_COMMAND,
+                        PROFILE_DELETE_COMMAND,
                     ),
                 )
-            else:
-                if takeover_changes_queue_context(current_payload, normalized):
-                    connection.execute(
-                        """
-                        UPDATE terminal_command
-                        SET status = 'REJECTED', completed_at = ?, result_detail = ?,
-                            result_source = ?
-                        WHERE status = 'PENDING'
-                          AND command_type IN (?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            now,
-                            TAKEOVER_QUEUE_CONTEXT_CHANGED_DETAIL,
-                            RESULT_SOURCE_SERVER_MIGRATION,
-                            QUEUE_OPERATION_COMMAND,
-                            MANAGEMENT_QUEUE_ACTION_COMMAND,
-                            MOBILE_REGISTRATION_COMMAND,
-                            TERMINAL_POLICY_COMMAND,
-                            REGISTRATION_AVAILABILITY_COMMAND,
-                            TERMINAL_SETTINGS_COMMAND,
-                            MACHINE_STATUS_COMMAND,
-                            PROFILE_DELETE_COMMAND,
-                        ),
-                    )
-                connection.execute(
-                    """
-                    UPDATE terminal_command
-                    SET device_id = ?, claimed_at = NULL, claimed_terminal = NULL,
-                        claimed_instance = NULL
-                    WHERE status = 'PENDING'
-                    """,
-                    (device_id,),
-                )
+            connection.execute(
+                """
+                UPDATE terminal_command
+                SET device_id = ?, claimed_at = NULL, claimed_terminal = NULL,
+                    claimed_instance = NULL
+                WHERE status = 'PENDING'
+                """,
+                (device_id,),
+            )
         connection.commit()
 
     if request_test_session() is not None:
@@ -6975,7 +6891,6 @@ def is_official_terminal(connection: sqlite3.Connection, terminal_id: str) -> bo
     return (
         row is not None
         and row["device_id"] == terminal_id
-        and not json.loads(row["payload"]).get("test_data", False)
     )
 
 
@@ -7235,10 +7150,8 @@ def profile_scope_id_for_snapshot(
     snapshot: dict[str, Any] | None,
     device_id: str,
 ) -> str:
-    base_scope = current_app.config["PROFILE_SCOPE_ID"]
-    if snapshot and snapshot.get("test_data", False):
-        return f"{base_scope}:test:{device_id}"
-    return base_scope
+    # Servers up to 1.1.2 kept the profiles of a test sync under "<scope>:test:<device>".
+    return current_app.config["PROFILE_SCOPE_ID"]
 
 
 def queue_storage_id_for_snapshot(
@@ -7246,8 +7159,7 @@ def queue_storage_id_for_snapshot(
     snapshot: dict[str, Any] | None,
     device_id: str,
 ) -> str:
-    if snapshot and snapshot.get("test_data", False):
-        return f"test:{device_id}:{queue_id}"
+    # Servers up to 1.1.2 kept the queues of a test sync under "test:<device>:<queue_id>".
     return queue_id
 
 
@@ -11717,13 +11629,7 @@ def record_explanation_shown_for_applied_command(
     }
     if not paired_machine_queueing_shown and not passing_shown:
         return
-    # The command was made for the data set of the snapshot it was checked against: the
-    # test data of a terminal keep their own profiles.
-    queue_storage_id = payload.get("_queue_storage_id")
-    device_id = command["device_id"]
     profile_scope_id = current_app.config["PROFILE_SCOPE_ID"]
-    if isinstance(queue_storage_id, str) and queue_storage_id.startswith(f"test:{device_id}:"):
-        profile_scope_id = f"{profile_scope_id}:test:{device_id}"
     if paired_machine_queueing_shown:
         mark_paired_machine_queueing_introduced(connection, profile_scope_id, profile_id)
     if passing_shown:
@@ -12547,19 +12453,6 @@ def mobile_app_own_profile(
         ), None
     _, account = current
     if account["profile_scope_id"] != profile_scope_id:
-        # A terminal in test sync keeps its own profiles (profile_scope_id_for_snapshot), so a
-        # player account, which belongs to the venue's real profiles, cannot register there.
-        if f"{current_app.config['PROFILE_SCOPE_ID']}:test:" in profile_scope_id:
-            return (
-                jsonify(
-                    {
-                        "ok": False,
-                        "code": "TEST_DATA",
-                        "error": "当前数据是测试数据，不能使用玩家账户登记。",
-                    }
-                ),
-                409,
-            ), None
         return (
             jsonify(
                 {
