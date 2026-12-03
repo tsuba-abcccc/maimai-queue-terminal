@@ -5,8 +5,8 @@ plugins {
 
 // The player app (移动端), docs/plans/player-app-plan.md. It shares the version of the other
 // components (from 1.0.2 every component has one version); the build number is its own.
-val playerAppVersionName = "1.1.3"
-val playerAppVersionCode = 7
+val playerAppVersionName = "1.1.4"
+val playerAppVersionCode = 8
 
 android {
     namespace = "com.abcccc.maimaiqueue.player.app"
