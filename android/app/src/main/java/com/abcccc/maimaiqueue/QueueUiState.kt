@@ -33,7 +33,11 @@ internal enum class Screen {
     PLAYER_PROFILE_EDITOR,
     PLAYER_PROFILE_DETAIL,
     BATCH_AMOUNT,
-    CLAIM_REGISTRATION
+    CLAIM_REGISTRATION,
+    /** 加入排队 (join-flow-redesign-2026-12): the profiles and the on-site code. */
+    JOIN_PROFILES,
+    /** 加入排队: a temporary registration, its nickname, machine and play preference. */
+    JOIN_TEMPORARY
 }
 
 enum class MachineId { A, B, C, D, E, F, G, H, I, J }
@@ -408,7 +412,11 @@ internal data class JoinClosingWarningRequest(
     val lateMachineIds: List<MachineId>,
     val joinableMachineIds: List<MachineId>,
     val continueFromMachineSelection: Boolean = false,
-    val libraryProfileId: String? = null
+    val libraryProfileId: String? = null,
+    /** A machine tile of the confirm page or the temporary one: select it afterwards. */
+    val continueInJoinPage: Boolean = false,
+    /** 完成并加入排队 of those pages: complete the registration afterwards. */
+    val completesJoin: Boolean = false
 )
 
 /**

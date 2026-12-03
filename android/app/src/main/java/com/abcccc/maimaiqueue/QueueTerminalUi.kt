@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -472,6 +473,13 @@ internal fun RegistrationApp() {
         )
     }
     var selectedMachine by remember { mutableStateOf<MachineId?>(null) }
+    // 加入排队 (join-flow-redesign-2026-12): the machine whose “+” on the home page opened it, which
+    // its code and its confirm page use, and why the confirm page selected its machine.
+    var joinPresetMachine by remember { mutableStateOf<MachineId?>(null) }
+    var joinMachineCaption by remember { mutableStateOf<String?>(null) }
+    // The confirm page was opened from the whole library, so 返回 goes back there.
+    var joinConfirmFromLibrary by remember { mutableStateOf(false) }
+    val joinProfilesGridState = rememberLazyGridState()
     var isBatchFlow by remember { mutableStateOf(false) }
     // Batch creation chosen on the 选择登记方式 page of the join flow, which it then continues.
     var batchFromJoinFlow by remember { mutableStateOf(false) }
@@ -3644,6 +3652,19 @@ internal fun RegistrationApp() {
         }
     }
 
+    fun joinableMachineIds(): List<MachineId> = configuredMachineIds.filter { machineId ->
+        statusFor(machineId).isOperational && queueFor(machineId).registrationCount < 20
+    }
+
+    fun registrationLikelyAfterClosing(machineId: MachineId): Boolean {
+        val nowMillis = System.currentTimeMillis()
+        return estimatedWaitExtendsPastClosing(
+            status = businessHoursStatus,
+            nowMillis = nowMillis,
+            estimatedWaitMinutes = newRegistrationWaitMinutes(machineId)
+        )
+    }
+
     fun openPlayerProfile(profile: PlayerProfile) {
         selectedPlayerProfileId = profile.id
         profileJoinPreference = if (
@@ -3661,6 +3682,48 @@ internal fun RegistrationApp() {
         joinAllowsPassing = profile.lastAllowsPassing
         screen = Screen.PLAYER_PROFILE_DETAIL
     }
+
+    /**
+     * The machine the confirm page selects: the one whose “+” opened 加入排队, else the one the
+     * profile joined last, else the shortest new wait; never one that is stopped, full or may
+     * end after closing (join-flow-redesign-2026-12). None when no machine can be chosen so.
+     */
+    fun preselectJoinMachine(profile: PlayerProfile?) {
+        val joinable = joinableMachineIds()
+        val preset = joinPresetMachine?.takeIf { it in joinable }
+        if (preset != null) {
+            selectedMachine = preset
+            joinMachineCaption = "已选择从首页进入的机台"
+            return
+        }
+        val last = profile?.lastJoinedMachineStableId?.let { stableId ->
+            configuredMachineIds.firstOrNull { queueRuleSettings.machineStableId(it) == stableId }
+        }?.takeIf { it in joinable && !registrationLikelyAfterClosing(it) }
+        if (last != null) {
+            selectedMachine = last
+            joinMachineCaption = "已选择上次加入的机台"
+            return
+        }
+        val shortest = joinable.filterNot(::registrationLikelyAfterClosing)
+            .minByOrNull { newRegistrationWaitMinutes(it) ?: Long.MAX_VALUE }
+        selectedMachine = shortest
+        joinMachineCaption = when {
+            shortest == null -> null
+            profile != null && profile.lastJoinedMachineStableId == null ->
+                "没有上次加入的记录，已选择新登记预计等待最短的机台"
+            else -> "已选择新登记预计等待最短的机台"
+        }
+    }
+
+    /** A profile chosen on the first page or in the library: its confirm page. */
+    fun openJoinConfirm(profile: PlayerProfile, fromLibrary: Boolean) {
+        if (playerProfileAlreadyRegistered(profile)) return
+        playerProfileContext = PlayerProfileContext.JOIN_QUEUE
+        joinConfirmFromLibrary = fromLibrary
+        preselectJoinMachine(profile)
+        openPlayerProfile(profile)
+    }
+
 
     fun savePlayerProfileDraft() {
         val editorQueueId = queueId
@@ -3742,7 +3805,13 @@ internal fun RegistrationApp() {
                 queueId == editorQueueId &&
                 registrationOpen == editorRegistrationOpen
             ) {
-                if (existingProfile == null) openPlayerProfile(persistedProfile)
+                if (existingProfile == null) {
+                    if (playerProfileContext == PlayerProfileContext.JOIN_QUEUE) {
+                        openJoinConfirm(persistedProfile, fromLibrary = joinConfirmFromLibrary)
+                    } else {
+                        openPlayerProfile(persistedProfile)
+                    }
+                }
                 else screen = playerProfileEditorReturnScreen
                 if (completedNewSettings) {
                     botQqNumber?.let { botFriendPromptQq = it }
@@ -4242,23 +4311,196 @@ internal fun RegistrationApp() {
         }
     }
 
-    fun joinableMachineIds(): List<MachineId> = configuredMachineIds.filter { machineId ->
-        statusFor(machineId).isOperational && queueFor(machineId).registrationCount < 20
+    /** A fresh 加入排队, from the home page or from a profile of the library. */
+    fun resetJoinFlow(preset: MachineId?) {
+        joiningFromProfileLibrary = false
+        isBatchFlow = false
+        batchFromJoinFlow = false
+        joinPresetMachine = preset
+        selectedMachine = preset
+        joinMachineCaption = null
+        joinConfirmFromLibrary = false
+        selectedPlayerProfileId = null
+        playerProfileContext = PlayerProfileContext.JOIN_QUEUE
+        playerProfileSearch = ""
+        joinAlsoQueuesAtPairedMachine = false
+        joinAllowsPassing = false
+        mobileRegistrationSession = null
+        mobileRegistrationFailureDetail = null
+        draftId = ""
+        temporarySelected = false
+        selectedPreference = PlayPreference.OPEN_TO_JOIN
+        coroutineScope.launch { joinProfilesGridState.scrollToItem(0) }
     }
 
-    fun registrationLikelyAfterClosing(machineId: MachineId): Boolean {
-        val nowMillis = System.currentTimeMillis()
-        return estimatedWaitExtendsPastClosing(
-            status = businessHoursStatus,
-            nowMillis = nowMillis,
-            estimatedWaitMinutes = newRegistrationWaitMinutes(machineId)
+    fun openJoinTemporary() {
+        preselectJoinMachine(null)
+        draftId = ""
+        temporarySelected = true
+        selectedPreference = if (
+            selectedMachine?.let { queueRuleSettings.machineConfiguration(it).capacity == 1 } == true
+        ) PlayPreference.SOLO else PlayPreference.OPEN_TO_JOIN
+        // A temporary registration starts without the tick box (solo-pass-plan-2026-11.md).
+        joinAllowsPassing = false
+        joinAlsoQueuesAtPairedMachine = false
+        screen = Screen.JOIN_TEMPORARY
+    }
+
+    /** Back from the confirm page or the temporary one to the first page, the machine as it came. */
+    fun returnToJoinProfiles() {
+        selectedMachine = joinPresetMachine
+        joinMachineCaption = null
+        temporarySelected = false
+        joinConfirmFromLibrary = false
+        selectedPlayerProfileId = null
+        playerProfileContext = PlayerProfileContext.JOIN_QUEUE
+        joinAllowsPassing = false
+        joinAlsoQueuesAtPairedMachine = false
+        screen = Screen.JOIN_PROFILES
+    }
+
+    /** A machine tile of the confirm page or of the temporary one, after the closing warning. */
+    fun applyJoinMachine(machineId: MachineId) {
+        val wasForOnePlayer = selectedMachine?.let {
+            queueRuleSettings.machineConfiguration(it).capacity == 1
+        } == true
+        val forOnePlayer = queueRuleSettings.machineConfiguration(machineId).capacity == 1
+        selectedMachine = machineId
+        joinMachineCaption = "已改选"
+        // The tick box of a pair belongs to one pair; another machine starts without it.
+        joinAlsoQueuesAtPairedMachine = false
+        if (screen == Screen.JOIN_TEMPORARY) {
+            selectedPreference = when {
+                forOnePlayer -> PlayPreference.SOLO
+                wasForOnePlayer -> PlayPreference.OPEN_TO_JOIN
+                else -> selectedPreference
+            }
+        } else {
+            val profile = playerProfiles.firstOrNull { it.id == selectedPlayerProfileId }
+            profileJoinPreference = when {
+                forOnePlayer -> PlayPreference.SOLO
+                wasForOnePlayer -> profile?.defaultPreference?.toPlayPreferenceOrNull()
+                else -> profileJoinPreference
+            }
+        }
+    }
+
+    fun chooseJoinMachine(machineId: MachineId) {
+        if (
+            !acceptingNewRegistrations ||
+            !statusFor(machineId).isOperational ||
+            queueFor(machineId).registrationCount >= 20
+        ) return
+        if (
+            machineId !in closingWarningAcknowledgedMachineIds &&
+            registrationLikelyAfterClosing(machineId)
+        ) {
+            joinClosingWarningRequest = JoinClosingWarningRequest(
+                requestedMachineId = machineId,
+                lateMachineIds = listOf(machineId),
+                joinableMachineIds = joinableMachineIds(),
+                continueInJoinPage = true
+            )
+            return
+        }
+        applyJoinMachine(machineId)
+    }
+
+    /** A machine as a tile of the confirm page or the temporary one. */
+    fun joinMachineChoice(machine: MachineDisplayState): JoinMachineChoice {
+        val status = machine.status
+        val stopReason = if (!status.isOperational) {
+            machineStopReasonLabel(status.stopReason, status.stopReasonDetail)
+        } else {
+            null
+        }
+        val full = machine.queue.registrationCount >= 20
+        val closingAtMillis = businessHoursStatus.activeClosingAtMillis
+        return JoinMachineChoice(
+            machineId = machine.machineId,
+            name = machine.name,
+            waitLabel = newRegistrationEstimateLabel(machine, homeNewRegistrationWaits, waitEstimatesPending),
+            unavailableBadge = when {
+                stopReason != null -> "已停止使用：$stopReason"
+                full -> "已有 20 份登记"
+                else -> null
+            },
+            unavailableReason = when {
+                stopReason != null -> "机台已停止使用：$stopReason。"
+                full -> "机台已有 20 份登记，暂不能创建新的登记。"
+                else -> null
+            },
+            lateNote = if (
+                stopReason == null && !full && closingAtMillis != null &&
+                registrationLikelyAfterClosing(machine.machineId)
+            ) {
+                "可能晚于 ${SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(closingAtMillis))} 闭店"
+            } else {
+                null
+            }
         )
+    }
+
+    /**
+     * The tiles of the confirm page: every machine when they are one group of at most eight;
+     * otherwise the group of the selected machine (or the default group), seven at most, and
+     * 全部机台 last (join-flow-redesign-2026-12).
+     */
+    fun joinMachineTiles(): JoinMachineTiles {
+        val groups = queueRuleSettings.configuredMachineGroups.mapNotNull { group ->
+            configuredMachines.filter { queueRuleSettings.machineGroupId(it.machineId) == group.id }
+                .takeIf { it.isNotEmpty() }
+                ?.let { machines -> group.id to JoinMachineGroup(group.name, machines.map(::joinMachineChoice)) }
+        }
+        val allGroups = groups.map { it.second }
+        val total = configuredMachines.size
+        if (groups.size <= 1 && total <= 8) {
+            return JoinMachineTiles(allGroups.flatMap { it.machines }, allGroups, showsAll = false, totalCount = total)
+        }
+        val focus = selectedMachine ?: joinPresetMachine
+        val focusGroupId = focus?.let(queueRuleSettings::machineGroupId) ?: queueRuleSettings.defaultMachineGroupId
+        val group = groups.firstOrNull { it.first == focusGroupId }?.second ?: allGroups.first()
+        var shown = group.machines.take(7)
+        if (focus != null && shown.none { it.machineId == focus }) {
+            group.machines.firstOrNull { it.machineId == focus }?.let { shown = shown.dropLast(1) + it }
+        }
+        return JoinMachineTiles(shown, allGroups, showsAll = true, totalCount = total)
+    }
+
+    /** 右侧国框·机台 B·昨天, or 没有记录: the 上次加入 of the confirm page. */
+    fun joinLastJoinedLabel(profile: PlayerProfile): String {
+        val stableId = profile.lastJoinedMachineStableId
+        val atMillis = profile.lastJoinedAtMillis
+        if (stableId == null || atMillis == null) return "没有记录"
+        val ago = joinedAgoLabel(atMillis, System.currentTimeMillis())
+        val machine = configuredMachineIds.firstOrNull { queueRuleSettings.machineStableId(it) == stableId }
+        return if (machine != null) "${configuredMachineName(machine)}·$ago" else "已删除的机台·$ago"
+    }
+
+    /** Why nothing can be joined at the machine selected now; null when it can. */
+    fun joinBlockedReason(): String? = when {
+        !acceptingNewRegistrations -> "闭店收尾期间不再接收新的排队登记。"
+        selectedMachine?.let { !statusFor(it).isOperational || queueFor(it).registrationCount >= 20 } == true ->
+            "${configuredMachineName(selectedMachine!!)} 当前不能接收新的登记。"
+        else -> null
     }
 
     fun continueRegistrationStart(batch: Boolean, libraryProfileId: String? = null) {
         if (libraryProfileId != null) {
             val profile = playerProfiles.firstOrNull { it.id == libraryProfileId } ?: return
             if (playerProfileAlreadyRegistered(profile)) return
+        }
+        if (!batch) {
+            resetJoinFlow(preset = null)
+            val profile = libraryProfileId?.let { id -> playerProfiles.firstOrNull { it.id == id } }
+            if (profile != null) {
+                // From a profile of the library opened on its own: its confirm page at once.
+                joiningFromProfileLibrary = true
+                openJoinConfirm(profile, fromLibrary = false)
+            } else {
+                screen = Screen.JOIN_PROFILES
+            }
+            return
         }
         joiningFromProfileLibrary = libraryProfileId != null
         selectedPlayerProfileId = libraryProfileId
@@ -4273,24 +4515,8 @@ internal fun RegistrationApp() {
     }
 
     fun continueRegistrationForMachine(machineId: MachineId) {
-        joiningFromProfileLibrary = false
-        isBatchFlow = false
-        batchFromJoinFlow = false
-        selectedMachine = machineId
-        joinAlsoQueuesAtPairedMachine = false
-        joinAllowsPassing = false
-        mobileRegistrationSession = null
-        mobileRegistrationFailureDetail = null
-        draftId = ""
-        temporarySelected = false
-        selectedPreference = if (
-            queueRuleSettings.machineConfiguration(machineId).capacity == 1
-        ) {
-            PlayPreference.SOLO
-        } else {
-            PlayPreference.OPEN_TO_JOIN
-        }
-        screen = Screen.CREATE_REGISTRATION
+        resetJoinFlow(preset = machineId)
+        screen = Screen.JOIN_PROFILES
     }
 
     fun requestMobileRegistrationSession() {
@@ -4630,12 +4856,29 @@ internal fun RegistrationApp() {
         screen = Screen.BATCH_AMOUNT
     }
 
-    /** Back to the 选择登记方式 page of the join flow, or to its machine step. */
+    /** Back to the first page of 加入排队. */
     fun leaveBatchForJoinFlow(toMachine: Boolean) {
         isBatchFlow = false
         batchFromJoinFlow = false
         temporarySelected = false
-        screen = if (toMachine) Screen.MACHINE else Screen.CREATE_REGISTRATION
+        selectedMachine = joinPresetMachine
+        screen = Screen.JOIN_PROFILES
+    }
+
+    /** 批量创建登记 at the end of the first page: the batch flow, which comes back there. */
+    fun startBatchFromJoinProfiles() {
+        isBatchFlow = true
+        batchFromJoinFlow = true
+        val preset = joinPresetMachine?.takeIf { it in joinableMachineIds() }
+        if (preset != null) {
+            selectedMachine = preset
+            batchAmount = minOf(2, 20 - queueFor(preset).registrationCount).toString()
+            screen = Screen.BATCH_AMOUNT
+        } else {
+            selectedMachine = null
+            batchAmount = "2"
+            screen = Screen.MACHINE
+        }
     }
 
     /** The summary pane of batch creation chosen inside the join flow (batch-entry-mockup.html). */
@@ -4765,6 +5008,25 @@ internal fun RegistrationApp() {
         if (registrationAdded) showNewRegistrationFeedback(machineId, registrationKey)
         screen = Screen.HOME
     }
+
+    /** 完成并加入排队 on the confirm page or the temporary one: the closing warning first, once. */
+    fun submitJoin() {
+        val machineId = selectedMachine ?: return
+        if (
+            machineId !in closingWarningAcknowledgedMachineIds &&
+            registrationLikelyAfterClosing(machineId)
+        ) {
+            joinClosingWarningRequest = JoinClosingWarningRequest(
+                requestedMachineId = machineId,
+                lateMachineIds = listOf(machineId),
+                joinableMachineIds = joinableMachineIds(),
+                completesJoin = true
+            )
+            return
+        }
+        if (screen == Screen.JOIN_TEMPORARY) completeRegistration() else completePlayerProfileRegistration()
+    }
+
 
     fun beginFriendPreferenceRegistration() {
         val machineId = selectedMachine ?: return
@@ -4966,14 +5228,15 @@ internal fun RegistrationApp() {
             Screen.MACHINE,
             Screen.CREATE_REGISTRATION,
             Screen.PREFERENCE,
-            Screen.BATCH_AMOUNT
+            Screen.BATCH_AMOUNT,
+            Screen.JOIN_PROFILES,
+            Screen.JOIN_TEMPORARY
         )
-        val profileJoinFlow = selectedMachine != null &&
-            playerProfileContext == PlayerProfileContext.JOIN_QUEUE &&
-            screen in setOf(
-                Screen.PLAYER_LIBRARY,
-                Screen.PLAYER_PROFILE_DETAIL,
-                Screen.PLAYER_PROFILE_EDITOR
+        // The library and the confirm page belong to 加入排队 in its context, with or without a
+        // machine selected yet; the editor only while a machine is (as before).
+        val profileJoinFlow = playerProfileContext == PlayerProfileContext.JOIN_QUEUE && (
+            screen in setOf(Screen.PLAYER_LIBRARY, Screen.PLAYER_PROFILE_DETAIL) ||
+                (selectedMachine != null && screen == Screen.PLAYER_PROFILE_EDITOR)
             )
         if (ordinaryJoinFlow || profileJoinFlow) {
             joiningFromProfileLibrary = false
@@ -6266,6 +6529,11 @@ internal fun RegistrationApp() {
         removeStagedFriendPairRegistration()
         inactivityWarningSeconds = null
         selectedMachine = null
+        joinPresetMachine = null
+        joinMachineCaption = null
+        joinConfirmFromLibrary = false
+        joinAlsoQueuesAtPairedMachine = false
+        joinAllowsPassing = false
         isBatchFlow = false
         batchFromJoinFlow = false
         draftId = ""
@@ -6521,6 +6789,7 @@ internal fun RegistrationApp() {
         Screen.SETTINGS,
         Screen.CREATE_REGISTRATION,
         Screen.PREFERENCE,
+        Screen.JOIN_TEMPORARY,
         Screen.PLAYER_PROFILE_EDITOR,
         Screen.PLAYER_PROFILE_DETAIL,
         Screen.BATCH_AMOUNT -> true
@@ -7015,6 +7284,61 @@ internal fun RegistrationApp() {
                             onBack = { screen = Screen.HOME }
                         )
 
+                        Screen.JOIN_PROFILES -> JoinProfilesScreen(
+                            profiles = playerProfiles,
+                            searchQuery = playerProfileSearch,
+                            onSearchQueryChange = {
+                                playerProfileSearch = it
+                                hostActivity?.recordUserInteraction()
+                            },
+                            gridState = joinProfilesGridState,
+                            onSiteCodes = shownOnSiteCodes,
+                            codeMachineId = joinPresetMachine,
+                            codeMachineName = joinPresetMachine?.let(::configuredMachineName),
+                            onEnlargeCode = { onSiteCodeEnlarged = true },
+                            queuedLine = queuedPlayerProfileLines(exceptKey = null),
+                            recentRegistrations = {
+                                recentRegistrations(
+                                    configuredMachineIds.flatMap { queueFor(it).allRegistrations },
+                                    playerProfiles
+                                )
+                            },
+                            onProfileClick = { openJoinConfirm(it, fromLibrary = false) },
+                            onOpenLibrary = { openPlayerLibrary(PlayerProfileContext.JOIN_QUEUE) },
+                            onNewProfile = ::openNewPlayerProfile,
+                            onTemporaryRegistration = ::openJoinTemporary,
+                            onBatch = ::startBatchFromJoinProfiles,
+                            onBack = { screen = Screen.HOME }
+                        )
+
+                        Screen.JOIN_TEMPORARY -> JoinTemporaryScreen(
+                            draftId = draftId,
+                            idAlreadyRegistered = draftId.isNotBlank() && idAlreadyExists(draftId),
+                            onIdChange = {
+                                draftId = limitCodePointLength(it, 18)
+                                hostActivity?.recordUserInteraction()
+                            },
+                            onGenerateId = { draftId = randomUnusedId() },
+                            onSuggestNicknames = { count ->
+                                generateSequence { randomUnusedId() }.take(count * 4)
+                                    .distinct().filter { it != draftId }.take(count).toList()
+                            },
+                            tiles = joinMachineTiles(),
+                            selectedMachineId = selectedMachine,
+                            machineCaption = joinMachineCaption,
+                            onMachineClick = ::chooseJoinMachine,
+                            singlePlayerMachine = selectedMachine?.let {
+                                queueRuleSettings.machineConfiguration(it).capacity == 1
+                            } == true,
+                            selectedPreference = selectedPreference,
+                            onPreferenceChange = { selectedPreference = it },
+                            soloPassingOption = soloPassingJoinOption(profileId = null),
+                            onFriendPair = ::beginFriendPreferenceRegistration,
+                            blockedReason = joinBlockedReason(),
+                            onComplete = ::submitJoin,
+                            onBack = ::returnToJoinProfiles
+                        )
+
                         Screen.MACHINE -> MachineSelectionScreen(
                             machines = configuredMachines,
                             batch = isBatchFlow,
@@ -7022,7 +7346,9 @@ internal fun RegistrationApp() {
                             newRegistrationWaits = homeNewRegistrationWaits,
                             onSiteCodes = shownOnSiteCodes,
                             onBack = {
-                                if (joiningFromProfileLibrary) {
+                                if (isBatchFlow && batchFromJoinFlow) {
+                                    leaveBatchForJoinFlow(toMachine = true)
+                                } else if (joiningFromProfileLibrary) {
                                     joiningFromProfileLibrary = false
                                     selectedMachine = null
                                     playerProfileContext = PlayerProfileContext.BROWSE
@@ -7129,7 +7455,7 @@ internal fun RegistrationApp() {
                             summary = when (playerProfileContext) {
                                 PlayerProfileContext.CLAIM_REGISTRATION -> claimFlowSummary(1)
                                 PlayerProfileContext.FRIEND_PAIR -> friendPairFlowSummary(0)
-                                PlayerProfileContext.JOIN_QUEUE -> joinFlowSummary(JoinFlowPage.PROFILE)
+                                PlayerProfileContext.JOIN_QUEUE -> null
                                 PlayerProfileContext.BROWSE -> null
                             },
                             title = when (playerProfileContext) {
@@ -7144,19 +7470,28 @@ internal fun RegistrationApp() {
                                 PlayerProfileContext.FRIEND_PAIR ->
                                     "选择朋友的玩家资料，确认后创建登记并组成固定组合。"
                                 PlayerProfileContext.JOIN_QUEUE ->
-                                    "选择玩家资料后，确认本次游玩偏好即可加入排队。"
+                                    "选择玩家资料后，确认机台和本次游玩偏好即可加入排队。"
                                 PlayerProfileContext.BROWSE ->
                                     "共 ${playerProfiles.size} 份玩家资料。点击资料可以查看和编辑。"
                             },
                             queuedProfilesOpen = playerProfileContext == PlayerProfileContext.BROWSE,
-                            columns = if (playerProfileContext == PlayerProfileContext.BROWSE) 4 else 3,
+                            columns = if (
+                                playerProfileContext == PlayerProfileContext.BROWSE ||
+                                playerProfileContext == PlayerProfileContext.JOIN_QUEUE
+                            ) 4 else 3,
                             onSearchQueryChange = {
                                 playerProfileSearch = it
                                 hostActivity?.recordUserInteraction()
                             },
                             onSortModeChange = { playerProfileSort = it },
                             onNewProfile = ::openNewPlayerProfile,
-                            onProfileClick = ::openPlayerProfile,
+                            onProfileClick = { profile ->
+                                if (playerProfileContext == PlayerProfileContext.JOIN_QUEUE) {
+                                    openJoinConfirm(profile, fromLibrary = true)
+                                } else {
+                                    openPlayerProfile(profile)
+                                }
+                            },
                             // A profile that already has a registration is refused here, with
                             // the sentence its confirmation page gives (approved 2026-11-26).
                             queuedLine = queuedPlayerProfileLines(
@@ -7185,12 +7520,7 @@ internal fun RegistrationApp() {
                                         screen = Screen.CLAIM_REGISTRATION
                                     PlayerProfileContext.FRIEND_PAIR ->
                                         returnToFriendPairDialog()
-                                    PlayerProfileContext.JOIN_QUEUE -> {
-                                        // The tick box followed the profile that was looked
-                                        // at; a temporary registration starts without it.
-                                        joinAllowsPassing = false
-                                        screen = Screen.CREATE_REGISTRATION
-                                    }
+                                    PlayerProfileContext.JOIN_QUEUE -> returnToJoinProfiles()
                                     PlayerProfileContext.BROWSE -> screen = Screen.HOME
                                 }
                             }
@@ -7385,67 +7715,97 @@ internal fun RegistrationApp() {
                                     onBack = { screen = Screen.PLAYER_LIBRARY }
                                 )
                             } else {
-                                PlayerProfileDetailScreen(
-                                    profile = profile,
-                                    summary = joinFlowSummary(JoinFlowPage.CONFIRM),
-                                    pairedQueueOption = pairedQueueJoinOption(profileId = profile?.id),
-                                    soloPassingOption = soloPassingJoinOption(profileId = profile?.id),
-                                    selectedPreference = profileJoinPreference,
-                                    rememberPreference = rememberProfileJoinPreference,
-                                    alreadyRegistered = profile?.let(::playerProfileAlreadyRegistered) == true,
-                                    machineLabel = selectedMachine
-                                        ?.let(::configuredMachineName)
-                                        ?: "所选机台",
-                                    singlePlayerMachine = selectedMachine?.let {
-                                        queueRuleSettings.machineConfiguration(it).capacity == 1
-                                    } == true,
-                                    machineAvailable = selectedMachine?.let { machineId ->
-                                        acceptingNewRegistrations &&
-                                            statusFor(machineId).isOperational &&
-                                            queueFor(machineId).registrationCount < 20
-                                    } == true,
-                                    webAccountBindingEnabled = cloudSyncAvailable &&
-                                        queueRuleSettings.websiteSyncEnabled &&
-                                        queueCommandClient.isConfigured &&
-                                        terminalInstallation.allowsOnlineAccess(
-                                            queueRuleSettings.queueSyncEndpoint
-                                        ),
-                                    webAccountBindingLoading =
-                                        playerAccountBindingLoading &&
-                                            playerAccountBindingProfileId == profile?.id,
-                                    webAccountBindingDisabledReason = when {
-                                        !cloudSyncAvailable ||
-                                            !queueRuleSettings.websiteSyncEnabled ||
-                                            !queueCommandClient.isConfigured ->
-                                            "请先在应用设置中配置并开启与服务端同步。"
-                                        terminalInstallation.registrationState ==
-                                            TerminalInstallationRegistrationState.VENUE_MISMATCH ->
-                                            "当前服务器属于另一机厅，请先在应用设置中修正连接。"
-                                        else -> "正在核对服务器所属机厅，完成后才能绑定玩家账户。"
-                                    },
-                                    onPreferenceChange = { profileJoinPreference = it },
-                                    onRememberPreferenceChange = { rememberProfileJoinPreference = it },
-                                    onEditProfile = {
-                                        profile?.let {
-                                            openEditPlayerProfile(it, Screen.PLAYER_PROFILE_DETAIL)
+                                val returnFromConfirm = {
+                                    when {
+                                        joiningFromProfileLibrary -> {
+                                            // Opened from a profile of the library on its own.
+                                            joiningFromProfileLibrary = false
+                                            selectedMachine = null
+                                            playerProfileContext = PlayerProfileContext.BROWSE
+                                            screen = Screen.PLAYER_PROFILE_DETAIL
                                         }
-                                    },
-                                    onBindWebAccount = {
-                                        profile?.let(::requestPlayerAccountBinding)
-                                    },
-                                    onComplete = ::completePlayerProfileRegistration,
-                                    returnLabel = if (joiningFromProfileLibrary) "返回选择机台" else "返回玩家资料库",
-                                    onBack = {
-                                        screen = if (joiningFromProfileLibrary) Screen.MACHINE else Screen.PLAYER_LIBRARY
+                                        joinConfirmFromLibrary -> {
+                                            selectedMachine = joinPresetMachine
+                                            joinMachineCaption = null
+                                            joinAllowsPassing = false
+                                            joinAlsoQueuesAtPairedMachine = false
+                                            screen = Screen.PLAYER_LIBRARY
+                                        }
+                                        else -> returnToJoinProfiles()
                                     }
-                                )
+                                }
+                                when {
+                                    profile == null -> FlowUnavailablePage(
+                                        summary = null,
+                                        title = "找不到这份玩家资料",
+                                        subtitle = "资料可能已经发生变化，请返回后重新选择。",
+                                        returnLabel = "返回",
+                                        onBack = returnFromConfirm
+                                    )
+                                    profile.needsCompletionBeforeUse() -> IncompletePlayerProfileScreen(
+                                        profile = profile,
+                                        summary = null,
+                                        continuation = "加入排队",
+                                        returnLabel = "返回",
+                                        onEditProfile = {
+                                            openEditPlayerProfile(profile, Screen.PLAYER_PROFILE_DETAIL)
+                                        },
+                                        onBack = returnFromConfirm
+                                    )
+                                    else -> JoinConfirmScreen(
+                                        profile = profile,
+                                        lastJoined = joinLastJoinedLabel(profile),
+                                        tiles = joinMachineTiles(),
+                                        selectedMachineId = selectedMachine,
+                                        machineCaption = joinMachineCaption,
+                                        onMachineClick = ::chooseJoinMachine,
+                                        pairedQueueOption = pairedQueueJoinOption(profileId = profile.id),
+                                        soloPassingOption = soloPassingJoinOption(profileId = profile.id),
+                                        singlePlayerMachine = selectedMachine?.let {
+                                            queueRuleSettings.machineConfiguration(it).capacity == 1
+                                        } == true,
+                                        selectedPreference = profileJoinPreference,
+                                        rememberPreference = rememberProfileJoinPreference,
+                                        onPreferenceChange = { profileJoinPreference = it },
+                                        onRememberPreferenceChange = { rememberProfileJoinPreference = it },
+                                        webAccountBindingEnabled = cloudSyncAvailable &&
+                                            queueRuleSettings.websiteSyncEnabled &&
+                                            queueCommandClient.isConfigured &&
+                                            terminalInstallation.allowsOnlineAccess(
+                                                queueRuleSettings.queueSyncEndpoint
+                                            ),
+                                        webAccountBindingLoading =
+                                            playerAccountBindingLoading &&
+                                                playerAccountBindingProfileId == profile.id,
+                                        webAccountBindingDisabledReason = when {
+                                            !cloudSyncAvailable ||
+                                                !queueRuleSettings.websiteSyncEnabled ||
+                                                !queueCommandClient.isConfigured ->
+                                                "请先在应用设置中配置并开启与服务端同步。"
+                                            terminalInstallation.registrationState ==
+                                                TerminalInstallationRegistrationState.VENUE_MISMATCH ->
+                                                "当前服务器属于另一机厅，请先在应用设置中修正连接。"
+                                            else -> "正在核对服务器所属机厅，完成后才能绑定玩家账户。"
+                                        },
+                                        onEditProfile = {
+                                            openEditPlayerProfile(profile, Screen.PLAYER_PROFILE_DETAIL)
+                                        },
+                                        onBindWebAccount = { requestPlayerAccountBinding(profile) },
+                                        blockedReason = if (playerProfileAlreadyRegistered(profile)) {
+                                            "这名玩家已经有一份有效登记，不能重复加入。"
+                                        } else {
+                                            joinBlockedReason()
+                                        },
+                                        onComplete = ::submitJoin,
+                                        onBack = returnFromConfirm
+                                    )
+                                }
                             }
                         }
-
                         Screen.BATCH_AMOUNT -> BatchAmountScreen(
                             amount = batchAmount,
                             maximum = selectedMachine?.let { 20 - queueFor(it).registrationCount } ?: 20,
-                            summary = if (batchFromJoinFlow) joinFlowBatchSummary() else batchFlowSummary(1),
+                            summary = batchFlowSummary(1),
                             singlePlayerMachine = selectedMachine?.let {
                                 queueRuleSettings.machineConfiguration(it).capacity == 1
                             } == true,
@@ -7457,7 +7817,8 @@ internal fun RegistrationApp() {
                                 batchAmount = ((batchAmount.toIntOrNull() ?: 1) + 1).coerceAtMost(maximum).toString()
                             },
                             onBack = {
-                                if (batchFromJoinFlow) leaveBatchForJoinFlow(toMachine = false)
+                                // Opened with a machine from the first page: straight back there.
+                                if (batchFromJoinFlow && joinPresetMachine != null) leaveBatchForJoinFlow(toMachine = false)
                                 else screen = Screen.MACHINE
                             },
                             onComplete = ::completeBatch
@@ -8264,7 +8625,7 @@ internal fun RegistrationApp() {
                             onDismiss = {
                                 if (stagedFriendPairRegistration == selection) {
                                     removeStagedFriendPairRegistration(selection)
-                                    screen = Screen.PREFERENCE
+                                    screen = Screen.JOIN_TEMPORARY
                                 }
                                 friendPairTarget = null
                             },
@@ -8372,7 +8733,7 @@ internal fun RegistrationApp() {
                         LaunchedEffect(selection, queue) {
                             if (stagedFriendPairRegistration == selection) {
                                 stagedFriendPairRegistration = null
-                                screen = Screen.PREFERENCE
+                                screen = Screen.JOIN_TEMPORARY
                             }
                             friendPairTarget = null
                         }
@@ -8586,6 +8947,9 @@ internal fun RegistrationApp() {
                                             batch = false,
                                             libraryProfileId = request.libraryProfileId
                                         )
+                                    request.continueInJoinPage ->
+                                        applyJoinMachine(request.requestedMachineId)
+                                    request.completesJoin -> submitJoin()
                                     request.continueFromMachineSelection ->
                                         continueSelectedRegistrationMachine(request.requestedMachineId)
                                     statusFor(request.requestedMachineId).isOperational &&
@@ -10015,6 +10379,22 @@ internal fun RegistrationApp() {
                         machineName = configuredMachineName(enlargedCodeMachine),
                         onDismiss = { onSiteCodeEnlarged = false }
                     )
+                } else if (onSiteCodeEnlarged && shownOnSiteCodes != null && screen == Screen.JOIN_PROFILES) {
+                    val presetMachine = joinPresetMachine
+                    if (presetMachine != null) {
+                        OnSiteCodeDialog(
+                            codes = shownOnSiteCodes,
+                            machineId = presetMachine,
+                            machineName = configuredMachineName(presetMachine),
+                            onDismiss = { onSiteCodeEnlarged = false }
+                        )
+                    } else {
+                        HomeOnSiteCodeDialog(
+                            codes = shownOnSiteCodes,
+                            checkInOnly = !acceptingNewRegistrations,
+                            onDismiss = { onSiteCodeEnlarged = false }
+                        )
+                    }
                 } else if (onSiteCodeEnlarged && shownOnSiteCodes != null && registrationOpen && screen == Screen.HOME) {
                     HomeOnSiteCodeDialog(
                         codes = shownOnSiteCodes,
@@ -17081,7 +17461,7 @@ private fun FlowStepRow(number: Int, step: FlowStep) {
 
 /** A white group of rows with hairlines between them. */
 @Composable
-private fun FlowListGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun FlowListGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(CardRadius)
     Column(
         modifier.fillMaxWidth().clip(shape).background(CardBackground).border(1.dp, Separator, shape),
@@ -17090,7 +17470,7 @@ private fun FlowListGroup(modifier: Modifier = Modifier, content: @Composable Co
 }
 
 @Composable
-private fun FlowChevron(tint: Color = FaintMarkColor, size: Dp = 24.dp) {
+internal fun FlowChevron(tint: Color = FaintMarkColor, size: Dp = 24.dp) {
     Icon(
         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
         contentDescription = null,
@@ -17101,7 +17481,7 @@ private fun FlowChevron(tint: Color = FaintMarkColor, size: Dp = 24.dp) {
 
 /** A heading such as 也可以 that separates a second group of choices. */
 @Composable
-private fun FlowSectionLabel(text: String) {
+internal fun FlowSectionLabel(text: String) {
     Row(Modifier.fillMaxWidth().padding(top = QueueSpacing.L), verticalAlignment = Alignment.CenterVertically) {
         Text(text, color = SecondaryText, fontSize = QueueTextSize.Caption, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.width(10.dp))
@@ -17191,7 +17571,7 @@ private fun FlowProfileCard(
 
 /** 编辑 on a [FlowProfileCard]: a small tinted button, greyed when the profile is locked. */
 @Composable
-private fun WebAccountBindingButton(
+internal fun WebAccountBindingButton(
     enabled: Boolean,
     loading: Boolean,
     disabledReason: String,
@@ -17286,7 +17666,7 @@ private fun PlayerProfileBrowseScreen(
 }
 
 @Composable
-private fun FlowProfileEditButton(profile: PlayerProfile, onEditProfile: () -> Unit) {
+internal fun FlowProfileEditButton(profile: PlayerProfile, onEditProfile: () -> Unit) {
     val context = LocalContext.current
     Box(
         Modifier.height(40.dp).clip(RoundedCornerShape(10.dp))
@@ -17738,7 +18118,7 @@ private fun TemporaryRegistrationNicknamePage(
  * turns blue while typing and red on an error, and an optional control inside on the right.
  */
 @Composable
-private fun FlowTextField(
+internal fun FlowTextField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
@@ -18749,7 +19129,7 @@ private fun PlayerProfileDetailScreen(
 /** A step that can no longer go on because what it was about has changed. */
 @Composable
 private fun FlowUnavailablePage(
-    summary: FlowSummary,
+    summary: FlowSummary?,
     title: String,
     subtitle: String,
     onBack: () -> Unit,
@@ -18944,7 +19324,7 @@ private fun ClaimPlayerProfileDetailScreen(
 @Composable
 private fun IncompletePlayerProfileScreen(
     profile: PlayerProfile,
-    summary: FlowSummary,
+    summary: FlowSummary?,
     continuation: String,
     onEditProfile: () -> Unit,
     onBack: () -> Unit,
@@ -19032,7 +19412,7 @@ private fun ClaimPreferenceMismatchDialog(
 }
 
 @Composable
-private fun PlayerAvatar(profile: PlayerProfile, size: Dp) {
+internal fun PlayerAvatar(profile: PlayerProfile, size: Dp) {
     val colors = listOf(
         Color(0xFF2F6B9A), Color(0xFF3B7D5C), Color(0xFF8B5E83),
         Color(0xFFA05A4A), Color(0xFF58677C), Color(0xFF8A6A24)
@@ -19060,7 +19440,7 @@ private fun PlayerAvatar(profile: PlayerProfile, size: Dp) {
 }
 
 @Composable
-private fun PlayerGenderMark(
+internal fun PlayerGenderMark(
     gender: PlayerGender,
     hideUndisclosed: Boolean,
     fontSize: TextUnit = 15.sp
@@ -19075,13 +19455,13 @@ private fun PlayerGenderMark(
     )
 }
 
-private fun playerGenderSymbol(gender: PlayerGender): String = when (gender) {
+internal fun playerGenderSymbol(gender: PlayerGender): String = when (gender) {
     PlayerGender.MALE -> "♂"
     PlayerGender.FEMALE -> "♀"
     PlayerGender.UNDISCLOSED -> "—"
 }
 
-private fun playerGenderColor(gender: PlayerGender): Color = when (gender) {
+internal fun playerGenderColor(gender: PlayerGender): Color = when (gender) {
     PlayerGender.MALE -> Color(0xFF1479D1)
     PlayerGender.FEMALE -> Color(0xFFE04B87)
     PlayerGender.UNDISCLOSED -> TertiaryText
@@ -19171,7 +19551,7 @@ internal data class SoloPassingOption(
  * [passing] is offered, its tick box sits inside the 单人游玩 row (solo-pass-mockup.html).
  */
 @Composable
-private fun PlayPreferenceChoiceGroup(
+internal fun PlayPreferenceChoiceGroup(
     selected: PlayPreference?,
     onSelect: (PlayPreference) -> Unit,
     passing: SoloPassingOption? = null
@@ -19208,7 +19588,7 @@ private fun PlayPreferenceChoiceGroup(
  * of its own.
  */
 @Composable
-private fun SoloPassingChoice(
+internal fun SoloPassingChoice(
     option: SoloPassingOption,
     nested: Boolean,
     /** Above a consent tick row: the tick box and the text start where that row's do. */
@@ -23425,7 +23805,7 @@ private fun rememberOnSiteLink(codes: OnSiteCodes, machineId: MachineId?): Strin
 
 /** An on-site code: white, with a thin border, the code nearly filling it (mockup join-qr). */
 @Composable
-private fun OnSiteQrImage(codes: OnSiteCodes, machineId: MachineId?, size: Dp, padding: Dp = 5.dp) {
+internal fun OnSiteQrImage(codes: OnSiteCodes, machineId: MachineId?, size: Dp, padding: Dp = 5.dp) {
     val link = rememberOnSiteLink(codes, machineId)
     val bitmap = remember(link) { createQrCodeBitmap(link, margin = 1) }
     val shape = RoundedCornerShape(if (size > 100.dp) 10.dp else 8.dp)
@@ -25870,7 +26250,7 @@ private fun rememberCurrentTimeMillisState(): State<Long> {
  * text as the exact time, and composes again once a minute instead of every second.
  */
 @Composable
-private fun rememberCurrentMinuteMillis(): Long {
+internal fun rememberCurrentMinuteMillis(): Long {
     val nowMillis = rememberCurrentTimeMillisState()
     val minuteMillis by remember(nowMillis) {
         derivedStateOf { nowMillis.value / 60_000L * 60_000L }
@@ -26775,7 +27155,7 @@ private fun playPreferenceLabel(preference: PlayPreference): String = when (pref
     PlayPreference.OPEN_TO_JOIN -> "允许他人加入"
 }
 
-private fun profilePreferenceLabel(preference: ProfilePlayPreference): String = when (preference) {
+internal fun profilePreferenceLabel(preference: ProfilePlayPreference): String = when (preference) {
     ProfilePlayPreference.SOLO -> "单人游玩"
     ProfilePlayPreference.OPEN_TO_JOIN -> "允许他人加入"
     ProfilePlayPreference.ASK_EVERY_TIME -> "每次询问"
@@ -27046,7 +27426,7 @@ private fun AddMachinePairDialogs(
  * advance, and is grey with the reason in place of the explanation when it cannot be changed.
  */
 @Composable
-private fun FlowPairedMachineChoice(option: PairedMachineQueueJoinOption) {
+internal fun FlowPairedMachineChoice(option: PairedMachineQueueJoinOption) {
     FlowListGroup {
         FlowListRow(
             title = pairedMachineArrangementLabel(option.pairedMachineLabel),
