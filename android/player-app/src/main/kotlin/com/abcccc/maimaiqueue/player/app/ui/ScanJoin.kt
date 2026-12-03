@@ -213,6 +213,7 @@ private fun ConfirmPage(join: ScanJoinState, view: QueueView?, callbacks: ScanJo
     ) {
         ProfileSummaryCard(profile, view.ownAvatarUrl(profile.profileId, profile.publicPlayerId))
         SectionLabel("排队机台")
+        if (session.machineChoice && state.machineCaption.isNotEmpty()) FieldHelp(state.machineCaption)
         RowGroup {
             if (session.machineChoice) {
                 // J1-p2: the code on the terminal's home page names no machine; the machines are

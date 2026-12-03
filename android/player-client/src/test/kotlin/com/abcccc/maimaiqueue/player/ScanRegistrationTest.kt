@@ -84,7 +84,10 @@ class ScanRegistrationTest {
     }
 
     // The session of the code on the terminal's home page: no machine; the phone chooses one (S7).
-    private fun unboundSessionPayload(firstAvailable: Boolean = true) = sessionPayload().apply {
+    private fun unboundSessionPayload(
+        firstAvailable: Boolean = true,
+        profiles: List<JSONObject> = listOf(profile())
+    ) = sessionPayload(profiles = profiles).apply {
         put(
             "session",
             JSONObject().put("machine_id", JSONObject.NULL).put("machine_name", JSONObject.NULL)
@@ -109,14 +112,16 @@ class ScanRegistrationTest {
     }
 
     @Test
-    fun aCodeWithoutAMachineStartsWithTheFirstThatCanBeJoined() {
+    fun aCodeWithoutAMachineStartsWithTheMachineJoinedLast() {
+        // As the terminal's confirm page selects it (join-flow-redesign-2026-12), although B waits less.
         val server = ScriptedScan(
             "result" to open,
-            "session" to { unboundSessionPayload() },
+            "session" to { unboundSessionPayload(profiles = listOf(profile { put("last_joined_machine_id", "A") })) },
             "submit" to { JSONObject().put("status", "PENDING") }
         )
         val flow = open(server)
         assertEquals(ScanStep.CONFIRM, flow.state.step)
+        assertEquals(ScanRegistrationRules.LAST_JOINED_CAPTION, flow.state.machineCaption)
         val session = flow.state.data!!.session!!
         assertTrue(session.machineChoice)
         assertEquals("A", session.machineId)
@@ -128,6 +133,7 @@ class ScanRegistrationTest {
         assertEquals("很快可以游玩", ScanRegistrationRules.machineChoiceWait(machines[1]))
         // Machine B takes one player: the registration plays alone there.
         flow.chooseMachine("B")
+        assertEquals(ScanRegistrationRules.CHOSEN_CAPTION, flow.state.machineCaption)
         val chosen = flow.state.data!!.session!!
         assertEquals("B", chosen.machineId)
         assertTrue(ScanRegistrationRules.singlePlayerMachine(chosen))
@@ -135,6 +141,26 @@ class ScanRegistrationTest {
         flow.submit(ScanChoices("SOLO"), null)
         assertEquals("B", server.sent.single().getString("machine_id"))
         assertEquals("SOLO", server.sent.single().getString("preference"))
+    }
+
+    @Test
+    fun withoutARecordTheShortestWaitIsSelected() {
+        val flow = open(ScriptedScan("result" to open, "session" to { unboundSessionPayload() }))
+        assertEquals("B", flow.state.data!!.session!!.machineId)
+        assertEquals(ScanRegistrationRules.NO_RECORD_CAPTION, flow.state.machineCaption)
+    }
+
+    @Test
+    fun aMachineThatMayEndAfterClosingIsNotSelected() {
+        // A, joined last, waits 18 minutes and the venue closes in 10: B is selected instead.
+        val payload = unboundSessionPayload(profiles = listOf(profile { put("last_joined_machine_id", "A") }))
+            .put("business_hours", JSONObject().put("enabled", true).put("closes_at", now + 10 * 60_000L))
+        val flow = ScanRegistrationFlow(
+            ScriptedScan("result" to open, "session" to { payload }), token, noWait,
+            newRequestId = { "req-1" }, clock = { now }
+        ).apply { open() }
+        assertEquals("B", flow.state.data!!.session!!.machineId)
+        assertEquals(ScanRegistrationRules.SHORTEST_CAPTION, flow.state.machineCaption)
     }
 
     @Test

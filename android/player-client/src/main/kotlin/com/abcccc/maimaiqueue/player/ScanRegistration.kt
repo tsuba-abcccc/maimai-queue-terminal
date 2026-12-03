@@ -65,7 +65,9 @@ data class ScanProfile(
     val pairedQueueExplanationShown: Boolean,
     val passingExplanationShown: Boolean,
     val lastAllowsPassing: Boolean,
-    val revision: Int
+    val revision: Int,
+    /** The machine the profile joined last, by its letter (last_joined_machine_id); selected again. */
+    val lastJoinedMachineId: String? = null
 ) {
     companion object {
         fun fromJson(source: JSONObject): ScanProfile? {
@@ -85,7 +87,8 @@ data class ScanProfile(
                 pairedQueueExplanationShown = source.flag("paired_machine_queueing_introduced"),
                 passingExplanationShown = source.flag("passing_introduced"),
                 lastAllowsPassing = source.flag("last_allows_passing"),
-                revision = jsNumber(source.value("profile_revision")).let { if (it.isNaN() || it == 0.0) 1 else it.toInt() }
+                revision = jsNumber(source.value("profile_revision")).let { if (it.isNaN() || it == 0.0) 1 else it.toInt() },
+                lastJoinedMachineId = source.string("last_joined_machine_id")?.takeIf(String::isNotEmpty)
             )
         }
     }
@@ -371,9 +374,26 @@ object ScanRegistrationRules {
         )
     }
 
-    /** The machine chosen first: the first that can be joined, as the online join chooses (J4). */
-    fun firstAvailableMachineId(data: ScanSessionData): String? =
-        data.machines.firstOrNull { it.available && !it.id.isNullOrEmpty() }?.id
+    /**
+     * The machine a code without one starts with, and why (join-flow-redesign-2026-12, as the
+     * terminal's confirm page and the website): the one the profile joined last, else the shortest
+     * new wait; never one that cannot be joined or may end after closing time. Null when no
+     * machine can be selected so: the player then chooses one.
+     */
+    fun preselectedMachine(data: ScanSessionData, profile: ScanProfile?, nowMillis: Long): Pair<String, String>? {
+        val candidates = data.machines.filter { machine ->
+            machine.available && !machine.id.isNullOrEmpty() &&
+                !WaitEstimateCopy.waitExtendsPastClosing(machine.estimatedWaitMinutes, data.closesAtMillis, nowMillis)
+        }
+        candidates.firstOrNull { it.id == profile?.lastJoinedMachineId }?.let { return it.id!! to LAST_JOINED_CAPTION }
+        val shortest = candidates.minByOrNull { it.estimatedWaitMinutes ?: Int.MAX_VALUE } ?: return null
+        return shortest.id!! to if (profile != null && profile.lastJoinedMachineId == null) NO_RECORD_CAPTION else SHORTEST_CAPTION
+    }
+
+    const val LAST_JOINED_CAPTION = "已选择上次加入的机台"
+    const val NO_RECORD_CAPTION = "没有上次加入的记录，已选择新登记预计等待最短的机台"
+    const val SHORTEST_CAPTION = "已选择新登记预计等待最短的机台"
+    const val CHOSEN_CAPTION = "已改选"
 
     /** The line under a machine's name in the choice (the website's machineChoices). */
     fun machineChoiceDescription(machine: ScanMachineEntry): String = when {
@@ -407,7 +427,9 @@ data class ScanState(
     val data: ScanSessionData? = null,
     val profile: ScanProfile? = null,
     /** The server no longer accepts the app's sign-in (401): the player is to sign in first (C2-c). */
-    val signInNeeded: Boolean = false
+    val signInNeeded: Boolean = false,
+    /** Why 排队机台 selected its machine, for a code without one (已选择上次加入的机台). */
+    val machineCaption: String = ""
 )
 
 /** The requests of a scan session (PlayerApi). */
@@ -426,7 +448,8 @@ class ScanRegistrationFlow(
     private val token: String,
     private val waiter: DeliveryWaiter,
     private val newRequestId: () -> String = { UUID.randomUUID().toString() },
-    private val onConfirming: () -> Unit = {}
+    private val onConfirming: () -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
     var state: ScanState = ScanState(ScanStep.LOADING)
         private set
@@ -445,13 +468,14 @@ class ScanRegistrationFlow(
                 val result = transport.readScanResult(token)
                 if (result.string("status") != "OPEN") return applyResult(result)
             }
-            val data = ScanSessionData.fromJson(transport.readScanSession(token)).withFirstMachineChosen()
-            val profile = data.profiles.firstOrNull()
+            val read = ScanSessionData.fromJson(transport.readScanSession(token))
+            val profile = read.profiles.firstOrNull()
+            val (data, caption) = read.withMachinePreselected(profile)
             when {
                 data.session == null -> ScanState(ScanStep.ERROR, errorDetail = SESSION_UNREADABLE)
                 profile == null -> ScanState(ScanStep.ERROR, errorDetail = OWN_PROFILE_MISSING, data = data)
-                profile.setupComplete -> ScanState(ScanStep.CONFIRM, data = data, profile = profile)
-                else -> ScanState(ScanStep.COMPLETE, data = data, profile = profile)
+                profile.setupComplete -> ScanState(ScanStep.CONFIRM, data = data, profile = profile, machineCaption = caption)
+                else -> ScanState(ScanStep.COMPLETE, data = data, profile = profile, machineCaption = caption)
             }
         } catch (error: Exception) {
             if ((error as? PlayerApiException)?.status == 401) {
@@ -469,16 +493,23 @@ class ScanRegistrationFlow(
     fun chooseMachine(machineId: String): ScanState {
         val data = state.data ?: return state
         val session = data.session?.takeIf { it.machineChoice } ?: return state
+        if (session.machineId == machineId) return state
         val chosen = ScanRegistrationRules.sessionWithMachine(data, session, machineId) ?: return state
-        state = state.copy(data = data.copy(session = chosen), errorDetail = "")
+        state = state.copy(
+            data = data.copy(session = chosen),
+            errorDetail = "",
+            machineCaption = ScanRegistrationRules.CHOSEN_CAPTION
+        )
         return state
     }
 
-    // A code without a machine starts with the first machine that can be joined, as J4 does.
-    private fun ScanSessionData.withFirstMachineChosen(): ScanSessionData {
-        val session = session?.takeIf { it.machineChoice && it.machineId.isNullOrEmpty() } ?: return this
-        val first = ScanRegistrationRules.firstAvailableMachineId(this) ?: return this
-        return copy(session = ScanRegistrationRules.sessionWithMachine(this, session, first) ?: session)
+    // A code without a machine starts with the machine the terminal would select
+    // (ScanRegistrationRules.preselectedMachine), or with none.
+    private fun ScanSessionData.withMachinePreselected(profile: ScanProfile?): Pair<ScanSessionData, String> {
+        val session = session?.takeIf { it.machineChoice && it.machineId.isNullOrEmpty() } ?: return this to ""
+        val (machineId, caption) = ScanRegistrationRules.preselectedMachine(this, profile, clock()) ?: return this to ""
+        val chosen = ScanRegistrationRules.sessionWithMachine(this, session, machineId) ?: return this to ""
+        return copy(session = chosen) to caption
     }
 
     /** 补全资料 done: on to 确认加入排队. */
