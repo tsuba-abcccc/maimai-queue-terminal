@@ -534,7 +534,11 @@ internal fun decideManagementQueueAction(
     }
     val updatedProfile = profileUsed?.takeIf {
         (it.lastUsedAtMillis ?: Long.MIN_VALUE) < appliedAtMillis
-    }?.recordUsage(maxOf(appliedAtMillis, profileUsed!!.updatedAtMillis + 1L))
+    }?.recordUsage(
+        maxOf(appliedAtMillis, profileUsed!!.updatedAtMillis + 1L),
+        // Joining, pairing with a friend and claiming all happen at the machine the command names.
+        joinedMachineStableId = state.machineStableIds[command.machineId]
+    )
     return ManagementQueueActionDecision.Apply(
         state = state.copy(
             queues = execution.state.queues,

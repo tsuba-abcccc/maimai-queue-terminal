@@ -276,6 +276,7 @@ internal fun decideRemoteQueueOperation(
                             exactRegistration.createdAtMillis,
                             profile.updatedAtMillis + 1L
                         ),
+                        joinedMachineStableId = command.machineId?.let(state.machineStableIds::get),
                         passingChoice = exactRegistration.allowsPassing.takeIf {
                             command.allowsPassing != null &&
                                 exactRegistration.preference == PlayPreference.SOLO
@@ -383,6 +384,7 @@ internal fun decideRemoteQueueOperation(
         val usedProfile = if ((profile.lastUsedAtMillis ?: Long.MIN_VALUE) < appliedAtMillis) {
             profile.recordUsage(
                 atMillis = maxOf(appliedAtMillis, profile.updatedAtMillis + 1L),
+                joinedMachineStableId = state.machineStableIds[machineId],
                 // As the retry above records it (review 2026-11-27).
                 passingChoice = allowsPassing.takeIf {
                     command.allowsPassing != null && resolvedPreference == PlayPreference.SOLO && !singlePlayerMachine
@@ -614,6 +616,7 @@ internal fun decideRemoteQueueOperation(
         val usedProfile = if ((profile.lastUsedAtMillis ?: Long.MIN_VALUE) < appliedAtMillis) {
             profile.recordUsage(
                 atMillis = maxOf(appliedAtMillis, profile.updatedAtMillis + 1L),
+                joinedMachineStableId = state.machineStableIds[machineId],
                 // 将本次选择保存为默认游玩偏好，以后不再询问。
                 preferenceToRemember = resolvedPreference.takeIf {
                     command.rememberPreference && !singlePlayerMachine

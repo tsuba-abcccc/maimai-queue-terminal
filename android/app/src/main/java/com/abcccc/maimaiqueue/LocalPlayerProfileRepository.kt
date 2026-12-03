@@ -207,7 +207,10 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                 pairedMachineQueueingIntroduced =
                     item.optBoolean("pairedMachineQueueingIntroduced", false),
                 lastAllowsPassing = item.optBoolean("lastAllowsPassing", false),
-                passingIntroduced = item.optBoolean("passingIntroduced", false)
+                passingIntroduced = item.optBoolean("passingIntroduced", false),
+                lastJoinedMachineStableId = item.optString("lastJoinedMachine", "")
+                    .takeIf { it.isNotBlank() },
+                lastJoinedAtMillis = item.optLong("lastJoinedAtMillis", 0L).takeIf { it > 0L }
             ).withCanonicalContact()
         }
         profiles
@@ -270,6 +273,8 @@ class LocalPlayerProfileRepository(context: Context) : PlayerProfileRepository {
                     if (profile.passingIntroduced) {
                         put("passingIntroduced", true)
                     }
+                    profile.lastJoinedMachineStableId?.let { put("lastJoinedMachine", it) }
+                    profile.lastJoinedAtMillis?.let { put("lastJoinedAtMillis", it) }
                 }
             )
         }

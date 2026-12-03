@@ -1241,7 +1241,10 @@ private fun parseSyncedPlayerProfile(source: JSONObject?): PlayerProfile? {
             pairedMachineQueueingIntroduced =
                 source.optBoolean("paired_machine_queueing_introduced", false),
             lastAllowsPassing = source.optBoolean("last_allows_passing", false),
-            passingIntroduced = source.optBoolean("passing_introduced", false)
+            passingIntroduced = source.optBoolean("passing_introduced", false),
+            lastJoinedMachineStableId = source.optString("last_joined_machine", "")
+                .takeIf { it.isNotBlank() && it != "null" },
+            lastJoinedAtMillis = source.optLong("last_joined_at", 0L).takeIf { it > 0L }
         ).withCanonicalContact()
     }.getOrNull()?.takeIf { profile ->
         runCatching { UUID.fromString(profile.id) }.isSuccess &&
@@ -2511,6 +2514,11 @@ internal fun buildQueueSyncSnapshot(
                         // Like the flag above: only ever sent as true.
                         if (profile.passingIntroduced) {
                             put("passing_introduced", true)
+                        }
+                        // Sent once known; the server keeps its own when a terminal leaves it out.
+                        if (profile.lastJoinedMachineStableId != null && profile.lastJoinedAtMillis != null) {
+                            put("last_joined_machine", profile.lastJoinedMachineStableId)
+                            put("last_joined_at", profile.lastJoinedAtMillis)
                         }
                     }
                 )

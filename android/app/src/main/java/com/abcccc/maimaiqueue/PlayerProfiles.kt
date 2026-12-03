@@ -107,7 +107,15 @@ data class PlayerProfile(
      * registration or a fixed pair). A record like [pairedMachineQueueingIntroduced]: it only
      * ever turns on and decides whether the explanation opens by itself the next time.
      */
-    val passingIntroduced: Boolean = false
+    val passingIntroduced: Boolean = false,
+    /**
+     * The machine this profile joined last, by its stable id, and when: the confirm page of 加入排队
+     * selects that machine again (join-flow-redesign-2026-12, approved 2026-12-03). Recorded with
+     * every registration made with the profile, on the terminal, from a phone or the management
+     * app; null until the first one after the redesign. A machine of this venue only.
+     */
+    val lastJoinedMachineStableId: String? = null,
+    val lastJoinedAtMillis: Long? = null
 ) {
     val hasValidContact: Boolean
         get() = normalizedQqNumber() != null && isValidQqNumber(normalizedQqNumber())
@@ -143,8 +151,12 @@ data class PlayerProfile(
         /** The explanation was shown where this registration was created, see the field. */
         pairedMachineQueueingIntroducedNow: Boolean = false,
         /** The answer to the passing tick box, where it was offered; null keeps the last one. */
-        passingChoice: Boolean? = null
+        passingChoice: Boolean? = null,
+        /** The machine the registration was made at; null keeps the last one. */
+        joinedMachineStableId: String? = null
     ): PlayerProfile = copy(
+        lastJoinedMachineStableId = joinedMachineStableId ?: lastJoinedMachineStableId,
+        lastJoinedAtMillis = if (joinedMachineStableId != null) atMillis else lastJoinedAtMillis,
         defaultPreference = preferenceToRemember?.toProfilePlayPreference() ?: defaultPreference,
         lastAllowsPassing = passingChoice ?: lastAllowsPassing,
         // The box was ticked where the registration was created, and the explanation shown there.

@@ -434,6 +434,8 @@ REQUIRED_DATABASE_COLUMNS = {
         "paired_machine_queueing_introduced",
         "last_allows_passing",
         "passing_introduced",
+        "last_joined_machine",
+        "last_joined_at",
         "notify_turn",
         "notify_check_in",
         "notify_registration",
@@ -1582,6 +1584,8 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
                 paired_machine_queueing_introduced INTEGER NOT NULL DEFAULT 0,
                 last_allows_passing INTEGER NOT NULL DEFAULT 0,
                 passing_introduced INTEGER NOT NULL DEFAULT 0,
+                last_joined_machine TEXT,
+                last_joined_at INTEGER,
                 received_at INTEGER NOT NULL,
                 PRIMARY KEY(device_id, profile_id)
             )
@@ -1614,6 +1618,8 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
             ("paired_machine_queueing_introduced", "INTEGER NOT NULL DEFAULT 0"),
             ("last_allows_passing", "INTEGER NOT NULL DEFAULT 0"),
             ("passing_introduced", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_joined_machine", "TEXT"),
+            ("last_joined_at", "INTEGER"),
         ):
             if column_name not in player_profile_columns:
                 connection.execute(
@@ -6498,8 +6504,8 @@ def upsert_player_profiles(
                  terminal_editing_allowed,
                  visited_venues_public, web_profile_revision,
                  paired_machine_queueing_introduced, last_allows_passing,
-                 passing_introduced, received_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 passing_introduced, last_joined_machine, last_joined_at, received_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device_id, profile_id) DO UPDATE SET
                 nickname = excluded.nickname,
                 gender = excluded.gender,
@@ -6551,6 +6557,22 @@ def upsert_player_profiles(
                     player_profile.passing_introduced,
                     excluded.passing_introduced
                 ),
+                -- The machine joined last: a terminal that leaves it out (older versions)
+                -- keeps what is stored, and an earlier join never replaces a later one.
+                last_joined_machine = CASE
+                    WHEN excluded.last_joined_at IS NOT NULL AND (
+                        player_profile.last_joined_at IS NULL
+                        OR excluded.last_joined_at >= player_profile.last_joined_at
+                    ) THEN excluded.last_joined_machine
+                    ELSE player_profile.last_joined_machine
+                END,
+                last_joined_at = CASE
+                    WHEN excluded.last_joined_at IS NOT NULL AND (
+                        player_profile.last_joined_at IS NULL
+                        OR excluded.last_joined_at >= player_profile.last_joined_at
+                    ) THEN excluded.last_joined_at
+                    ELSE player_profile.last_joined_at
+                END,
                 received_at = excluded.received_at
             """,
             (
@@ -6587,6 +6609,8 @@ def upsert_player_profiles(
                 int(profile["paired_machine_queueing_introduced"]),
                 int(profile["last_allows_passing"]),
                 int(profile["passing_introduced"]),
+                profile["last_joined_machine"],
+                profile["last_joined_at"],
                 received_at,
             ),
         )
@@ -8316,7 +8340,8 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                    public_player_id, avatar_reference, web_account_bound,
                    terminal_editing_allowed, visited_venues_public,
                    web_profile_revision, paired_machine_queueing_introduced,
-                   last_allows_passing, passing_introduced, received_at
+                   last_allows_passing, passing_introduced,
+                   last_joined_machine, last_joined_at, received_at
             FROM player_profile
             WHERE device_id = ?
             ORDER BY nickname, profile_id
@@ -8408,6 +8433,8 @@ def read_synced_profiles(*, allow_qq_filter: bool):
                     ),
                     "last_allows_passing": bool(row["last_allows_passing"]),
                     "passing_introduced": bool(row["passing_introduced"]),
+                    "last_joined_machine": row["last_joined_machine"],
+                    "last_joined_at": row["last_joined_at"],
                     "setup_version": row["setup_version"],
                     "profile_revision": row["profile_revision"],
                     "created_at": row["created_at"],
@@ -15214,6 +15241,14 @@ def normalize_private_profiles(
             read_boolean(value, "passing_introduced")
             if "passing_introduced" in value else False
         )
+        # The machine the profile joined last and when (join-flow-redesign-2026-12): sent
+        # together once known; older terminals leave both out.
+        last_joined_machine = read_optional_string(value, "last_joined_machine", maximum_length=32)
+        last_joined_at = read_optional_integer(value, "last_joined_at", minimum=1)
+        if last_joined_machine is not None and MACHINE_INTERNAL_ID_PATTERN.fullmatch(last_joined_machine) is None:
+            raise ValidationError("last_joined_machine 必须是机台内部编号。")
+        if (last_joined_machine is None) != (last_joined_at is None):
+            raise ValidationError("last_joined_machine 和 last_joined_at 必须同时提供。")
         last_used_at = read_optional_integer(value, "last_used_at", minimum=1)
         recent_usage_at = normalize_recent_usage_history(
             value.get("recent_usage_at") if "recent_usage_at" in value else None,
@@ -15252,6 +15287,8 @@ def normalize_private_profiles(
                 "paired_machine_queueing_introduced": paired_machine_queueing_introduced,
                 "last_allows_passing": last_allows_passing,
                 "passing_introduced": passing_introduced,
+                "last_joined_machine": last_joined_machine,
+                "last_joined_at": last_joined_at,
                 "legacy_revision": schema_version < 5,
                 "created_at": read_integer(value, "created_at", minimum=1),
                 "updated_at": read_integer(value, "updated_at", minimum=1),

@@ -243,6 +243,7 @@ internal fun decideMobileDeviceRegistration(
             },
             // The phone page opens the explanation before it sends a ticked box.
             pairedMachineQueueingIntroducedNow = command.alsoQueuesAtPairedMachine == true,
+            joinedMachineStableId = state.machineStableIds[command.machineId],
             // The profile remembers the answer for next time, where the page offered the box.
             passingChoice = command.allowsPassing.takeIf {
                 expectedPreference == PlayPreference.SOLO && !singlePlayerMachine
@@ -377,7 +378,8 @@ private fun profileAfterAppliedMobileRegistration(
             atMillis = maxOf(
                 registration.createdAtMillis,
                 profileBeforeUsage.updatedAtMillis + 1L
-            )
+            ),
+            joinedMachineStableId = state.machineStableIds[command.machineId]
         )
     } else {
         profileBeforeUsage

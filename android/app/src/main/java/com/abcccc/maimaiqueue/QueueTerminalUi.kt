@@ -3996,10 +3996,12 @@ internal fun RegistrationApp() {
         val passingChoice = joinAllowsPassing.takeIf {
             preference == PlayPreference.SOLO && !singlePlayerMachine
         }
+        val joinedMachineStableId = queueRuleSettings.machineStableId(machineId)
         val usedProfile = profile.recordUsage(
             atMillis = usageAtMillis,
             preferenceToRemember = preferenceToRemember,
-            passingChoice = passingChoice
+            passingChoice = passingChoice,
+            joinedMachineStableId = joinedMachineStableId
         )
         persistPlayerProfileForUser(
             profile = usedProfile,
@@ -4010,7 +4012,8 @@ internal fun RegistrationApp() {
                         latestProfile.updatedAtMillis + 1
                     ),
                     preferenceToRemember = preferenceToRemember,
-                    passingChoice = passingChoice
+                    passingChoice = passingChoice,
+                    joinedMachineStableId = joinedMachineStableId
                 )
             },
             failureDetail = "玩家资料的使用记录未能保存到本机，尚未加入排队；请稍后重试。"
@@ -4073,7 +4076,8 @@ internal fun RegistrationApp() {
         ) return
 
         val usageAtMillis = System.currentTimeMillis()
-        val usedProfile = profile.recordUsage(atMillis = usageAtMillis)
+        val joinedMachineStableId = queueRuleSettings.machineStableId(selection.machineId)
+        val usedProfile = profile.recordUsage(atMillis = usageAtMillis, joinedMachineStableId = joinedMachineStableId)
         persistPlayerProfileForUser(
             profile = usedProfile,
             latestProfileMutation = { latestProfile ->
@@ -4081,7 +4085,8 @@ internal fun RegistrationApp() {
                     atMillis = maxOf(
                         usageAtMillis,
                         latestProfile.updatedAtMillis + 1L
-                    )
+                    ),
+                    joinedMachineStableId = joinedMachineStableId
                 )
             },
             failureDetail = "朋友的玩家资料使用记录未能保存到本机，尚未创建登记；请稍后重试。"
@@ -4186,7 +4191,8 @@ internal fun RegistrationApp() {
             playerProfileAlreadyRegistered(profile, exceptKey = registration.key)
         ) return
         val usageAtMillis = System.currentTimeMillis()
-        val usedProfile = profile.recordUsage(atMillis = usageAtMillis)
+        val joinedMachineStableId = queueRuleSettings.machineStableId(selection.machineId)
+        val usedProfile = profile.recordUsage(atMillis = usageAtMillis, joinedMachineStableId = joinedMachineStableId)
         persistPlayerProfileForUser(
             profile = usedProfile,
             latestProfileMutation = { latestProfile ->
@@ -4194,7 +4200,8 @@ internal fun RegistrationApp() {
                     atMillis = maxOf(
                         usageAtMillis,
                         latestProfile.updatedAtMillis + 1
-                    )
+                    ),
+                    joinedMachineStableId = joinedMachineStableId
                 )
             },
             failureDetail = "玩家资料的使用记录未能保存到本机，尚未认领登记；请稍后重试。"

@@ -4814,6 +4814,60 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual(400, not_a_boolean.status_code)
         self.assertEqual("last_allows_passing 必须是布尔值。", not_a_boolean.get_json()["error"])
 
+    def test_last_joined_machine_of_a_profile_is_kept_and_sent_back(self):
+        # The machine a profile joined last (join-flow-redesign-2026-12): the confirm page of
+        # 加入排队 selects it again. Sent with its time; a terminal that leaves it out keeps the
+        # stored one, an earlier join never replaces a later one, and a new terminal gets it.
+        machine_a = "a" * 32
+        machine_b = "b" * 32
+
+        def upload(revision, **fields):
+            snapshot = self.uploaded_profile_snapshot(revision, **fields)
+            profile = snapshot["private_player_profiles"][0]
+            profile["profile_revision"] = revision
+            profile["updated_at"] = profile["created_at"] + revision
+            return self.client.post(
+                "/api/queue-status", json=snapshot, headers=self.headers
+            )
+
+        def stored():
+            profile = self.terminal_profile()
+            return profile["last_joined_machine"], profile["last_joined_at"]
+
+        self.assertEqual(204, upload(50).status_code)
+        never_joined = stored()
+        self.assertEqual(
+            204,
+            upload(51, last_joined_machine=machine_a, last_joined_at=1_800_000_000_000).status_code,
+        )
+        joined_a = stored()
+        self.assertEqual(204, upload(52).status_code)
+        after_an_older_terminal = stored()
+        self.assertEqual(
+            204,
+            upload(53, last_joined_machine=machine_b, last_joined_at=1_700_000_000_000).status_code,
+        )
+        after_an_earlier_join = stored()
+        self.assertEqual(
+            204,
+            upload(54, last_joined_machine=machine_b, last_joined_at=1_800_000_100_000).status_code,
+        )
+        joined_b = stored()
+        not_a_machine = upload(55, last_joined_machine="B", last_joined_at=1_800_000_200_000)
+        without_time = upload(56, last_joined_machine=machine_a)
+
+        self.assertEqual((None, None), never_joined)
+        self.assertEqual((machine_a, 1_800_000_000_000), joined_a)
+        self.assertEqual(joined_a, after_an_older_terminal)
+        self.assertEqual(joined_a, after_an_earlier_join)
+        self.assertEqual((machine_b, 1_800_000_100_000), joined_b)
+        self.assertEqual(400, not_a_machine.status_code)
+        self.assertEqual("last_joined_machine 必须是机台内部编号。", not_a_machine.get_json()["error"])
+        self.assertEqual(400, without_time.status_code)
+        self.assertEqual(
+            "last_joined_machine 和 last_joined_at 必须同时提供。", without_time.get_json()["error"]
+        )
+
     def paired_remote_snapshot(
         self,
         revision=60,

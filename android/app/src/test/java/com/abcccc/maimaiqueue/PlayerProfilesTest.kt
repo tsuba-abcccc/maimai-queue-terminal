@@ -306,6 +306,25 @@ class PlayerProfilesTest {
     }
 
     @Test
+    fun recordingUsageRemembersTheMachineJoined() {
+        val first = 200L * DAY
+        val machineA = "a".repeat(32)
+        val machineB = "b".repeat(32)
+        val joinedA = profile("1", "小雨").recordUsage(first, joinedMachineStableId = machineA)
+        assertEquals(machineA, joinedA.lastJoinedMachineStableId)
+        assertEquals(first, joinedA.lastJoinedAtMillis)
+
+        // A use that names no machine keeps the last one.
+        val used = joinedA.recordUsage(first + DAY)
+        assertEquals(machineA, used.lastJoinedMachineStableId)
+        assertEquals(first, used.lastJoinedAtMillis)
+
+        val joinedB = used.recordUsage(first + 2L * DAY, joinedMachineStableId = machineB)
+        assertEquals(machineB, joinedB.lastJoinedMachineStableId)
+        assertEquals(first + 2L * DAY, joinedB.lastJoinedAtMillis)
+    }
+
+    @Test
     fun recordingUsageKeepsOnlyTheNewestBoundedHistory() {
         val original = profile(
             "1",
