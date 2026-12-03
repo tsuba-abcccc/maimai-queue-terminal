@@ -548,15 +548,10 @@ internal fun RegistrationApp() {
     }
     var botQqNumber by remember { mutableStateOf<String?>(null) }
     var botFriendPromptQq by remember { mutableStateOf<String?>(null) }
-    var mobileRegistrationSession by remember {
-        mutableStateOf<MobileRegistrationSession?>(null)
-    }
     // The on-site codes (S7): what the server says is needed to draw them, and whether step 2's
     // code is shown enlarged.
     var onSiteCodes by remember { mutableStateOf<OnSiteCodes?>(null) }
     var onSiteCodeEnlarged by remember { mutableStateOf(false) }
-    var mobileRegistrationLoading by remember { mutableStateOf(false) }
-    var mobileRegistrationFailureDetail by remember { mutableStateOf<String?>(null) }
     var playerProfileCreationSession by remember {
         mutableStateOf<PlayerProfileCreationSession?>(null)
     }
@@ -1831,8 +1826,6 @@ internal fun RegistrationApp() {
             cloudProfileRestoreFailureDetail = null
             cloudProfileRestoreFailureAtMillis = null
             botQqNumber = null
-            mobileRegistrationSession = null
-            mobileRegistrationFailureDetail = null
         }
         if (syncEnableRequested && !connectionChanged) {
             cloudSyncController.setEnabled(false)
@@ -3226,8 +3219,6 @@ internal fun RegistrationApp() {
         queueUndoAction = null
         homeSidePanelFeedback = null
         newRegistrationHighlight = null
-        mobileRegistrationSession = null
-        mobileRegistrationFailureDetail = null
         registrationOpen = true
         queueSoundPlayer.play(QueueSoundCue.CONFIRM)
         appendAuditLog(
@@ -4325,8 +4316,6 @@ internal fun RegistrationApp() {
         playerProfileSearch = ""
         joinAlsoQueuesAtPairedMachine = false
         joinAllowsPassing = false
-        mobileRegistrationSession = null
-        mobileRegistrationFailureDetail = null
         draftId = ""
         temporarySelected = false
         selectedPreference = PlayPreference.OPEN_TO_JOIN
@@ -4519,51 +4508,6 @@ internal fun RegistrationApp() {
         screen = Screen.JOIN_PROFILES
     }
 
-    fun requestMobileRegistrationSession() {
-        val machineId = selectedMachine ?: return
-        if (
-            mobileRegistrationLoading ||
-            !cloudSyncAvailable ||
-            !queueRuleSettings.websiteSyncEnabled ||
-            !queueCommandClient.isConfigured ||
-            !terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint)
-        ) return
-        mobileRegistrationLoading = true
-        mobileRegistrationFailureDetail = null
-        val requestedQueueId = queueId
-        val requestId = java.util.UUID.randomUUID().toString()
-        coroutineScope.launch {
-            try {
-                val session = queueCommandClient.createMobileRegistrationSession(
-                    expectedVenueId = terminalInstallation.expectedServerVenueId,
-                    requestId = requestId,
-                    queueId = requestedQueueId,
-                    machineId = machineId.name,
-                    machineStableId = queueRuleSettings.machineStableId(machineId)
-                )
-                if (
-                    queueId != requestedQueueId ||
-                    selectedMachine != machineId ||
-                    screen != Screen.CREATE_REGISTRATION ||
-                    !queueRuleSettings.websiteSyncEnabled ||
-                    !queueCommandClient.isConfigured ||
-                    !terminalInstallation.allowsOnlineAccess(
-                        queueRuleSettings.queueSyncEndpoint
-                    )
-                ) return@launch
-                if (session == null) {
-                    mobileRegistrationFailureDetail =
-                        queueCommandClient.commandSyncFailureDetail
-                            ?: "暂时无法创建移动设备登记，请稍后重试。"
-                } else {
-                    mobileRegistrationSession = session
-                }
-            } finally {
-                mobileRegistrationLoading = false
-            }
-        }
-    }
-
     fun requestPlayerAccountBinding(profile: PlayerProfile, checkIn: Boolean = false) {
         if (BuildConfig.DEBUG && OnSiteCodes.debugPreview) {
             // As the made-up on-site codes: the dialog to look at without a server.
@@ -4616,140 +4560,11 @@ internal fun RegistrationApp() {
     }
 
     fun continueSelectedRegistrationMachine(machineId: MachineId) {
+        // The machine step serves batch creation only: 加入排队 chooses its machine on the
+        // confirm page (join-flow-redesign-2026-12).
         selectedMachine = machineId
-        if (joiningFromProfileLibrary) {
-            val profile = playerProfiles.firstOrNull { it.id == selectedPlayerProfileId }
-            if (profile == null) {
-                selectedMachine = null
-                openPlayerLibrary(PlayerProfileContext.BROWSE)
-            } else {
-                playerProfileContext = PlayerProfileContext.JOIN_QUEUE
-                openPlayerProfile(profile)
-            }
-            return
-        }
-        joinAlsoQueuesAtPairedMachine = false
-        joinAllowsPassing = false
-        selectedPreference = if (
-            queueRuleSettings.machineConfiguration(machineId).capacity == 1
-        ) {
-            PlayPreference.SOLO
-        } else {
-            PlayPreference.OPEN_TO_JOIN
-        }
-        if (isBatchFlow) {
-            batchAmount = minOf(2, 20 - queueFor(machineId).registrationCount).toString()
-        }
-        screen = if (isBatchFlow) Screen.BATCH_AMOUNT else Screen.CREATE_REGISTRATION
-    }
-
-    /** The summary pane of the join flow at [page] (docs/ui-guide.md, 分步填写). */
-    fun joinFlowSummary(page: JoinFlowPage): FlowSummary {
-        val machineId = selectedMachine
-        val machine = machineId?.let { id -> configuredMachines.firstOrNull { it.machineId == id } }
-        val singlePlayer = machineId?.let { queueRuleSettings.machineConfiguration(it).capacity == 1 } == true
-        val profilePath = page == JoinFlowPage.PROFILE || page == JoinFlowPage.CONFIRM
-        val currentStep = if (joiningFromProfileLibrary && page == JoinFlowPage.CONFIRM) 1 else page.index
-        fun state(index: Int) = when {
-            index < currentStep -> FlowStepState.DONE
-            index == currentStep -> FlowStepState.CURRENT
-            else -> FlowStepState.PENDING
-        }
-        fun preferenceLabel(preference: PlayPreference?) = when (preference) {
-            PlayPreference.SOLO -> "单人游玩"
-            PlayPreference.OPEN_TO_JOIN -> "允许他人加入"
-            null -> null
-        }
-        val steps = buildList {
-            add(
-                FlowStep(
-                    "机台",
-                    machine?.name?.takeIf { page.index > 0 },
-                    state(0),
-                    onEdit = { screen = Screen.MACHINE }
-                )
-            )
-            if (joiningFromProfileLibrary) {
-                add(
-                    FlowStep(
-                        "确认加入",
-                        playerProfiles.firstOrNull { it.id == selectedPlayerProfileId }?.nickname,
-                        state(1),
-                        placeholder = "请核对"
-                    )
-                )
-                return@buildList
-            }
-            add(
-                FlowStep(
-                    "登记方式",
-                    when {
-                        profilePath -> "使用玩家资料库"
-                        page.index > 1 -> "创建临时登记"
-                        else -> null
-                    },
-                    state(1),
-                    onEdit = {
-                        temporarySelected = false
-                        screen = Screen.CREATE_REGISTRATION
-                    }
-                )
-            )
-            if (profilePath) {
-                add(
-                    FlowStep(
-                        "玩家资料",
-                        selectedPlayerProfileId?.takeIf { page.index > 2 }?.let { id ->
-                            playerProfiles.firstOrNull { it.id == id }?.nickname
-                        },
-                        state(2),
-                        onEdit = { screen = Screen.PLAYER_LIBRARY }
-                    )
-                )
-                add(FlowStep("确认加入", preferenceLabel(profileJoinPreference)?.takeIf { page.index == 3 }, state(3)))
-            } else {
-                add(
-                    FlowStep(
-                        "昵称",
-                        draftId.takeIf { page.index > 2 && it.isNotBlank() },
-                        state(2),
-                        placeholder = "请填写",
-                        onEdit = {
-                            temporarySelected = true
-                            screen = Screen.CREATE_REGISTRATION
-                        }
-                    )
-                )
-                if (!singlePlayer) {
-                    add(FlowStep("游玩偏好", preferenceLabel(selectedPreference)?.takeIf { page.index == 3 }, state(3)))
-                }
-            }
-        }
-        // With the tick box for the two machines on, the registration may play at the other
-        // machine first: its estimate is shown when it is the earlier one, as the earliest.
-        val pairedEarliestMinutes = machineId
-            ?.takeIf { joinAlsoQueuesAtPairedMachine }
-            ?.let(queueRuleSettings::pairedMachine)
-            ?.takeIf { statusFor(it).isOperational && queueFor(it).registrationCount < 20 }
-            ?.let { waitEstimates.newRegistrationWaitMillis[it.name] }
-            ?.let { WaitEstimator.displayMinutes(it, roundDown = true) }
-        val info = machine?.takeIf { page != JoinFlowPage.MACHINE }?.let {
-            FlowInfo(
-                "新登记预计等待",
-                if (it.queue.registrationCount >= 20) {
-                    newRegistrationEstimateLabel(it, homeNewRegistrationWaits)
-                } else if (waitEstimatesPending) {
-                    WAIT_ESTIMATE_PENDING_LABEL
-                } else {
-                    formatJoinWaitEstimate(
-                        homeNewRegistrationWaits[it.machineId],
-                        pairedEarliestMinutes
-                    )
-                },
-                "按当前队列估算，实际以轮到时为准。"
-            )
-        }
-        return FlowSummary("创建登记并加入排队", steps, info)
+        batchAmount = minOf(2, 20 - queueFor(machineId).registrationCount).toString()
+        screen = Screen.BATCH_AMOUNT
     }
 
     /** The summary pane of claiming a temporary registration: 0 the way, 1 the profile, 2 confirming. */
@@ -4845,17 +4660,6 @@ internal fun RegistrationApp() {
         )
     }
 
-    /** Batch creation from the 选择登记方式 page: the join flow continues with 数量 as step 3. */
-    fun startBatchFromJoinFlow() {
-        val machineId = selectedMachine ?: return
-        val remaining = 20 - queueFor(machineId).registrationCount
-        if (remaining < 1) return
-        isBatchFlow = true
-        batchFromJoinFlow = true
-        batchAmount = minOf(2, remaining).toString()
-        screen = Screen.BATCH_AMOUNT
-    }
-
     /** Back to the first page of 加入排队. */
     fun leaveBatchForJoinFlow(toMachine: Boolean) {
         isBatchFlow = false
@@ -4879,22 +4683,6 @@ internal fun RegistrationApp() {
             batchAmount = "2"
             screen = Screen.MACHINE
         }
-    }
-
-    /** The summary pane of batch creation chosen inside the join flow (batch-entry-mockup.html). */
-    fun joinFlowBatchSummary(): FlowSummary {
-        val machine = selectedMachine?.let { id -> configuredMachines.firstOrNull { it.machineId == id } }
-        return FlowSummary(
-            "创建登记并加入排队",
-            listOf(
-                FlowStep("机台", machine?.name, FlowStepState.DONE, onEdit = { leaveBatchForJoinFlow(toMachine = true) }),
-                FlowStep("登记方式", "批量创建登记", FlowStepState.DONE, onEdit = { leaveBatchForJoinFlow(toMachine = false) }),
-                FlowStep("数量", batchAmount.toIntOrNull()?.let { "$it 份" }, FlowStepState.CURRENT)
-            ),
-            machine?.let {
-                FlowInfo("当前机台", "${it.queue.registrationCount} 份登记", "每台机台最多 20 份登记。")
-            }
-        )
     }
 
     fun beginRegistration(batch: Boolean, libraryProfileId: String? = null) {
@@ -4947,19 +4735,6 @@ internal fun RegistrationApp() {
             !statusFor(machineId).isOperational ||
             queueFor(machineId).registrationCount >= 20
         ) return
-        if (
-            !isBatchFlow &&
-            machineId !in closingWarningAcknowledgedMachineIds &&
-            registrationLikelyAfterClosing(machineId)
-        ) {
-            joinClosingWarningRequest = JoinClosingWarningRequest(
-                requestedMachineId = machineId,
-                lateMachineIds = listOf(machineId),
-                joinableMachineIds = joinableMachineIds(),
-                continueFromMachineSelection = true
-            )
-            return
-        }
         continueSelectedRegistrationMachine(machineId)
     }
 
@@ -5226,8 +5001,6 @@ internal fun RegistrationApp() {
         joinClosingWarningRequest = null
         val ordinaryJoinFlow = screen in setOf(
             Screen.MACHINE,
-            Screen.CREATE_REGISTRATION,
-            Screen.PREFERENCE,
             Screen.BATCH_AMOUNT,
             Screen.JOIN_PROFILES,
             Screen.JOIN_TEMPORARY
@@ -6352,10 +6125,7 @@ internal fun RegistrationApp() {
                                                     ),
                                                     enterPlayingConfirmation = machineId.takeIf {
                                                         result.needsAvailabilityConfirmation
-                                                    },
-                                                    forceImmediateHome = command.matchesSession(
-                                                        mobileRegistrationSession
-                                                    )
+                                                    }
                                                 )
                                         }
                                         completeRemoteCommand(
@@ -6413,9 +6183,6 @@ internal fun RegistrationApp() {
                                                         machineId = machineId,
                                                         registrationKey = registrationKey,
                                                         requestId = command.commandId
-                                                    ),
-                                                    forceImmediateHome = command.matchesSession(
-                                                        mobileRegistrationSession
                                                     )
                                                 )
                                         }
@@ -6441,10 +6208,6 @@ internal fun RegistrationApp() {
                                             continue
                                         }
                                         localWriteFailureDetail = null
-                                        if (command.matchesSession(mobileRegistrationSession)) {
-                                            mobileRegistrationSession = null
-                                            mobileRegistrationFailureDetail = result.detail
-                                        }
                                         completeRemoteCommand(
                                             command.commandId,
                                             applied = false,
@@ -6540,8 +6303,6 @@ internal fun RegistrationApp() {
         temporarySelected = false
         selectedPreference = PlayPreference.OPEN_TO_JOIN
         joinClosingWarningRequest = null
-        mobileRegistrationSession = null
-        mobileRegistrationFailureDetail = null
         onSiteCodeEnlarged = false
         // The other QR codes and the explanations go as well: they used to stay on top of the
         // home screen, the account-binding one with a nickname and QQ on it (review 2026-11-27).
@@ -6655,8 +6416,6 @@ internal fun RegistrationApp() {
         exitTarget != null ||
         removeGroupTarget != null ||
         closeQueueConfirmation ||
-        mobileRegistrationSession != null ||
-        mobileRegistrationFailureDetail != null ||
         onSiteCodeEnlarged ||
         playerProfileCreationSession != null ||
         playerProfileCreationFailureDetail != null ||
@@ -6787,8 +6546,6 @@ internal fun RegistrationApp() {
     val inactivityNeedsFormWarning = when (screen) {
         Screen.ONBOARDING,
         Screen.SETTINGS,
-        Screen.CREATE_REGISTRATION,
-        Screen.PREFERENCE,
         Screen.JOIN_TEMPORARY,
         Screen.PLAYER_PROFILE_EDITOR,
         Screen.PLAYER_PROFILE_DETAIL,
@@ -6801,8 +6558,7 @@ internal fun RegistrationApp() {
     // 90 seconds while a form is filled in or a QR code is scanned (maintainer, 2026-11-26).
     val inactivityTimeoutMillis = inactivityTimeoutFor(
         fillingForm = inactivityNeedsFormWarning,
-        scanningQrCode = mobileRegistrationSession != null ||
-            onSiteCodeEnlarged ||
+        scanningQrCode = onSiteCodeEnlarged ||
             playerProfileCreationSession != null ||
             playerAccountBindingSession != null ||
             scanCheckIn != null
@@ -7342,9 +7098,8 @@ internal fun RegistrationApp() {
                         Screen.MACHINE -> MachineSelectionScreen(
                             machines = configuredMachines,
                             batch = isBatchFlow,
-                            summary = if (isBatchFlow) batchFlowSummary(0) else joinFlowSummary(JoinFlowPage.MACHINE),
+                            summary = batchFlowSummary(0),
                             newRegistrationWaits = homeNewRegistrationWaits,
-                            onSiteCodes = shownOnSiteCodes,
                             onBack = {
                                 if (isBatchFlow && batchFromJoinFlow) {
                                     leaveBatchForJoinFlow(toMachine = true)
@@ -7358,93 +7113,6 @@ internal fun RegistrationApp() {
                                 }
                             },
                             onSelect = ::selectRegistrationMachine
-                        )
-
-                        Screen.CREATE_REGISTRATION -> CreateRegistrationScreen(
-                            draftId = draftId,
-                            temporarySelected = temporarySelected,
-                            idAlreadyRegistered = draftId.isNotBlank() && idAlreadyExists(draftId),
-                            onIdChange = {
-                                draftId = limitCodePointLength(it, 18)
-                                hostActivity?.recordUserInteraction()
-                            },
-                            onTemporarySelect = { temporarySelected = true },
-                            onBatchCreate = ::startBatchFromJoinFlow,
-                            onGenerateId = {
-                                temporarySelected = true
-                                draftId = randomUnusedId()
-                            },
-                            onSuggestNicknames = { count ->
-                                generateSequence { randomUnusedId() }.take(count * 4)
-                                    .distinct().filter { it != draftId }.take(count).toList()
-                            },
-                            onPlayerLibrary = {
-                                openPlayerLibrary(PlayerProfileContext.JOIN_QUEUE)
-                            },
-                            mobileRegistrationEnabled = cloudSyncAvailable &&
-                                queueRuleSettings.websiteSyncEnabled &&
-                                queueCommandClient.isConfigured &&
-                                queueRuleSettings.allowOnlineRegistration &&
-                                terminalInstallation.allowsOnlineAccess(
-                                    queueRuleSettings.queueSyncEndpoint
-                                ),
-                            mobileRegistrationDisabledReason = when {
-                                !cloudSyncAvailable ||
-                                    !queueRuleSettings.websiteSyncEnabled ||
-                                    !queueCommandClient.isConfigured ->
-                                    "请先在应用设置中配置并开启与服务端同步。"
-                                // R3: the terminal refuses it then (MobileDeviceRegistration), so
-                                // the card says so before it is opened (copy table, 2026-11-28).
-                                !queueRuleSettings.allowOnlineRegistration ->
-                                    "系统规则不允许线上登记，暂不能使用移动设备登记。"
-                                terminalInstallation.registrationState ==
-                                    TerminalInstallationRegistrationState.VENUE_MISMATCH ->
-                                    "当前服务器属于另一机厅，请先在应用设置中修正连接。"
-                                else -> "正在核对服务器所属机厅，完成后才能使用移动设备登记。"
-                            },
-                            mobileRegistrationLoading = mobileRegistrationLoading,
-                            machineLabel = selectedMachine?.let(::configuredMachineName)
-                                ?: "所选机台",
-                            singlePlayerMachine = selectedMachine?.let {
-                                queueRuleSettings.machineConfiguration(it).capacity == 1
-                            } == true,
-                            summary = joinFlowSummary(
-                                if (temporarySelected) JoinFlowPage.NICKNAME else JoinFlowPage.METHOD
-                            ),
-                            // A temporary registration cannot be arranged between two machines.
-                            pairedQueueOption = null,
-                            onMobileRegistration = ::requestMobileRegistrationSession,
-                            onSiteCodes = shownOnSiteCodes,
-                            machineId = selectedMachine,
-                            onEnlargeCode = { onSiteCodeEnlarged = true },
-                            onBack = {
-                                if (temporarySelected) temporarySelected = false
-                                else screen = Screen.MACHINE
-                            },
-                            onContinue = {
-                                val machineId = selectedMachine
-                                if (
-                                    machineId != null &&
-                                    queueRuleSettings.machineConfiguration(machineId).capacity == 1
-                                ) {
-                                    selectedPreference = PlayPreference.SOLO
-                                    completeRegistration()
-                                } else {
-                                    screen = Screen.PREFERENCE
-                                }
-                            }
-                        )
-
-                        Screen.PREFERENCE -> PreferenceScreen(
-                            // A temporary registration cannot be arranged between two machines.
-                            pairedQueueOption = null,
-                            soloPassingOption = soloPassingJoinOption(profileId = null),
-                            selected = selectedPreference,
-                            summary = joinFlowSummary(JoinFlowPage.PREFERENCE),
-                            onSelect = { selectedPreference = it },
-                            onBack = { screen = Screen.CREATE_REGISTRATION },
-                            onComplete = ::completeRegistration,
-                            onFriendPair = ::beginFriendPreferenceRegistration
                         )
 
                         Screen.PLAYER_LIBRARY -> PlayerLibraryScreen(
@@ -8950,8 +8618,6 @@ internal fun RegistrationApp() {
                                     request.continueInJoinPage ->
                                         applyJoinMachine(request.requestedMachineId)
                                     request.completesJoin -> submitJoin()
-                                    request.continueFromMachineSelection ->
-                                        continueSelectedRegistrationMachine(request.requestedMachineId)
                                     statusFor(request.requestedMachineId).isOperational &&
                                         queueFor(request.requestedMachineId).registrationCount < 20 ->
                                         continueRegistrationForMachine(request.requestedMachineId)
@@ -10366,20 +10032,7 @@ internal fun RegistrationApp() {
 
                 }
                 DialogBlock {
-                val enlargedCodeMachine = selectedMachine
-                if (
-                    onSiteCodeEnlarged &&
-                    shownOnSiteCodes != null &&
-                    enlargedCodeMachine != null &&
-                    screen == Screen.CREATE_REGISTRATION
-                ) {
-                    OnSiteCodeDialog(
-                        codes = shownOnSiteCodes,
-                        machineId = enlargedCodeMachine,
-                        machineName = configuredMachineName(enlargedCodeMachine),
-                        onDismiss = { onSiteCodeEnlarged = false }
-                    )
-                } else if (onSiteCodeEnlarged && shownOnSiteCodes != null && screen == Screen.JOIN_PROFILES) {
+                if (onSiteCodeEnlarged && shownOnSiteCodes != null && screen == Screen.JOIN_PROFILES) {
                     val presetMachine = joinPresetMachine
                     if (presetMachine != null) {
                         OnSiteCodeDialog(
@@ -10404,45 +10057,6 @@ internal fun RegistrationApp() {
                 } else if (onSiteCodeEnlarged) {
                     LaunchedEffect(Unit) { onSiteCodeEnlarged = false }
                 }
-                mobileRegistrationSession?.let { session ->
-                    val machineId = selectedMachine
-                    if (machineId != null) {
-                        MobileRegistrationDialog(
-                            session = session,
-                            machineName = configuredMachineName(machineId),
-                            nowMillis = nowMillis,
-                            onDismiss = { mobileRegistrationSession = null },
-                            onRefresh = {
-                                mobileRegistrationSession = null
-                                requestMobileRegistrationSession()
-                            }
-                        )
-                    } else {
-                        LaunchedEffect(session.sessionId) {
-                            mobileRegistrationSession = null
-                        }
-                    }
-                }
-
-                mobileRegistrationFailureDetail?.let { detail ->
-                    MobileRegistrationFailureDialog(
-                        detail = detail,
-                        retryEnabled = selectedMachine != null &&
-                            cloudSyncAvailable &&
-                            queueRuleSettings.websiteSyncEnabled &&
-                            queueCommandClient.isConfigured &&
-                            terminalInstallation.allowsOnlineAccess(
-                                queueRuleSettings.queueSyncEndpoint
-                            ) &&
-                            !mobileRegistrationLoading,
-                        onDismiss = { mobileRegistrationFailureDetail = null },
-                        onRetry = {
-                            mobileRegistrationFailureDetail = null
-                            requestMobileRegistrationSession()
-                        }
-                    )
-                }
-
                 if (playerProfileCreationLoading) {
                     PlayerProfileCreationLoadingDialog()
                 }
@@ -17297,11 +16911,6 @@ private data class FlowInfo(val caption: String, val value: String, val note: St
 /** The summary pane on the left of a step page. */
 private data class FlowSummary(val title: String, val steps: List<FlowStep>, val info: FlowInfo? = null)
 
-/** Where the join flow is, for its summary pane. Pages at the same index replace each other. */
-private enum class JoinFlowPage(val index: Int) {
-    MACHINE(0), METHOD(1), NICKNAME(2), PROFILE(2), PREFERENCE(3), CONFIRM(3)
-}
-
 /**
  * A step of a flow on the whole screen: the summary of every step on the left, the step itself
  * on the right. Nothing is centred in the empty space; both columns start at the top.
@@ -17741,8 +17350,6 @@ private fun MachineSelectionScreen(
     batch: Boolean,
     summary: FlowSummary,
     newRegistrationWaits: Map<MachineId, Long?> = emptyMap(),
-    /** 也可以 the on-site code under the machines (design T1); null where there is none. */
-    onSiteCodes: OnSiteCodes? = null,
     onBack: () -> Unit,
     onSelect: (MachineId) -> Unit
 ) {
@@ -17802,7 +17409,6 @@ private fun MachineSelectionScreen(
                 )
             }
         }
-        if (onSiteCodes != null && !batch) MachineStepOnSiteCode(onSiteCodes)
     }
 }
 
@@ -17869,246 +17475,6 @@ private fun RegistrationMethodCard(
             } else {
                 Text(unavailableLabel, color = TertiaryText, fontSize = QueueTextSize.Caption)
             }
-        }
-    }
-}
-
-@Composable
-private fun CreateRegistrationScreen(
-    draftId: String,
-    temporarySelected: Boolean,
-    idAlreadyRegistered: Boolean,
-    onIdChange: (String) -> Unit,
-    onTemporarySelect: () -> Unit,
-    onGenerateId: () -> Unit,
-    onSuggestNicknames: (Int) -> List<String>,
-    onPlayerLibrary: () -> Unit,
-    mobileRegistrationEnabled: Boolean,
-    mobileRegistrationDisabledReason: String,
-    mobileRegistrationLoading: Boolean,
-    machineLabel: String,
-    singlePlayerMachine: Boolean,
-    summary: FlowSummary,
-    pairedQueueOption: PairedMachineQueueJoinOption? = null,
-    onMobileRegistration: () -> Unit,
-    /** 批量创建登记 for the chosen machine; null where the page offers no batch. */
-    onBatchCreate: (() -> Unit)? = null,
-    /**
-     * The on-site codes (S7): 使用移动设备 then shows the code of [machineId] on the card and
-     * [onEnlargeCode] opens it larger. Null with a server before 1.1.0: 显示二维码 as before.
-     */
-    onSiteCodes: OnSiteCodes? = null,
-    machineId: MachineId? = null,
-    onEnlargeCode: () -> Unit = {},
-    onBack: () -> Unit,
-    onContinue: () -> Unit
-) {
-    if (temporarySelected) {
-        TemporaryRegistrationNicknamePage(
-            draftId = draftId,
-            idAlreadyRegistered = idAlreadyRegistered,
-            onIdChange = onIdChange,
-            onGenerateId = onGenerateId,
-            onSuggestNicknames = onSuggestNicknames,
-            machineLabel = machineLabel,
-            singlePlayerMachine = singlePlayerMachine,
-            summary = summary,
-            pairedQueueOption = pairedQueueOption,
-            onBack = onBack,
-            onContinue = onContinue
-        )
-        return
-    }
-    StepFlowPage(
-        summary = summary,
-        title = "选择登记方式",
-        subtitle = "选择一种可以确认身份的方式。登记只用于维护本次等待顺序。",
-        onBack = onBack
-    ) {
-        if (singlePlayerMachine) {
-            Spacer(Modifier.height(14.dp))
-            Text(
-                "$machineLabel 仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。",
-                color = SecondaryText,
-                fontSize = QueueTextSize.Caption,
-                lineHeight = 18.sp,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(CardBackground)
-                    .padding(horizontal = 13.dp, vertical = 11.dp)
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 18.dp).height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            RegistrationMethodCard(
-                title = "使用玩家资料库",
-                description = "从本机保存的玩家资料中选择，并沿用其默认游玩偏好。第一次使用时，可以在资料库中创建玩家资料。",
-                actionLabel = "选择资料",
-                icon = PersonRoundIcon,
-                enabled = true,
-                unavailableLabel = "",
-                disabledReason = "",
-                onClick = onPlayerLibrary,
-                modifier = Modifier.weight(1f).fillMaxHeight()
-            )
-            if (onSiteCodes != null && machineId != null && (mobileRegistrationEnabled || OnSiteCodes.debugPreview)) {
-                MobileCodeMethodCard(
-                    codes = onSiteCodes,
-                    machineId = machineId,
-                    description = "扫码后，在移动设备上选择或创建玩家资料，无需在终端上输入。",
-                    onEnlarge = onEnlargeCode,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-            } else RegistrationMethodCard(
-                title = "使用移动设备",
-                description = "扫码后，在移动设备上选择或创建玩家资料，无需在终端上输入。",
-                actionLabel = "显示二维码",
-                icon = SmartphoneRoundIcon,
-                enabled = mobileRegistrationEnabled && !mobileRegistrationLoading,
-                unavailableLabel = when {
-                    mobileRegistrationLoading -> "正在创建二维码"
-                    mobileRegistrationDisabledReason.startsWith("系统规则不允许线上登记") -> "不允许线上登记"
-                    else -> "需要与服务端同步"
-                },
-                disabledReason = if (mobileRegistrationLoading) {
-                    "登记二维码正在创建，请稍候。"
-                } else {
-                    mobileRegistrationDisabledReason
-                },
-                onClick = onMobileRegistration,
-                modifier = Modifier.weight(1f).fillMaxHeight()
-            )
-        }
-        FlowSectionLabel("也可以")
-        Spacer(Modifier.height(10.dp))
-        FlowListGroup {
-            FlowListRow(
-                title = "创建临时登记",
-                description = "不保存玩家资料，只输入本次排队使用的昵称。",
-                onClick = onTemporarySelect,
-                trailing = { FlowChevron() }
-            )
-            // Beside it, for several players who are already waiting (batch-entry-mockup.html).
-            if (onBatchCreate != null) {
-                FlowListRow(
-                    title = "批量创建登记",
-                    description = "现场已有多名玩家等待时，可以先按人数创建临时登记，再由玩家按到场先后分别认领。",
-                    onClick = onBatchCreate,
-                    dividerInset = FlowTextDividerInset,
-                    trailing = { FlowChevron() }
-                )
-            }
-        }
-    }
-}
-
-/** The nickname of a temporary registration, on a page of its own. */
-@Composable
-private fun TemporaryRegistrationNicknamePage(
-    draftId: String,
-    idAlreadyRegistered: Boolean,
-    onIdChange: (String) -> Unit,
-    onGenerateId: () -> Unit,
-    onSuggestNicknames: (Int) -> List<String>,
-    machineLabel: String,
-    singlePlayerMachine: Boolean,
-    summary: FlowSummary,
-    pairedQueueOption: PairedMachineQueueJoinOption?,
-    onBack: () -> Unit,
-    onContinue: () -> Unit
-) {
-    // Checked when the page is left, not while typing (docs/ui-guide.md, 分步填写).
-    var checked by remember { mutableStateOf(false) }
-    val suggestions = remember { onSuggestNicknames(5) }
-    val focusManager = LocalFocusManager.current
-    fun continueIfValid() {
-        checked = true
-        if (draftId.isBlank() || idAlreadyRegistered) return
-        focusManager.clearFocus()
-        onContinue()
-    }
-    val message = when {
-        idAlreadyRegistered -> "这个昵称已有一份有效登记。"
-        checked && draftId.isBlank() -> "请先输入或生成一个玩家昵称。"
-        else -> null
-    }
-    StepFlowPage(
-        summary = summary,
-        title = "填写昵称",
-        subtitle = if (singlePlayerMachine) {
-            "临时登记不保存玩家资料。$machineLabel 仅能容纳一人游玩，本次将使用“单人游玩”。"
-        } else {
-            "临时登记不保存玩家资料，昵称只用于本次排队，应便于现场辨认。"
-        },
-        onBack = onBack
-    ) {
-        Spacer(Modifier.height(18.dp))
-        FlowTextField(
-            value = draftId,
-            onValueChange = onIdChange,
-            placeholder = "例如：Rin",
-            isError = message != null,
-            height = 60.dp,
-            fontSize = 17.sp,
-            onDone = ::continueIfValid,
-            trailing = {
-                Box(
-                    Modifier.height(42.dp).clip(RoundedCornerShape(10.dp)).background(SoftBlue)
-                        .clickable(onClick = onGenerateId)
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("换一个随机昵称", color = SystemBlue, fontSize = QueueTextSize.Body, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        )
-        Text(
-            message ?: "昵称最多 18 个字符，不能与当前队列中的登记重复。",
-            color = if (message != null) Destructive else SecondaryText,
-            fontSize = QueueTextSize.Caption,
-            modifier = Modifier.padding(start = 18.dp, top = 6.dp)
-        )
-        if (suggestions.isNotEmpty()) {
-            Spacer(Modifier.height(18.dp))
-            Text("也可以直接选择一个随机昵称", color = TertiaryText, fontSize = QueueTextSize.Caption)
-            Spacer(Modifier.height(10.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(QueueSpacing.S),
-                verticalArrangement = Arrangement.spacedBy(QueueSpacing.S)
-            ) {
-                suggestions.forEach { suggestion ->
-                    Box(
-                        Modifier.height(36.dp).clip(RoundedCornerShape(100.dp))
-                            .background(if (suggestion == draftId) SoftBlue else CardBackground)
-                            .border(
-                                1.dp,
-                                if (suggestion == draftId) SystemBlue else Separator,
-                                RoundedCornerShape(100.dp)
-                            )
-                            .clickable { onIdChange(suggestion) }
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            suggestion,
-                            color = if (suggestion == draftId) SystemBlue else PrimaryText,
-                            fontSize = QueueTextSize.Body
-                        )
-                    }
-                }
-            }
-        }
-        // On a machine for one player this is the last step, so the choice is offered here.
-        if (singlePlayerMachine && pairedQueueOption != null) {
-            Spacer(Modifier.height(18.dp))
-            FlowPairedMachineChoice(pairedQueueOption)
-        }
-        FlowActions {
-            FlowPrimaryButton(
-                if (singlePlayerMachine) "以单人游玩加入排队" else "下一步",
-                ::continueIfValid
-            )
         }
     }
 }
@@ -19005,127 +18371,6 @@ private fun ProfileNotificationToggle(
     }
 }
 
-@Composable
-private fun PlayerProfileDetailScreen(
-    profile: PlayerProfile?,
-    summary: FlowSummary,
-    pairedQueueOption: PairedMachineQueueJoinOption? = null,
-    soloPassingOption: SoloPassingOption? = null,
-    selectedPreference: PlayPreference?,
-    rememberPreference: Boolean,
-    alreadyRegistered: Boolean,
-    machineAvailable: Boolean,
-    machineLabel: String,
-    singlePlayerMachine: Boolean,
-    webAccountBindingEnabled: Boolean,
-    webAccountBindingLoading: Boolean,
-    webAccountBindingDisabledReason: String,
-    onPreferenceChange: (PlayPreference) -> Unit,
-    onRememberPreferenceChange: (Boolean) -> Unit,
-    onEditProfile: () -> Unit,
-    onBindWebAccount: () -> Unit,
-    onComplete: () -> Unit,
-    returnLabel: String,
-    onBack: () -> Unit
-) {
-    if (profile == null) {
-        FlowUnavailablePage(
-            summary = summary,
-            title = "找不到这份玩家资料",
-            subtitle = "资料可能已经发生变化，请返回后重新选择。",
-            returnLabel = returnLabel,
-            onBack = onBack
-        )
-        return
-    }
-    if (profile.needsCompletionBeforeUse()) {
-        IncompletePlayerProfileScreen(
-            profile = profile,
-            summary = summary,
-            continuation = "加入排队",
-            returnLabel = returnLabel,
-            onEditProfile = onEditProfile,
-            onBack = onBack
-        )
-        return
-    }
-    val context = LocalContext.current
-    val asksEveryTime = !singlePlayerMachine &&
-        profile.defaultPreference == ProfilePlayPreference.ASK_EVERY_TIME
-    StepFlowPage(
-        summary = summary,
-        title = "确认加入排队",
-        subtitle = if (singlePlayerMachine) {
-            "请确认玩家资料。完成后会以单人游玩加入 $machineLabel。"
-        } else {
-            "请确认玩家资料和本次游玩偏好。完成后会加入 $machineLabel。"
-        },
-        onBack = onBack
-    ) {
-        FlowProfileCard(profile, flowProfileDetails(profile)) {
-            FlowProfileEditButton(profile, onEditProfile)
-            if (!profile.webAccountBound) {
-                WebAccountBindingButton(
-                    enabled = webAccountBindingEnabled,
-                    loading = webAccountBindingLoading,
-                    disabledReason = webAccountBindingDisabledReason,
-                    onBind = onBindWebAccount
-                )
-            }
-        }
-        if (singlePlayerMachine) {
-            FlowNote("$machineLabel 仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。")
-        } else if (asksEveryTime) {
-            Spacer(Modifier.height(QueueSpacing.XS))
-            FlowSectionLabel("本次游玩偏好")
-            Spacer(Modifier.height(10.dp))
-            PlayPreferenceChoiceGroup(
-                selected = selectedPreference,
-                onSelect = onPreferenceChange,
-                passing = soloPassingOption
-            )
-            Spacer(Modifier.height(14.dp))
-            FlowCheckRow(
-                checked = rememberPreference,
-                text = "将本次选择保存为默认游玩偏好，以后不再询问。",
-                onToggle = { onRememberPreferenceChange(!rememberPreference) }
-            )
-        } else {
-            FlowNote("本次将使用“${profilePreferenceLabel(profile.defaultPreference)}”。")
-            // A profile that always plays alone gets the same choice, on its own.
-            if (profile.defaultPreference == ProfilePlayPreference.SOLO && soloPassingOption != null) {
-                Spacer(Modifier.height(QueueSpacing.M))
-                FlowListGroup { SoloPassingChoice(soloPassingOption, nested = false) }
-            }
-        }
-        // The tick box belongs to the play preference of this one registration.
-        if (pairedQueueOption != null) {
-            Spacer(Modifier.height(QueueSpacing.M))
-            FlowPairedMachineChoice(pairedQueueOption)
-        }
-        if (alreadyRegistered || !machineAvailable) {
-            FlowNote(
-                if (alreadyRegistered) "这名玩家已经有一份有效登记，不能重复加入。"
-                else "$machineLabel 当前不能接收新的登记。",
-                Destructive
-            )
-        }
-        FlowActions {
-            FlowPrimaryButton(
-                "完成并加入排队",
-                onComplete,
-                enabled = !alreadyRegistered && machineAvailable &&
-                    (!asksEveryTime || selectedPreference != null),
-                disabledReason = when {
-                    alreadyRegistered -> "这名玩家已经有一份有效登记，不能重复加入。"
-                    !machineAvailable -> "$machineLabel 当前不能接收新的登记。"
-                    else -> "请先选择本次游玩偏好。"
-                }
-            )
-        }
-    }
-}
-
 /** A step that can no longer go on because what it was about has changed. */
 @Composable
 private fun FlowUnavailablePage(
@@ -19483,56 +18728,6 @@ private fun playerProfileTextFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = CardBackground,
     cursorColor = SystemBlue
 )
-
-@Composable
-private fun PreferenceScreen(
-    pairedQueueOption: PairedMachineQueueJoinOption? = null,
-    soloPassingOption: SoloPassingOption? = null,
-    selected: PlayPreference?,
-    summary: FlowSummary,
-    onSelect: (PlayPreference) -> Unit,
-    onBack: () -> Unit,
-    onComplete: () -> Unit,
-    onFriendPair: () -> Unit
-) {
-    StepFlowPage(
-        summary = summary,
-        title = "选择本次游玩偏好",
-        subtitle = "这项选择会显示在登记中，并用于安排每一轮的游玩组合。",
-        onBack = onBack
-    ) {
-        Spacer(Modifier.height(18.dp))
-        PlayPreferenceChoiceGroup(selected = selected, onSelect = onSelect, passing = soloPassingOption)
-        // The tick box belongs to the play preference of this one registration.
-        if (pairedQueueOption != null) {
-            Spacer(Modifier.height(QueueSpacing.M))
-            FlowPairedMachineChoice(pairedQueueOption)
-        }
-        FlowSectionLabel("也可以")
-        Spacer(Modifier.height(10.dp))
-        FlowListGroup {
-            FlowListRow(
-                title = "与朋友共同游玩",
-                description = "与朋友组成固定组合，不会延后其他登记应当取得的游玩机会。",
-                onClick = onFriendPair,
-                leading = {
-                    FlowIconTile { color ->
-                        Icon(PeopleRoundIcon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-                    }
-                },
-                trailing = { FlowChevron() }
-            )
-        }
-        FlowActions {
-            FlowPrimaryButton(
-                "完成并加入排队",
-                onComplete,
-                enabled = selected != null,
-                disabledReason = "请先选择本次游玩偏好。"
-            )
-        }
-    }
-}
 
 /** The 单人游玩 choice to let the registrations around it pass, as a tick box. */
 internal data class SoloPassingOption(
@@ -23373,99 +22568,6 @@ private fun PlayerProfileCreationFailureDialog(
 }
 
 @Composable
-private fun MobileRegistrationDialog(
-    session: MobileRegistrationSession,
-    machineName: String,
-    nowMillis: Long,
-    onDismiss: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    val expired = nowMillis >= session.expiresAtMillis
-    ModalSurface(onDismiss, width = 500.dp) {
-        Text(
-            "使用移动设备登记",
-            color = PrimaryText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.height(7.dp))
-        Text(
-            if (expired) {
-                "这张二维码已过期，请重新生成后再扫码。"
-            } else {
-                "使用手机扫描二维码，在网页中为 $machineName 选择或创建玩家资料。"
-            },
-            color = if (expired) Destructive else SecondaryText,
-            fontSize = 14.sp,
-            lineHeight = 20.sp
-        )
-        Spacer(Modifier.height(16.dp))
-        if (!expired) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                QrCodeImage(
-                    content = session.registrationUrl,
-                    contentDescription = "移动设备登记二维码",
-                    size = 224.dp
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "二维码将在 ${formatClockTime(session.expiresAtMillis)} 过期",
-                color = TertiaryText,
-                fontSize = 11.sp,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                "手机页面可以在完整的玩家资料库中选择玩家；浏览器只会记住上次选择的资料，方便下次快速定位。通过此入口创建的是现场登记，无需另行签到。",
-                color = SecondaryText,
-                fontSize = 12.sp,
-                lineHeight = 19.sp,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(PageBackground)
-                    .padding(horizontal = 13.dp, vertical = 11.dp)
-            )
-            Spacer(Modifier.height(17.dp))
-            SecondaryButton("关闭", onDismiss, Modifier.fillMaxWidth())
-        } else {
-            PrimaryButton("重新生成二维码", onRefresh, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            CancelAction(onDismiss)
-        }
-    }
-}
-
-@Composable
-private fun MobileRegistrationFailureDialog(
-    detail: String,
-    retryEnabled: Boolean,
-    onDismiss: () -> Unit,
-    onRetry: () -> Unit
-) {
-    ModalSurface(onDismiss, width = 450.dp) {
-        Text(
-            "无法创建移动设备登记",
-            color = PrimaryText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(detail, color = SecondaryText, fontSize = 14.sp, lineHeight = 20.sp)
-        Spacer(Modifier.height(18.dp))
-        PrimaryButton(
-            "重试",
-            onRetry,
-            Modifier.fillMaxWidth(),
-            enabled = retryEnabled,
-            disabledReason = "本次移动设备登记会话已经结束，请关闭后重新进入。"
-        )
-        Spacer(Modifier.height(8.dp))
-        CancelAction(onDismiss)
-    }
-}
-
-@Composable
 private fun PlayerAccountBindingDialog(
     session: PlayerAccountBindingSession,
     nowMillis: Long,
@@ -23837,75 +22939,6 @@ private fun HomeOnSiteCode(codes: OnSiteCodes, checkInOnly: Boolean, onEnlarge: 
             Spacer(Modifier.height(2.dp))
             Text(if (checkInOnly) "签到" else "加入排队或签到", color = SecondaryText, fontSize = 12.sp)
         }
-    }
-}
-
-/** 也可以: the on-site code under the machines of step 1, for no machine (mockup join-qr 二, 甲). */
-@Composable
-private fun MachineStepOnSiteCode(codes: OnSiteCodes) {
-    FlowSectionLabel("也可以")
-    Spacer(Modifier.height(10.dp))
-    FlowListGroup {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OnSiteQrImage(codes, machineId = null, size = 124.dp)
-            Spacer(Modifier.width(20.dp))
-            Column(Modifier.weight(1f)) {
-                Text("使用移动设备扫码", color = PrimaryText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(5.dp))
-                // Two lines, one sentence each, so that no line ends with one or two characters.
-                Text(
-                    "扫码后，在移动设备上选择机台和玩家资料，无需在终端上输入。\n已有线上登记的玩家扫码后直接完成签到。",
-                    color = SecondaryText,
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp
-                )
-            }
-        }
-    }
-}
-
-/**
- * 使用移动设备 of step 2 with the code of the chosen machine on the card (mockup join-qr 三): the
- * card of [RegistrationMethodCard] with the code on its right and 放大二维码 instead of 显示二维码.
- */
-@Composable
-private fun MobileCodeMethodCard(
-    codes: OnSiteCodes,
-    machineId: MachineId,
-    description: String,
-    onEnlarge: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(CardRadius)
-    Row(
-        modifier.heightIn(min = 176.dp).clip(shape).background(CardBackground)
-            .border(1.dp, Separator, shape)
-            .clickable(onClick = onEnlarge)
-            .padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            Box(
-                Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(SoftBlue),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(SmartphoneRoundIcon, contentDescription = null, tint = SystemBlue, modifier = Modifier.size(28.dp))
-            }
-            Spacer(Modifier.height(14.dp))
-            Text("使用移动设备", color = PrimaryText, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Text(description, color = SecondaryText, fontSize = 13.sp, lineHeight = 19.sp)
-            Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("放大二维码", color = SystemBlue, fontSize = QueueTextSize.Body, fontWeight = FontWeight.SemiBold)
-                FlowChevron(tint = SystemBlue, size = 20.dp)
-            }
-        }
-        Spacer(Modifier.width(14.dp))
-        OnSiteQrImage(codes, machineId, size = 132.dp)
     }
 }
 

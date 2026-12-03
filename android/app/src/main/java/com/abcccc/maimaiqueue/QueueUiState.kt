@@ -27,8 +27,6 @@ internal enum class Screen {
     AUDIT_LOG,
     SETTINGS,
     MACHINE,
-    CREATE_REGISTRATION,
-    PREFERENCE,
     PLAYER_LIBRARY,
     PLAYER_PROFILE_EDITOR,
     PLAYER_PROFILE_DETAIL,
@@ -411,7 +409,6 @@ internal data class JoinClosingWarningRequest(
     val requestedMachineId: MachineId?,
     val lateMachineIds: List<MachineId>,
     val joinableMachineIds: List<MachineId>,
-    val continueFromMachineSelection: Boolean = false,
     val libraryProfileId: String? = null,
     /** A machine tile of the confirm page or the temporary one: select it afterwards. */
     val continueInJoinPage: Boolean = false,
