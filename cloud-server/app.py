@@ -12301,7 +12301,7 @@ def read_mobile_registration_session(session_token: str):
                    notify_turn, notify_check_in, notify_registration, notify_venue, setup_version,
                    profile_revision, public_player_id,
                    paired_machine_queueing_introduced, last_allows_passing,
-                   passing_introduced, received_at
+                   passing_introduced, last_joined_machine, last_joined_at, received_at
             FROM player_profile
             WHERE device_id = ?
             ORDER BY usage_count DESC, COALESCE(last_used_at, 0) DESC,
@@ -12443,6 +12443,7 @@ def read_mobile_registration_session(session_token: str):
                     public_player_id_aliases=public_player_id_aliases.get(
                         row["profile_id"], []
                     ),
+                    machine_ids_by_stable_id=machine_ids_by_stable_id(snapshot),
                 )
                 for row in profiles
             ],
@@ -12507,12 +12508,25 @@ def mobile_session_paired_machine(
     }
 
 
+def machine_ids_by_stable_id(snapshot: dict[str, Any]) -> dict[str, str]:
+    """The machines of the current configuration by their internal id (stable_id)."""
+    return {
+        (machine.get("stable_id") or default_machine_stable_id(machine_id)): machine_id
+        for machine_id, machine in snapshot.get("machines", {}).items()
+        if isinstance(machine, dict) and machine_id in MACHINE_NAMES
+    }
+
+
 def serialize_mobile_profile(
     profile: sqlite3.Row | None,
     *,
     public_player_id_aliases: list[str] | None = None,
+    machine_ids_by_stable_id: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     qq_is_public = profile["qq_visibility"] == "PUBLIC_WEBSITE"
+    last_joined_machine = (
+        profile["last_joined_machine"] if "last_joined_machine" in profile.keys() else None
+    )
     return {
         "profile_id": profile["profile_id"],
         "public_player_id": profile["public_player_id"],
@@ -12542,6 +12556,10 @@ def serialize_mobile_profile(
             "passing_introduced" in profile.keys()
             and bool(profile["passing_introduced"])
         ),
+        # The machine the profile joined last, as a machine of the current configuration
+        # (join-flow-redesign-2026-12): the phone page selects it again, as the terminal does.
+        # Null without a record, or when that machine is no longer configured.
+        "last_joined_machine_id": (machine_ids_by_stable_id or {}).get(last_joined_machine or ""),
     }
 
 

@@ -108,9 +108,12 @@ const sessionBusinessHours = ref(null)
 const sessionToken = ref(props.token)
 // Without a signed-in player the server finds profiles only by a search (decided 2026-11-28).
 const searchOnly = ref(false)
-// A session opened from a code without a machine: the player chooses it here (design J1-p2).
+// A session opened from a code without a machine: the player chooses it on the confirm page,
+// after the profile, as on the terminal (join-flow-redesign-2026-12).
 const machineChosenOnPhone = ref(false)
 const chosenMachineId = ref(null)
+// Why the confirm page selected its machine, such as 已选择上次加入的机台.
+const machineCaption = ref('')
 const checkInFailureTitle = ref('')
 // 登录并签到: the account signed in to on this page, with the code still at hand.
 const signInForm = reactive({ qq: '', password: '', submitting: false, error: '' })
@@ -138,14 +141,21 @@ const checkingIn = computed(() => ['SIGN_IN', 'CHECKING_IN', 'CHECKED_IN', 'CHEC
 const machineChoices = computed(() => sessionMachines.value.map((machine) => {
   const count = Number(machine?.registration_count) || 0
   const minutes = newRegistrationWaitMinutes(machine)
+  const available = machine.available === true
+  // May end after closing time: it can be chosen, the warning comes before the registration.
+  const late = available && waitExtendsPastClosing(minutes, closesAtMillis.value)
   return {
     id: machine.id,
     name: formatMiddleDots(String(machine.name || machine.id)),
-    available: machine.available === true,
-    description: machine.available === true
-      ? (count === 0 ? '当前没有登记，可以直接开始。' : `${count} 份登记`)
-      : String(machine.unavailable_reason || '当前不可加入'),
-    wait: machine.available === true && minutes !== null ? newRegistrationWaitText(minutes) : ''
+    available,
+    late,
+    minutes,
+    description: !available
+      ? String(machine.unavailable_reason || '当前不可加入')
+      : late
+      ? `可能晚于 ${pairedQueueClockTime(closesAtMillis.value)} 闭店`
+      : (count === 0 ? '当前没有登记，可以直接开始。' : `${count} 份登记`),
+    wait: available && minutes !== null ? newRegistrationWaitText(minutes) : ''
   }
 }))
 
@@ -283,8 +293,8 @@ const closesAtMillis = computed(() => {
   return value < 1_000_000_000_000 ? value * 1000 : value
 })
 
-// The sentence of the warning, as the online join and the terminal write it. The machine was
-// chosen on the terminal and cannot be changed on this page, so no other machine is offered.
+// The sentence of the warning, as the online join and the terminal write it. No other machine is
+// named in it: where the machine is chosen on this page, the choice stands above the button.
 const closingWarningSentence = computed(() => closingWarningText({
   machineName: sessionMachineName.value,
   minutes: newRegistrationWaitMinutes(currentMachineEntry.value),
@@ -429,6 +439,8 @@ function normalizeProfile(source) {
     passingExplanationShown: source.passing_introduced === true,
     // The player's last answer to the passing tick box.
     lastAllowsPassing: source.last_allows_passing === true,
+    // The machine this profile joined last, by its letter; the confirm page selects it again.
+    lastJoinedMachineId: source.last_joined_machine_id || null,
     revision: Number(source.profile_revision) || 1,
     usageCount: Number(source.usage_count) || 0,
     lastUsedAt: Number(source.last_used_at) || null
@@ -446,11 +458,8 @@ async function initialize() {
     }
     const loaded = await loadProfiles('')
     if (!loaded) return
-    // A code without a machine (the terminal's home page or step 1): the machine comes first.
-    if (machineChosenOnPhone.value && !chosenMachineId.value) {
-      step.value = 'MACHINE'
-      return
-    }
+    // A code without a machine: the profile comes first and its confirm page chooses the
+    // machine, as on the terminal (join-flow-redesign-2026-12).
     await continueWithProfiles()
   } catch (error) {
     if (isTemporaryRequestError(error)) {
@@ -569,6 +578,7 @@ async function loadProfiles(query) {
 
 function selectProfile(profile) {
   selectedProfile.value = profile
+  if (machineChosenOnPhone.value) preselectMachine(profile)
   allowsPairedArrangement.value = false
   rememberPreference.value = false
   allowsPassing.value = profile.lastAllowsPassing === true
@@ -607,6 +617,7 @@ function beginNewProfile() {
 
 function continueNewProfile() {
   if (!newProfileValid.value) return
+  if (machineChosenOnPhone.value) preselectMachine(null)
   selectedPreference.value = singlePlayerMachine.value
     ? 'SOLO'
     : newProfileDraft.default_preference === 'ASK_EVERY_TIME'
@@ -642,6 +653,10 @@ async function submitRegistration() {
     : needsCurrentPreference.value
     ? selectedPreference.value
     : profile?.defaultPreference
+  if (machineChosenOnPhone.value && !chosenMachineId.value) {
+    errorDetail.value = '请先选择机台。'
+    return
+  }
   if (!profile || !['SOLO', 'OPEN_TO_JOIN'].includes(preference)) {
     errorDetail.value = '请选择本次游玩偏好。'
     return
@@ -840,8 +855,19 @@ watch(searchText, (value) => {
 // The session's machine fields from the machine chosen here, so that the rest of the page reads
 // them as it reads a session opened for a machine.
 function applyChosenMachine() {
+  if (!session.value) return
   const machine = sessionMachineEntry(chosenMachineId.value)
-  if (!machine || !session.value) return
+  if (!machine) {
+    session.value = {
+      ...session.value,
+      machine_id: null,
+      machine_name: null,
+      machine_configuration: null,
+      paired_machine_id: null,
+      paired_machine_name: null
+    }
+    return
+  }
   const paired = sessionMachineEntry(machine.paired_machine_id)
   session.value = {
     ...session.value,
@@ -853,17 +879,47 @@ function applyChosenMachine() {
   }
 }
 
-async function chooseMachine(machine) {
-  if (!machine.available) return
-  chosenMachineId.value = machine.id
+// The machine the confirm page selects for a code without one: the one the profile joined last,
+// else the shortest new wait; never one that cannot be chosen or may end after closing time
+// (join-flow-redesign-2026-12, as the terminal). None when no machine can be selected so.
+function preselectMachine(profile) {
+  const candidates = machineChoices.value.filter((machine) => machine.available && !machine.late)
+  const last = profile?.lastJoinedMachineId
+    ? candidates.find((machine) => machine.id === profile.lastJoinedMachineId)
+    : null
+  const shortest = [...candidates].sort((first, second) => (
+    (first.minutes ?? Number.MAX_SAFE_INTEGER) - (second.minutes ?? Number.MAX_SAFE_INTEGER)
+  ))[0]
+  const chosen = last || shortest || null
+  chosenMachineId.value = chosen ? chosen.id : null
+  machineCaption.value = !chosen
+    ? ''
+    : last
+    ? '已选择上次加入的机台'
+    : profile && !profile.lastJoinedMachineId
+    ? '没有上次加入的记录，已选择新登记预计等待最短的机台'
+    : '已选择新登记预计等待最短的机台'
+  closingWarningAcknowledged.value = false
   applyChosenMachine()
-  step.value = 'LOADING'
-  await continueWithProfiles()
 }
 
-function changeMachine() {
-  chosenMachineId.value = null
-  step.value = 'MACHINE'
+// A machine chosen on the confirm page: the tick box of a pair starts again, and the preference
+// follows a machine for one player, as on the terminal.
+function chooseMachine(machine) {
+  if (!machine.available || machine.id === chosenMachineId.value) return
+  const wasForOnePlayer = singlePlayerMachine.value
+  chosenMachineId.value = machine.id
+  machineCaption.value = '已改选'
+  applyChosenMachine()
+  allowsPairedArrangement.value = false
+  closingWarningAcknowledged.value = false
+  errorDetail.value = ''
+  if (singlePlayerMachine.value) {
+    selectedPreference.value = 'SOLO'
+  } else if (wasForOnePlayer) {
+    const preference = confirmationProfile.value?.defaultPreference
+    selectedPreference.value = preference === 'ASK_EVERY_TIME' ? null : preference || null
+  }
 }
 
 function csrfHeaders() {
@@ -995,27 +1051,6 @@ onBeforeUnmount(() => {
           <button class="mobile-secondary" type="button" @click="leaveFlow">返回队列</button>
         </section>
 
-        <template v-else-if="step === 'MACHINE'">
-          <section class="mobile-registration-intro">
-            <div>
-              <span>现场登记</span>
-              <h2>选择机台</h2>
-            </div>
-          </section>
-          <div class="mobile-machine-list">
-            <button v-for="machine in machineChoices" :key="machine.id" type="button" :disabled="!machine.available"
-              @click="chooseMachine(machine)">
-              <span><strong>{{ machine.name }}</strong><small>{{ machine.description }}</small></span>
-              <span v-if="machine.wait" class="mobile-machine-wait"><small>{{ NEW_REGISTRATION_WAIT_LABEL }}</small><strong>{{ machine.wait }}</strong></span>
-            </button>
-          </div>
-          <div v-if="searchOnly && onSiteCode" class="mobile-check-in-offer">
-            <p>已有线上登记的玩家，登录玩家账户后即可完成签到。</p>
-            <button class="mobile-primary" type="button" @click="beginSignIn"><OperationIcon name="check-in" :size="18" />登录并签到</button>
-            <p>还没有玩家账户时，请在现场终端点击本人的登记。</p>
-          </div>
-        </template>
-
         <template v-else-if="step === 'SELECT'">
           <section class="mobile-registration-intro">
             <div>
@@ -1025,10 +1060,6 @@ onBeforeUnmount(() => {
             </div>
             <button type="button" @click="beginNewProfile"><UserPlus :size="17" aria-hidden="true" />创建玩家资料</button>
           </section>
-          <p v-if="machineChosenOnPhone" class="mobile-chosen-machine">
-            <span>排队机台</span><strong>{{ sessionMachineName }}</strong>
-            <button type="button" @click="changeMachine">修改</button>
-          </p>
           <label class="mobile-search">
             <Search :size="18" aria-hidden="true" />
             <input v-model="searchText" type="search" maxlength="32" autocomplete="off" placeholder="搜索昵称、QQ 号或玩家编号" />
@@ -1105,10 +1136,23 @@ onBeforeUnmount(() => {
             <dl>
               <div><dt>玩家昵称</dt><dd>{{ confirmationProfile.nickname }} {{ genderSymbol(confirmationProfile.gender) }}</dd></div>
               <div v-if="confirmationProfile.publicPlayerId"><dt>玩家编号</dt><dd>{{ confirmationProfile.publicPlayerId }}</dd></div>
-              <div><dt>排队机台</dt><dd>{{ sessionMachineName }}</dd></div>
+              <div v-if="!machineChosenOnPhone"><dt>排队机台</dt><dd>{{ sessionMachineName }}</dd></div>
               <div><dt>默认游玩偏好</dt><dd>{{ preferenceLabel(confirmationProfile.defaultPreference) }}</dd></div>
               <div v-if="draftMode === 'NEW'"><dt>QQ</dt><dd>{{ confirmationProfile.qqNumber }}</dd></div>
             </dl>
+            <!-- A code without a machine: the machine is chosen here, after the profile, as on the
+              terminal's confirm page (join-flow-redesign-2026-12). -->
+            <section v-if="machineChosenOnPhone" class="mobile-machine-choice">
+              <h3><span>机台</span><small v-if="machineCaption">{{ machineCaption }}</small></h3>
+              <div class="mobile-machine-list">
+                <button v-for="machine in machineChoices" :key="machine.id" type="button" :disabled="!machine.available"
+                  :class="{ 'is-selected': machine.id === chosenMachineId }" :aria-pressed="machine.id === chosenMachineId"
+                  @click="chooseMachine(machine)">
+                  <span><strong>{{ machine.name }}</strong><small :class="{ 'is-late': machine.late }">{{ machine.description }}</small></span>
+                  <span v-if="machine.wait" class="mobile-machine-wait"><small>{{ NEW_REGISTRATION_WAIT_LABEL }}</small><strong>{{ machine.wait }}</strong></span>
+                </button>
+              </div>
+            </section>
             <fieldset v-if="needsCurrentPreference || showsPairedTickBox || passingForSoloDefault">
               <legend>本次游玩偏好</legend>
               <div v-if="needsCurrentPreference" class="mobile-preference-cards" :class="{ 'is-stacked': passingAvailable }">
@@ -1149,7 +1193,7 @@ onBeforeUnmount(() => {
             </div>
             <p class="mobile-information"><Smartphone :size="17" aria-hidden="true" />这份登记在现场扫码创建，提交成功后无需签到。</p>
             <p v-if="errorDetail" class="mobile-form-error" role="alert">{{ errorDetail }}</p>
-            <button class="mobile-primary" type="button" :disabled="needsCurrentPreference && !selectedPreference" @click="submitRegistration">完成并加入排队</button>
+            <button class="mobile-primary" type="button" :disabled="(needsCurrentPreference && !selectedPreference) || (machineChosenOnPhone && !chosenMachineId)" @click="submitRegistration">完成并加入排队</button>
           </section>
         </template>
 
@@ -1394,9 +1438,13 @@ onBeforeUnmount(() => {
 .mobile-machine-list small { color: var(--mobile-secondary); font-size: 12px; }
 .mobile-machine-wait { display: grid; justify-items: end; gap: 2px; white-space: nowrap; }
 .mobile-machine-wait strong { font-size: 15px; }
-.mobile-chosen-machine { display: flex; margin: 16px 0 0; align-items: center; gap: 10px; font-size: 13px; }
-.mobile-chosen-machine > span { color: var(--mobile-secondary); }
-.mobile-chosen-machine > button { margin-left: auto; border: 0; color: var(--mobile-blue); background: transparent; cursor: pointer; font: inherit; font-weight: 620; }
+.mobile-machine-choice { margin-top: 18px; }
+.mobile-machine-choice h3 { display: flex; margin: 0; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 2px; font-size: 15px; font-weight: 630; }
+.mobile-machine-choice h3 > span { flex: none; }
+.mobile-machine-choice h3 small { color: var(--mobile-tertiary); font-size: 12px; font-weight: 400; }
+.mobile-machine-choice .mobile-machine-list { margin-top: 10px; }
+.mobile-machine-list > button.is-selected { border: 2px solid var(--mobile-blue); padding: 13px 15px; background: color-mix(in srgb, var(--mobile-soft-blue) 50%, var(--mobile-card)); }
+.mobile-machine-list small.is-late { color: #9a5b00; }
 .mobile-search-hint { margin: 12px 0 0; color: var(--mobile-secondary); font-size: 13px; line-height: 1.6; }
 /* Keeps the end of a sentence together, so that no line holds only one or two characters. */
 </style>

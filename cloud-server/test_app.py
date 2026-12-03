@@ -5270,6 +5270,37 @@ class QueueStatusApiTest(unittest.TestCase):
             "notify_machine_status": False,
         }
 
+    def test_mobile_session_names_the_machine_a_profile_joined_last(self):
+        # The phone page selects the machine the profile joined last, as the terminal's confirm
+        # page does (join-flow-redesign-2026-12): the session names it by its letter in the
+        # current configuration, or null when there is no record or the machine is gone.
+        def opened_with(last_joined_machine):
+            snapshot = self.paired_remote_snapshot(70 + len(seen))
+            profile = snapshot["private_player_profiles"][0]
+            if last_joined_machine is not None:
+                profile["last_joined_machine"] = last_joined_machine
+                profile["last_joined_at"] = 1_800_000_000_000 + len(seen)
+            profile["profile_revision"] = 10 + len(seen)
+            profile["updated_at"] = profile["created_at"] + 10 + len(seen)
+            self.publish(snapshot)
+            token = self.open_mobile_session(snapshot, 70 + len(seen))
+            seen.append(token)
+            # Without a signed-in player only the remembered profile or a search is listed.
+            body = self.client.get(
+                f"/api/queue-mobile/sessions/{token}", query_string={"remembered": self.profile_id}
+            ).get_json()
+            return next(p for p in body["profiles"] if p["profile_id"] == self.profile_id)
+
+        seen = []
+        never = opened_with(None)
+        machine_b = opened_with("0" * 31 + "2")
+        removed = opened_with("f" * 32)
+
+        self.assertIsNone(never["last_joined_machine_id"])
+        self.assertEqual("B", machine_b["last_joined_machine_id"])
+        # An unknown machine is not named; the profile keeps its record (a later join replaces it).
+        self.assertIsNone(removed["last_joined_machine_id"])
+
     def test_mobile_registration_needs_no_profile_setting(self):
         snapshot = self.paired_remote_snapshot(70)
         self.publish(snapshot)
