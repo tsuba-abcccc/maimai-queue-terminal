@@ -23716,6 +23716,10 @@ private fun TerminalInstallationDetailsDialog(
 @Composable
 private fun VersionHistoryDialog(onDismiss: () -> Unit) {
     val releases = listOfNotNull(
+        if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.1.5", "加入排队的修复",
+            "在“加入排队”第一页轻点“创建玩家资料”时，二维码窗口不再一闪就消失。从第一页进入本机创建资料的页面，返回时回到第一页；确认页上的玩家资料被管理端删除时，也回到第一页。")
+        else Triple("1.1.5", "加入排队的修复",
+            "从“加入排队”第一页进入创建玩家资料的页面，返回时回到第一页，不再跳到玩家资料库。"),
         if (BuildConfig.CLOUD_SYNC_AVAILABLE) Triple("1.1.4", "加入排队重新设计",
             "“加入排队”改为两页：第一页左边可以扫码，右边选择玩家资料；确认页选择机台和本次游玩偏好。确认页预先选好这份资料上次加入的机台，没有记录时选新登记预计等待最短的一台。临时登记有单独一页。原有的加入规则都不变。")
         else Triple("1.1.4", "加入排队重新设计",
