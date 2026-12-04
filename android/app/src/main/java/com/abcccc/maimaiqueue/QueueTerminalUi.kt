@@ -3487,6 +3487,14 @@ internal fun RegistrationApp() {
             if (joiningFromProfileLibrary) {
                 selectedMachine = null
                 openPlayerLibrary(PlayerProfileContext.BROWSE)
+            } else if (playerProfileContext == PlayerProfileContext.JOIN_QUEUE && !joinConfirmFromLibrary) {
+                // The confirm page of 加入排队 (or the completion of its profile) was opened from
+                // its first page: back there, with the machine as it came.
+                selectedMachine = joinPresetMachine
+                joinMachineCaption = null
+                joinAllowsPassing = false
+                joinAlsoQueuesAtPairedMachine = false
+                screen = Screen.JOIN_PROFILES
             } else {
                 screen = Screen.PLAYER_LIBRARY
             }
@@ -3557,7 +3565,9 @@ internal fun RegistrationApp() {
         profile.needsCompletionBeforeUse()
 
     fun openLocalPlayerProfileEditor() {
-        playerProfileEditorReturnScreen = Screen.PLAYER_LIBRARY
+        // Back to where 创建玩家资料 was pressed: the first page of 加入排队 or the library.
+        playerProfileEditorReturnScreen =
+            if (screen == Screen.JOIN_PROFILES) Screen.JOIN_PROFILES else Screen.PLAYER_LIBRARY
         editingPlayerProfileId = null
         profileNicknameDraft = ""
         profileGenderDraft = PlayerGender.UNDISCLOSED
@@ -3571,12 +3581,17 @@ internal fun RegistrationApp() {
     }
 
     fun requestPlayerProfileCreationSession() {
+        // Debug builds only (debug_on_site_codes): a made-up code after a short wait, through the
+        // same check of the page as a real answer, to look at the dialog without a server.
+        val preview = BuildConfig.DEBUG && OnSiteCodes.debugPreview
         if (
             playerProfileCreationLoading ||
-            !cloudSyncAvailable ||
-            !queueRuleSettings.websiteSyncEnabled ||
-            !queueCommandClient.isConfigured ||
-            !terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint)
+            !preview && (
+                !cloudSyncAvailable ||
+                    !queueRuleSettings.websiteSyncEnabled ||
+                    !queueCommandClient.isConfigured ||
+                    !terminalInstallation.allowsOnlineAccess(queueRuleSettings.queueSyncEndpoint)
+                )
         ) {
             openLocalPlayerProfileEditor()
             return
@@ -3584,13 +3599,26 @@ internal fun RegistrationApp() {
         playerProfileCreationLoading = true
         playerProfileCreationFailureDetail = null
         val requestId = java.util.UUID.randomUUID().toString()
+        // The code is shown on the page that asked for it: the library, or since 1.1.4 the first
+        // page of 加入排队 as well. It was checked against the library alone, so on the join page
+        // the code was thrown away as soon as it came and only the waiting dialog flashed.
+        val requestedOnScreen = screen
         coroutineScope.launch {
             try {
-                val session = queueCommandClient.createPlayerProfileCreationSession(
-                    expectedVenueId = terminalInstallation.expectedServerVenueId,
-                    requestId = requestId
-                )
-                if (screen != Screen.PLAYER_LIBRARY) return@launch
+                val session = if (preview) {
+                    delay(400)
+                    PlayerProfileCreationSession(
+                        sessionId = "debug-preview",
+                        profileCreationUrl = "https://queue.example.test/queue-status?profile_creation=debug-preview",
+                        expiresAtMillis = System.currentTimeMillis() + 10 * 60_000L
+                    )
+                } else {
+                    queueCommandClient.createPlayerProfileCreationSession(
+                        expectedVenueId = terminalInstallation.expectedServerVenueId,
+                        requestId = requestId
+                    )
+                }
+                if (screen != requestedOnScreen) return@launch
                 if (session == null) {
                     playerProfileCreationFailureDetail =
                         queueCommandClient.commandSyncFailureDetail
