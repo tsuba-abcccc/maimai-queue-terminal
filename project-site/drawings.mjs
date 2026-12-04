@@ -158,5 +158,58 @@ const appBadge = (y) => `<circle cx="36" cy="${y + 38}" r="16" fill="#4B5C92"/><
 const noticeStatus = () => svg(490, 220, R(0, 0, 490, 220, 22, '#E7E6EF') + appBadge(0) + T(64, 38, 'maimai Q', 14, { c: '#4A4A55' }) + T(64, 78, '约 24 分钟后游玩·位置 A2', 19) + R(64, 104, 394, 5, 2.5, '#B4B2BD') + R(64, 104, 249, 5, 2.5, '#4B5C92') + T(64, 144, '左侧·机台 A·约 22:03 游玩', 16, { c: '#4A4A55' }) + T(64, 186, '查看排队状态', 15, { w: 500, c: '#4B5C92' }) + T(190, 186, '延后游玩', 15, { w: 500, c: '#4B5C92' }))
 const noticeTurn = () => { const one = (y, t, a, b) => R(0, y, 490, 146, 22, '#E7E6EF') + appBadge(y) + T(64, y + 38, 'maimai Q · 轮到游玩', 14, { c: '#4A4A55' }) + T(64, y + 70, t, 18, { w: 500 }) + T(64, y + 97, a, 14.5, { c: '#4A4A55' }) + T(64, y + 118, b, 14.5, { c: '#4A4A55' }); return svg(490, 306, one(0, '即将轮到这份登记', '这份登记当前在位置 A1，约 6 分钟后游玩。', '请回到 左侧·机台 A 附近。') + one(160, '现在轮到本人游玩', '这份登记已进入游玩位置 A，与“小雨”共同游玩。', '请前往 左侧·机台 A。')) }
 
-export const drawings = { 't-noshow': noshowDlg(), 't-more': more(), 't-create': create(), 't-groups': groups(), 'w-home': webHome(), 'm-queue': manage(), 't-arrange': arrange(), 't-pair': pair(), 't-library': library(), 't-update': update(), 'w-versions': versions(), 't-home': home(), 't-join2': join2(), 't-preference': preference(), 't-round': roundEnd(), 't-endround': endround(), 't-log': log(), 't-menu': menu(), 't-posmenu': posmenu(), 't-preview': preview(), 't-postpone': postpone(), 't-checkin': checkin(), 't-drag-confirm': confirm(), 't-drag': drag(), 'app-queue': appQueue(), 'app-menu': appMenu(), 'app-pending': appPending(), 'app-profile': appProfile(), 'app-notice': noticeStatus(), 'app-turn': noticeTurn(), 'w-machine': webMachine(), 'w-search': webSearch(), 'w-done': webDone() }
+
+// --- 1.1.4: the terminal's 加入排队 in two pages, the phone's confirm page with the machines ----
+const GENDER = { '♂': '#2F7BD9', '♀': '#D9578A' }
+const joinTop = (current) => I('back', 51, 44, 20, C.blue, 2.2) + T(68, 45, '返回', 14, { w: 500, c: C.blue }) + T(122, 45, '加入排队', 26, { w: 600 }) +
+  T(246, 45, '选择玩家资料', 13, { w: current === 0 ? 600 : 400, c: current === 0 ? C.blue : C.ter }) + T(329, 45, '›', 13, { c: C.ter }) +
+  T(340, 45, '确认', 13, { w: current === 1 ? 600 : 400, c: current === 1 ? C.blue : C.ter }) + T(1247, 44, '21:41', 15, { w: 500, a: 'end' })
+const joinCards = [['小雨', '♀', '单人游玩'], ['阿澈', '♂', OPEN], ['南枝', '', '每次询问'], ['Noa', '♀', OPEN], ['星野', '♂', '单人游玩'], ['北川', '♂', '需要补全玩家资料'],
+  ['Luna', '♀', OPEN], ['时雨', '', '每次询问'], ['认真的小星星', '♀', OPEN], ['早睡早起的猫', '♂', '单人游玩'], ['白桃', '♀', OPEN], ['Leo', '♂', OPEN],
+  ['七七', '♀', OPEN], ['晴天', '', '单人游玩'], ['Momo', '♀', OPEN], ['米粒', '♀', '每次询问'], ['阿星', '♂', OPEN], ['柚子', '', '每次询问'],
+  ['Sora', '♂', OPEN], ['三三', '', OPEN], ['Coco', '♀', OPEN], ['Toto', '♀', '单人游玩'], ['阿瑶', '♂', '每次询问'], ['Zero', '', OPEN]]
+// The nickname and, 6 after it, the gender mark, laid out by the browser as one line of text.
+const nameLine = (x, cy, n, g, size, a) => `<text x="${x}" y="${(cy + size * 0.36).toFixed(1)}" font-size="${size}" font-weight="600" fill="${C.text}"${a ? ` text-anchor="${a}"` : ''}>${esc(n)}${g ? `<tspan dx="6" font-size="${size - 3}" fill="${GENDER[g]}">${g}</tspan>` : ''}</text>`
+const joinCard = (x, y, [n, g, l], i) => R(x, y, 209, 76, 16, C.card) + `<circle cx="${x + 37}" cy="${y + 38}" r="23" fill="${AV[i % 6]}"/>` + T(x + 37, y + 38, [...n][0], 18, { w: 600, c: '#fff', a: 'middle' }) +
+  nameLine(x + 72, y + 27, n, g, 17) + T(x + 72, y + 50, l, 12, { c: l === '需要补全玩家资料' ? C.orange : C.sec })
+const scanPanel = R(32, 84, 320, 544, 20, C.card) + T(56, 125, '使用移动设备扫码', 21, { w: 600 }) + R(72.5, 158.5, 239, 239, 14, C.card, C.hair) + qr(80, 166, 224, 29) +
+  lines(56, 431, ['扫码后，在移动设备上选择机台和玩家资', '料，无需在终端上输入。'], 14, 22, { c: '#3A3A3C' }) +
+  lines(56, 485, ['加入以后，可以在移动设备上查看队列；登', '录玩家账户后，还可以更改游玩偏好、延后', '游玩或退出排队。'], 14, 22, { c: '#3A3A3C' }) +
+  T(56, 561, '已有线上登记的玩家扫码后直接完成签到。', 14, { c: '#3A3A3C' }) + T(56, 597, '放大二维码', 15, { w: 600, c: C.blue }) + I('chev', 137, 597, 14)
+const joinProfiles = () => svg(1280, 720, R(0, 0, 1280, 720, 0, C.page) + joinTop(0) + scanPanel +
+  R(376.5, 84.5, 580, 47, 14, C.card, C.line) + I('search', 400, 108, 18, C.sec) + T(418, 109, '搜索昵称、QQ 号或玩家编号', 15, { c: '#AEAEB2' }) +
+  R(969.5, 84.5, 120, 47, 14, C.card, C.line) + T(985, 108, '玩家资料库', 15, { w: 600, c: C.blue }) + I('chev', 1071, 108, 14) +
+  R(1102, 84, 146, 48, 14, C.soft) + I('plus', 1125, 108, 16) + T(1142, 108, '创建玩家资料', 15, { w: 600, c: C.blue }) +
+  T(376, 157, '按推荐排序', 13, { w: 600, c: C.sec }) + joinCards.map((p, i) => joinCard(376 + (i % 4) * 221, 177 + Math.floor(i / 4) * 88, p, i)).join(''))
+const tileJ = (x, w, name, wait, on, fast) => (on ? R(x + 1, 117, w - 2, 101, 16, '#F5F9FF', C.blue, 2) : R(x + .5, 116.5, w - 1, 102, 16, C.card, C.hair)) + T(x + 16, 142, name, 16, { w: 600 }) +
+  (on ? `<circle cx="${x + w - 27}" cy="140" r="11" fill="${C.blue}"/>` + I('check', x + w - 27, 140, 14, '#fff', 2.6) : `<circle cx="${x + w - 27}" cy="140" r="10" fill="#fff" stroke="${C.faint}" stroke-width="1.5"/>`) +
+  T(x + 16, 171, '新登记预计等待', 12, { c: C.ter }) + T(x + 16, 194, wait, 19, { w: 600, c: fast ? '#248A4B' : C.text })
+const sumText = (x, y, parts) => `<text x="${x}" y="${(y + 14 * .36).toFixed(1)}" font-size="14" fill="${C.sec}">${parts.map(([t, b]) => b ? `<tspan font-weight="600" fill="${C.text}">${esc(t)}</tspan>` : esc(t)).join('')}</text>`
+const joinConfirm = () => svg(1280, 720, R(0, 0, 1280, 720, 0, C.page) + joinTop(1) +
+  R(32, 84, 320, 264, 20, C.card) + `<circle cx="192" cy="154" r="44" fill="${AV[0]}"/>` + T(192, 154, 'M', 34, { w: 600, c: '#fff', a: 'middle' }) +
+  nameLine(192, 231, 'Mika', '♀', 24, 'middle') + T(192, 263, '玩家编号 123456·QQ 10001000', 13, { c: C.sec, a: 'middle' }) +
+  R(108, 288, 56, 40, 10, C.soft) + T(136, 308, '编辑', 15, { w: 600, c: C.blue, a: 'middle' }) + T(181, 308, '绑定玩家账户', 15, { w: 600, c: C.blue }) +
+  R(32, 362, 320, 101, 20, C.card) + T(50, 391, '默认游玩偏好', 14, { c: C.sec }) + T(334, 391, OPEN, 14, { w: 600, a: 'end' }) + L(50, 412, 334, 412, '#EEEEF0') +
+  T(50, 436, '上次加入', 14, { c: C.sec }) + T(334, 436, '右侧·机台 B·昨天', 14, { w: 600, a: 'end' }) +
+  T(376, 95, '机台', 15, { w: 600 }) + T(416, 95, '已选择上次加入的机台', 13, { c: C.ter }) +
+  tileJ(376, 430, '左侧·机台 A', '约 1 小时 30 分钟', false) + tileJ(818, 430, '右侧·机台 B', '约 1 小时', true) +
+  R(376.5, 232.5, 871, 79, 16, C.card, C.line) + R(392.5, 262.5, 19, 19, 6, '#fff', '#A7A7AC') + T(426, 262, '允许系统在当前机台和 左侧·机台 A 之间安排登记', 16, { w: 600 }) +
+  T(426, 287, '开启后，这份登记将在符合条件时自动转至能够更早安排游玩的机台。', 13, { c: C.sec }) + `<circle cx="1210" cy="271" r="11" fill="#fff" stroke="${C.blue}" stroke-width="1.5"/>` + T(1210, 271, '?', 13, { w: 600, c: C.blue, a: 'middle' }) +
+  T(376, 345, '本次游玩偏好', 15, { w: 600 }) + R(376.5, 365.5, 871, 65, 16, C.card, C.hair) + T(392, 389, `本次将使用“${OPEN}”。`, 14) +
+  T(392, 410, '这是玩家资料中的默认游玩偏好；加入排队以后，可以在登记菜单中更改游玩偏好。', 12, { c: C.sec }) +
+  sumText(376, 668, [['“Mika”将加入 '], ['右侧·机台 B', 1], ['，新登记预计等待 '], ['约 1 小时', 1], ['。']]) + solid(1056, 640, 192, 56, '完成并加入排队', 16))
+const webSelect = () => svg(390, 640, R(0, 0, 390, 640, 0, C.page) + webHead('使用移动设备登记', '连接现场终端') + T(14, 96, '现场登记', 12, { w: 600, c: C.blue }) + T(14, 123, '选择玩家资料', 23, { w: 600 }) +
+  lines(14, 154, ['搜索并选择本人的玩家资料。此浏览器会记住上次成功', '使用的玩家资料，下次打开时直接进入确认页面，也可以返', '回选择其他玩家资料。'], 13, 21, { c: C.sec }) + R(14, 224, 362, 40, 8, C.blue) + I('useradd', 152, 244, 17, '#fff') + T(168, 244, '创建玩家资料', 13, { w: 600, c: '#fff' }) +
+  R(14.500, 279.500, 361, 47, 10, C.card, C.line) + I('search', 37, 303, 17, C.sec) + T(57, 304, '搜索昵称、QQ 号或玩家编号', 14, { c: C.sec }) + T(14, 350, '输入昵称，或完整的 QQ 号、玩家编号，搜索本人的玩家资料。', 12.500, { c: C.sec }) + signIn(398))
+const machineChoice = (y, n, c, w, on) => (on ? R(15, y + 1, 360, 70, 10, '#F3F8FF', C.blue, 2) : R(14.500, y + .5, 361, 71, 10, C.card, C.line)) + T(31, y + 26, n, 15.500, { w: 600 }) + T(31, y + 49, c, 12, { c: C.sec }) +
+  T(359, y + 24, '新登记预计等待', 12, { c: C.sec, a: 'end' }) + T(359, y + 46, w, 15, { w: 600, a: 'end' })
+const dlRow = (y, a, b, last) => T(28, y, a, 13, { c: C.sec }) + T(362, y, b, 13, { w: 500, a: 'end' }) + (last ? '' : L(28, y + 21, 362, y + 21))
+const webConfirm = () => svg(390, 640, R(0, 0, 390, 640, 0, C.page) + webHead('使用移动设备登记', '右侧·机台 B') + I('back', 30, 101, 19, C.sec, 2) + T(60, 92, '信息核对', 12, { w: 600, c: C.blue }) + T(60, 118, '确认加入排队', 23, { w: 600 }) +
+  lines(60, 149, ['请确认玩家资料和本次游玩偏好。完成后会加入', '右侧·机台 B。'], 13, 20, { c: C.sec }) + R(14.500, 186.500, 361, 460, 14, C.card, C.line) +
+  dlRow(214, '玩家昵称', 'Mika ♀') + dlRow(257, '玩家编号', '123456') + dlRow(300, '默认游玩偏好', OPEN) +
+  T(28, 352, '机台', 15, { w: 600 }) + T(62, 352, '已选择上次加入的机台', 12, { c: C.ter }) +
+  machineChoice(372, '左侧·机台 A', '5 份登记', '约 51 分钟', false) + machineChoice(454, '右侧·机台 B', '3 份登记', '约 23 分钟', true) +
+  T(28, 560, '本次游玩偏好', 13, { w: 600, c: C.sec }) + R(28.5, 581.5, 19, 19, 5, '#fff', '#A7A7AC') + lines(58, 591, ['允许系统在当前机台和 左侧·机台 A 之间', '安排登记'], 13, 20, { w: 600 }))
+
+export const drawings = { 't-join-profiles': joinProfiles(), 't-join-confirm': joinConfirm(), 'w-select': webSelect(), 'w-confirm': webConfirm(), 't-noshow': noshowDlg(), 't-more': more(), 't-create': create(), 't-groups': groups(), 'w-home': webHome(), 'm-queue': manage(), 't-arrange': arrange(), 't-pair': pair(), 't-library': library(), 't-update': update(), 'w-versions': versions(), 't-home': home(), 't-join2': join2(), 't-preference': preference(), 't-round': roundEnd(), 't-endround': endround(), 't-log': log(), 't-menu': menu(), 't-posmenu': posmenu(), 't-preview': preview(), 't-postpone': postpone(), 't-checkin': checkin(), 't-drag-confirm': confirm(), 't-drag': drag(), 'app-queue': appQueue(), 'app-menu': appMenu(), 'app-pending': appPending(), 'app-profile': appProfile(), 'app-notice': noticeStatus(), 'app-turn': noticeTurn(), 'w-machine': webMachine(), 'w-search': webSearch(), 'w-done': webDone() }
 export { C, T, R, L, I, qr, svg, round, AV, tileT }
