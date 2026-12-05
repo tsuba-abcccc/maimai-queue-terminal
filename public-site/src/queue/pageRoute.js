@@ -8,7 +8,14 @@ import { reactive } from 'vue'
 
 function parse(hash) {
   const path = String(hash || '').replace(/^#\/?/, '').replace(/\/+$/, '')
-  const segments = path ? path.split('/').map((part) => decodeURIComponent(part)) : []
+  // A malformed escape (#/%E0) is kept as written rather than stopping the page.
+  const segments = path ? path.split('/').map((part) => {
+    try {
+      return decodeURIComponent(part)
+    } catch {
+      return part
+    }
+  }) : []
   return { path: segments.join('/'), segments, name: segments[0] || 'home' }
 }
 
@@ -65,6 +72,17 @@ export function leavePage(fallback = '') {
     return
   }
   replacePage(fallback)
+}
+
+// Back to the queue as the entry this site was opened at, without leaving a second entry of it
+// behind (a pushed page replaced by the queue would need one more 返回 to leave the site).
+export function returnToHome() {
+  const steps = depth()
+  if (steps > 0) {
+    window.history.go(-steps)
+    return
+  }
+  replacePage('')
 }
 
 export function isPage(name) {

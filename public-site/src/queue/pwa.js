@@ -64,9 +64,17 @@ export function registerServiceWorker() {
     } catch {
       return
     }
-    // Only an update shows the notice: the first worker of a browser just keeps the files.
-    const noticeWaiting = () => {
-      if (registration.waiting && navigator.serviceWorker.controller) siteUpdateWaiting.value = true
+    // Only an update shows the notice: the first worker of a browser just keeps the files. A page
+    // that has already loaded the new version (pages come from the network first) lets the new
+    // worker take over quietly instead.
+    const noticeWaiting = async () => {
+      const waiting = registration.waiting
+      if (!waiting || !navigator.serviceWorker.controller) return
+      if (await pageIsVersionOf(waiting)) {
+        waiting.postMessage({ type: 'SKIP_WAITING' })
+        return
+      }
+      siteUpdateWaiting.value = true
     }
     noticeWaiting()
     registration.addEventListener('updatefound', () => {
@@ -83,6 +91,23 @@ export function registerServiceWorker() {
   }
   if (document.readyState === 'complete') register()
   else window.addEventListener('load', register, { once: true })
+}
+
+// Whether this page's own script is among the files [worker] keeps, i.e. the page is that build.
+async function pageIsVersionOf(worker) {
+  const script = document.querySelector('script[type="module"][src]')
+  if (!script) return false
+  const path = new URL(script.src, window.location.href).pathname
+  const files = await new Promise((resolve) => {
+    const channel = new MessageChannel()
+    const timer = window.setTimeout(() => resolve(null), 2000)
+    channel.port1.onmessage = (event) => {
+      window.clearTimeout(timer)
+      resolve(event.data)
+    }
+    worker.postMessage({ type: 'PRECACHE' }, [channel.port2])
+  })
+  return Array.isArray(files) && files.includes(path)
 }
 
 // 重新载入: the waiting version takes over, then the page loads again.

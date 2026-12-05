@@ -8,8 +8,11 @@ const PRECACHE = __PRECACHE__
 const CACHE = `maimai-q-site-${VERSION}`
 const SITE_CACHE_PREFIX = 'maimai-q-site-'
 
+// Fetched past the browser's HTTP cache, so that the kept index.html is this build's.
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)))
+  event.waitUntil(caches.open(CACHE).then((cache) => (
+    cache.addAll(PRECACHE.map((path) => new Request(path, { cache: 'reload' })))
+  )))
 })
 
 self.addEventListener('activate', (event) => {
@@ -22,9 +25,11 @@ self.addEventListener('activate', (event) => {
   })())
 })
 
-// 重新载入 of the page: the new version takes over, and the page loads again.
+// 重新载入 of the page: the new version takes over, and the page loads again. A page asks which
+// files this version keeps, to tell whether it already shows this version (pwa.js).
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting()
+  if (event.data && event.data.type === 'PRECACHE' && event.ports[0]) event.ports[0].postMessage(PRECACHE)
 })
 
 self.addEventListener('fetch', (event) => {

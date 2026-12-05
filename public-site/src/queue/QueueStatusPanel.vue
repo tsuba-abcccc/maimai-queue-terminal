@@ -35,7 +35,7 @@ import QueueMachineCard from './QueueMachineCard.vue'
 import QueueLogPage from './QueueLogPage.vue'
 import QueueVenuePage from './QueueVenuePage.vue'
 import QueueInstallPage from './QueueInstallPage.vue'
-import { leavePage, openPage, pageRoute, replacePage } from './pageRoute.js'
+import { leavePage, openPage, pageRoute, replacePage, returnToHome } from './pageRoute.js'
 import { applySiteUpdate, installOffered, siteUpdateWaiting } from './pwa.js'
 import PushSwitch from './PushSwitch.vue'
 import './ui.css'
@@ -1957,6 +1957,11 @@ const selectedPairedPreview = computed(() => (
 function openPairedPreviewRegistration() {
   const location = selectedPairedPreview.value?.location
   if (!location) return
+  if (isOwnLocation(location.registration)) {
+    closeDetail()
+    openOwnRegistration()
+    return
+  }
   showMachineGroup(location.machine)
   openRegistration(
     location.machine,
@@ -2439,6 +2444,12 @@ function openRegistration(
 function openRegistrationFromPosition(registration) {
   const detail = selectedDetail.value
   if (!detail || detail.kind !== 'position') return
+  // The own registration is 我的排队, never a dialog over the queue (review 2026-12-05).
+  if (isOwnLocation(registration)) {
+    closeDetail()
+    openOwnRegistration()
+    return
+  }
   openRegistration(
     detail.machine,
     registration,
@@ -2938,7 +2949,7 @@ function openExistingOnlineRegistration(registration = null) {
   closeOnlineJoin()
   if (!location) {
     loadQueue(true)
-    replacePage('')
+    returnToHome()
     return
   }
   showMachineGroup(location.machine)
@@ -2951,7 +2962,7 @@ function openExistingOnlineRegistration(registration = null) {
     syncOwnDetail()
     return
   }
-  replacePage('')
+  returnToHome()
   openRegistration(
     location.machine,
     location.registration,
@@ -3527,12 +3538,17 @@ function openOwnRegistration() {
   openPage('mine')
 }
 
+// Whether [registration] is the one 我的排队 shows.
+function isOwnLocation(registration) {
+  return Boolean(
+    registration?.registrationId && isMarkedRegistration(registration) &&
+    markedSelfLocation.value?.registration.registrationId === registration.registrationId
+  )
+}
+
 // A tile of the own registration opens 我的排队; any other opens its details over the queue.
 function openTile({ machine, registration, position = null, index = 0, playing = false }) {
-  if (
-    registration.registrationId && isMarkedRegistration(registration) &&
-    markedSelfLocation.value?.registration.registrationId === registration.registrationId
-  ) {
+  if (isOwnLocation(registration)) {
     openOwnRegistration()
     return
   }
@@ -3861,14 +3877,29 @@ watch(() => pageRoute.path, (path, previousPath = '') => {
       detailActionMode.value = 'preference'
     }
     syncOwnDetail()
+    // Reached without its entry (the browser's forward button): back to 我的排队, the entry
+    // before it, rather than a second entry of 我的排队.
     if (sub && OWN_PAGE_MODES[sub] && !OWN_PAGE_MODES[sub].includes(detailActionMode.value) && sub !== 'log') {
-      replacePage('mine')
+      leavePage('mine')
     }
     return
   }
+  // An address of no page shows the queue as the queue.
+  if (!knownPage.value) {
+    replacePage('')
+    return
+  }
+  // Signed in on the account page from 加入排队: the join starts again with the own profile.
+  if (name === 'join' && previousName === 'account' && accountSessionActive.value &&
+    onlineJoinAudience.value === 'OTHER' && onlineJoinStep.value === 'LOOKUP') {
+    openOnlineJoin()
+  }
   if (previousName === 'mine' && isOwnDetail.value) closeDetail()
   if (name === 'log' && previousName !== 'log') loadCurrentLogs(true)
-  if (name === 'venue' && previousName !== 'venue') loadClientVersions()
+  if (name === 'venue' && previousName !== 'venue') {
+    loadClientVersions()
+    loadMobileDownload()
+  }
 })
 
 watch(markedSelfLocation, () => {
@@ -3997,7 +4028,7 @@ function finishOnlineJoin() {
     return
   }
   closeOnlineJoin()
-  replacePage('')
+  returnToHome()
 }
 
 // ---------------------------------------------------------------- 更多
@@ -4070,13 +4101,17 @@ onMounted(async () => {
   await loadQueue()
   await refreshLoggedInPlayerSession()
   // A page opened directly (a bookmark, a reload) starts as its entry would.
-  if (pageRoute.name === 'join') {
+  playerAccountDialogVisible.value = pageRoute.name === 'account'
+  if (!knownPage.value) {
+    replacePage('')
+  } else if (pageRoute.name === 'join') {
     if (onlineRegistrationAvailable.value) openOnlineJoin()
     else replacePage('')
   } else if (pageRoute.name === 'log') {
     loadCurrentLogs(true)
   } else if (pageRoute.name === 'venue') {
     loadClientVersions()
+    loadMobileDownload()
   } else if (pageRoute.name === 'mine' && pageRoute.segments[1] && pageRoute.segments[1] !== 'log') {
     replacePage('mine')
   }
@@ -4247,10 +4282,16 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <section v-if="!ownDetail" class="q-state">
+        <!-- Opened directly (a notification, a bookmark): the queue and the account are read
+          first, rather than saying there is no own registration (review 2026-12-05). -->
+        <section v-if="!hasSnapshot || !playerAccountSessionReady" class="q-state" aria-live="polite">
+          <h2>{{ !hasSnapshot && loadError ? '无法连接服务端' : '正在读取现场队列' }}</h2>
+          <p>{{ !hasSnapshot && loadError ? '当前没有网络连接，或服务端暂时无法访问。恢复后会自动刷新。' : '正在等待终端返回最新登记状态。' }}</p>
+        </section>
+        <section v-else-if="!ownDetail" class="q-state">
           <h2>当前队列中没有本人的登记</h2>
           <p>{{ markedSelfStatusDetail() || '登记可能已经结束或被移除。' }}</p>
-          <button class="q-secondary" type="button" @click="replacePage('')">返回队列</button>
+          <button class="q-secondary" type="button" @click="returnToHome">返回队列</button>
         </section>
 
         <!-- 自己的登记 -->
@@ -4312,7 +4353,7 @@ onBeforeUnmount(() => {
               <button class="q-secondary" type="button" @click="openPage('account')">登录玩家账户</button>
             </div>
             <div class="q-page-foot">
-              <button class="q-text-btn" type="button" @click="clearMarkedSelf(); replacePage('')">取消标记为自己</button>
+              <button class="q-text-btn" type="button" @click="clearMarkedSelf(); returnToHome()">取消标记为自己</button>
               <p class="q-hint">标记使用的昵称、QQ 号和登记信息仅保存在此浏览器中。</p>
             </div>
           </template>
@@ -4419,7 +4460,7 @@ onBeforeUnmount(() => {
         <div v-else-if="pageRoute.segments[1] === 'rename' && ownAccountRegistration" class="q-page">
           <RegistrationRenameForm :registration="ownAccountRegistration" :page-registrations="queuePageRegistrations"
             :disabled="detailActionSubmitting" @cancel="leavePage('mine')"
-            @save="(displayId) => submitDetailRename(ownAccountRegistration, displayId)" />
+            @save="(displayId) => { submitDetailRename(ownAccountRegistration, displayId); afterOwnSubmit() }" />
           <p v-if="detailActionError" class="q-hint is-warn" role="alert">{{ detailActionError }}</p>
         </div>
 
@@ -4431,7 +4472,7 @@ onBeforeUnmount(() => {
             :passing-explanation-shown="playerAccount?.profile?.passing_introduced === true"
             :passing-explanation-key="playerAccount?.profile?.profile_id || ''"
             @back="leavePage('mine/preference')"
-            @confirm="(choice) => submitDetailFriendPair(ownAccountRegistration, choice)" />
+            @confirm="(choice) => { submitDetailFriendPair(ownAccountRegistration, choice); afterOwnSubmit() }" />
           <p v-if="detailActionError" class="q-hint is-warn" role="alert">{{ detailActionError }}</p>
         </div>
 

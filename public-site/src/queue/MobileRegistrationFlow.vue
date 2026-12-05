@@ -129,6 +129,8 @@ const signInForm = reactive({
 const signedIn = ref(false)
 // The profile this browser remembered opened the confirm page directly.
 const rememberedUsed = ref(false)
+// The signed-in player's own profile opened the confirm page: there is no list to go back to.
+const accountProfileUsed = ref(false)
 // A signed-in player's registration that is already in the queue (the account API's).
 const alreadyQueuedRegistration = ref(null)
 let signInReturnStep = 'SELECT'
@@ -503,6 +505,7 @@ async function continueWithProfiles() {
       }
       const loggedInProfile = findLoggedInProfile(accountProfile)
       if (loggedInProfile) {
+        accountProfileUsed.value = true
         selectProfile(loggedInProfile)
         return
       }
@@ -1122,8 +1125,9 @@ function navigateBack() {
   } else if (step.value === 'NEW' || step.value === 'COMPLETE') {
     step.value = 'SELECT'
   } else if (step.value === 'CONFIRM') {
-    // A signed-in player has no choice of profiles to go back to.
-    if (signedIn.value && draftMode.value === 'EXISTING') leaveFlow()
+    // The signed-in player's own profile has no choice of profiles to go back to; one chosen by
+    // hand (the account's profile is not in this venue's library) goes back to the list.
+    if (accountProfileUsed.value && draftMode.value === 'EXISTING') leaveFlow()
     else returnFromConfirmation()
   } else if (step.value === 'SIGN_IN') {
     if (signInForm.stage !== 'QQ') changeSignInQq()

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
@@ -13,13 +13,17 @@ const siteVersion = JSON.parse(
 ).version
 
 // sw.js (1.2.0): the service worker of src/sw-template.js with this build's version and files, so
-// that every build is a new worker that keeps exactly the files the pages need.
+// that every build is a new worker that keeps exactly the files the pages need. Written after the
+// bundle, from the files really in dist/assets: the empty chunks of the two HTML entries are in
+// the bundle but never written, and a listed file that is missing would stop the worker
+// installing (review 2026-12-05).
 function serviceWorker() {
   return {
     name: 'maimai-q-service-worker',
     apply: 'build',
-    generateBundle(_options, bundle) {
-      const built = Object.keys(bundle).filter((fileName) => fileName.startsWith('assets/')).sort()
+    writeBundle(options) {
+      const outDir = options.dir || resolve(projectRoot, 'dist')
+      const built = readdirSync(resolve(outDir, 'assets')).sort().map((fileName) => `assets/${fileName}`)
       const precache = [
         '/',
         '/manifest.webmanifest',
@@ -31,7 +35,7 @@ function serviceWorker() {
       const source = readFileSync(resolve(projectRoot, 'src/sw-template.js'), 'utf8')
         .replace("'__VERSION__'", JSON.stringify(`${siteVersion}-${digest}`))
         .replace('__PRECACHE__', JSON.stringify(precache))
-      this.emitFile({ type: 'asset', fileName: 'sw.js', source })
+      writeFileSync(resolve(outDir, 'sw.js'), source)
     }
   }
 }
