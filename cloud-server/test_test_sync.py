@@ -32,6 +32,14 @@ class TestSyncTest(unittest.TestCase):
         "registration",
         "player_profile",
         "remote_ready_snapshot",
+        "push_endpoint",
+        "enable_push",
+        "browser_keys",
+        "csrf_headers",
+        "subscribe",
+        "push_subscriptions",
+        "player_notice",
+        "noticed_event",
     ):
         locals()[_name] = vars(test_app.QueueStatusApiTest)[_name]
 
@@ -229,6 +237,11 @@ class TestSyncTest(unittest.TestCase):
             "/api/player-account/login",
             "/api/player-account/login-lookup",
             "/api/player-account/logout",
+            # The website's push notifications (1.2.0): a subscription saved in a test is the
+            # copy's; one switched off is switched off in the venue's data too.
+            "/api/player-account/push/public-key",
+            "/api/player-account/push/subscriptions",
+            "/api/player-account/push/subscriptions/status",
             "/api/player-account/bindings/<binding_token>",
             "/api/player-account/bindings/<binding_token>/complete",
             "/api/player-profile-creation/sessions/<session_token>",
@@ -774,6 +787,37 @@ class TestSyncTest(unittest.TestCase):
         self.assertIsNone(busy["active"]["session_id"])
         self.assertEqual(
             401, self.client.get("/api/queue-terminal/test-session").status_code
+        )
+
+    def test_a_tests_notices_are_pushed_from_its_copy_and_switching_off_reaches_the_venue(self):
+        # The players' apps follow the test, and so do their browsers; a browser switched off in
+        # the middle of a test stays off when it ends, as a player signed out does.
+        sent, _ = self.enable_push()
+        self.assertEqual(201, self.subscribe(self.phone).status_code)
+        headers = self.start()
+        snapshot = self.remote_ready_snapshot(revision=1, with_registration=True)
+        snapshot["queue_id"] = "00000000-0000-0000-0000-0000000000aa"
+        snapshot["player_notices_supported"] = True
+        snapshot["recent_events"] = [
+            self.noticed_event(1, self.player_notice("PLAYING", "TURN", topic="turn"))
+        ]
+        response = self.client.post("/api/queue-status", json=snapshot, headers=headers)
+        self.assertEqual(204, response.status_code, response.get_json())
+        self.assertEqual([self.push_endpoint], [message["endpoint"] for message in sent])
+
+        before = self.rows()
+        switched_off = self.phone.delete(
+            "/api/player-account/push/subscriptions",
+            json={"endpoint": self.push_endpoint},
+            headers=self.csrf_headers(self.phone),
+        )
+        self.assertEqual(204, switched_off.status_code)
+        self.end(headers)
+        self.assertEqual([], self.push_subscriptions())
+        after = self.rows()
+        self.assertEqual(
+            {name: rows for name, rows in before.items() if name != "player_push_subscription"},
+            {name: rows for name, rows in after.items() if name != "player_push_subscription"},
         )
 
 

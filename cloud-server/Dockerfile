@@ -8,7 +8,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py .
+COPY app.py webpush.py generate_vapid_key.py ./
 RUN mkdir -p /app/data
 
 EXPOSE 8080

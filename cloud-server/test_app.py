@@ -1,4 +1,5 @@
 import copy
+import os
 import sqlite3
 import tempfile
 import time
@@ -13,6 +14,9 @@ from uuid import UUID
 
 import json
 
+from cryptography.hazmat.primitives.asymmetric import ec
+
+import webpush
 from app import (
     BOT_UNAVAILABLE_NOTICE,
     MOBILE_NOT_OFFERED_NOTICE,
@@ -31,6 +35,7 @@ from app import (
     on_site_code_key,
     on_site_code_signature,
 )
+from test_webpush import decrypt_message, verify_vapid_token
 
 # What a terminal from 2026-11-26 on declares in supported_queue_operations.
 CURRENT_TERMINAL_QUEUE_OPERATIONS = [
@@ -14921,6 +14926,742 @@ class QueueStatusApiTest(unittest.TestCase):
             [player["qq_number"] for player in events[0]["affected_players"]],
         )
         self.assertEqual([staying["registration_id"]], public_logs[0]["registration_ids"])
+
+    # --- the website's push notifications (1.2.0) -------------------------------------------------
+
+    push_endpoint = "https://push.example.test/send/abcdef"
+    second_profile_id = "00000000-0000-0000-0000-000000000902"
+
+    def enable_push(self, statuses=None):
+        """Push with a key of this test; the messages are kept instead of sent, at once."""
+        key_path = Path(self.temporary_directory.name) / "vapid.pem"
+        if not key_path.exists():
+            key_path.write_bytes(webpush.generate_private_key_pem())
+        sent = []
+        statuses = {} if statuses is None else statuses
+
+        def sender(endpoint, body, headers, timeout):
+            sent.append({"endpoint": endpoint, "body": body, "headers": headers, "timeout": timeout})
+            status = statuses.get(endpoint, 201)
+            if isinstance(status, Exception):
+                raise status
+            return webpush.PushResult(status)
+
+        self.app.config.update(
+            VAPID_PRIVATE_KEY_PATH=str(key_path),
+            PUSH_SENDER=sender,
+            PUSH_DISPATCHER=lambda job: job(),
+        )
+        return sent, webpush.VapidKey.from_file(key_path)
+
+    @staticmethod
+    def browser_keys():
+        """A browser's subscription keys, and what it decrypts with."""
+        key = ec.generate_private_key(ec.SECP256R1())
+        auth = os.urandom(16)
+        keys = {
+            "p256dh": webpush.b64url_encode(webpush.uncompressed_point(key.public_key())),
+            "auth": webpush.b64url_encode(auth),
+        }
+        return key, auth, keys
+
+    @staticmethod
+    def csrf_headers(client):
+        cookie = client.get_cookie("maimai_q_session_csrf")
+        return {"X-CSRF-Token": cookie.value} if cookie is not None else {}
+
+    def subscribe(self, client=None, endpoint=None, keys=None, **fields):
+        client = client or self.client
+        return client.post(
+            "/api/player-account/push/subscriptions",
+            json={
+                "endpoint": endpoint or self.push_endpoint,
+                "keys": keys or self.browser_keys()[2],
+                **fields,
+            },
+            headers=self.csrf_headers(client),
+        )
+
+    def push_subscribed(self, client, endpoint=None):
+        answer = client.get(
+            "/api/player-account/push/subscriptions/status",
+            query_string={"endpoint": endpoint or self.push_endpoint},
+        )
+        self.assertEqual(200, answer.status_code, answer.get_json())
+        return answer.get_json()["subscribed"]
+
+    def push_subscriptions(self):
+        connection = sqlite3.connect(self.database_path)
+        connection.row_factory = sqlite3.Row
+        try:
+            return [
+                dict(row)
+                for row in connection.execute("SELECT * FROM player_push_subscription ORDER BY id")
+            ]
+        finally:
+            connection.close()
+
+    def two_profile_snapshot(self, revision=4):
+        snapshot = self.remote_ready_snapshot(revision=revision)
+        other = self.player_profile()
+        other.update(profile_id=self.second_profile_id, nickname="另一玩家", qq_number="23456789")
+        snapshot["private_player_profiles"].append(other)
+        return snapshot
+
+    def bound_client(self, profile_id, password="push-password"):
+        client = self.app.test_client()
+        binding = client.post(
+            "/api/queue-terminal/player-bindings",
+            json={"profile_id": profile_id},
+            headers=self.headers,
+        ).get_json()
+        completed = client.post(
+            f"/api/player-account/bindings/{binding['binding_token']}/complete",
+            json={"password": password},
+        )
+        self.assertEqual(201, completed.status_code, completed.get_json())
+        return client
+
+    def signed_in_web_client(self, password="app-password"):
+        client = self.app.test_client()
+        login = client.post(
+            "/api/player-account/login", json={"qq": "12345678", "password": password}
+        )
+        self.assertEqual(200, login.status_code, login.get_json())
+        return client
+
+    def noticed_snapshot(self, revision, *events):
+        snapshot = self.remote_ready_snapshot(revision=revision, with_registration=True)
+        snapshot["player_notices_supported"] = True
+        snapshot["recent_events"] = list(events)
+        return snapshot
+
+    def test_the_push_public_key_is_given_only_while_push_is_configured(self):
+        url = "/api/player-account/push/public-key"
+        answer = self.client.get(url)
+        self.assertEqual(503, answer.status_code)
+        self.assertEqual(
+            {"ok": False, "code": "PUSH_NOT_CONFIGURED", "error": "服务端尚未配置推送。"},
+            answer.get_json(),
+        )
+        _, key = self.enable_push()
+        # No session is needed.
+        answer = self.app.test_client().get(url)
+        self.assertEqual(200, answer.status_code)
+        self.assertEqual({"ok": True, "public_key": key.application_server_key}, answer.get_json())
+
+        # The push services are told whom to contact: without a subject, and without the public
+        # site's address to stand for it, push stays off.
+        self.app.config.update(PUBLIC_SITE_URL="", VAPID_SUBJECT="")
+        with self.assertLogs("maimai_q.push", "ERROR"):
+            self.assertEqual(503, self.client.get(url).status_code)
+        self.app.config.update(VAPID_SUBJECT="mailto:admin@example.test")
+        self.assertEqual(200, self.client.get(url).status_code)
+        self.app.config.update(VAPID_SUBJECT="admin@example.test")
+        with self.assertLogs("maimai_q.push", "ERROR"):
+            self.assertEqual(503, self.client.get(url).status_code)
+        self.app.config.update(VAPID_SUBJECT="mailto:admin@example.test")
+
+        # A key file that is missing or is no key.
+        broken = Path(self.temporary_directory.name) / "broken.pem"
+        for path in (Path(self.temporary_directory.name) / "missing.pem", broken):
+            broken.write_text("not a key")
+            self.app.config["VAPID_PRIVATE_KEY_PATH"] = str(path)
+            with self.assertLogs("maimai_q.push", "ERROR") as logs:
+                self.assertEqual(503, self.client.get(url).status_code)
+            self.assertNotIn(str(path), "".join(logs.output))
+
+    def test_push_subscriptions_need_the_account_session_and_its_csrf_token(self):
+        self.enable_push()
+        url = "/api/player-account/push/subscriptions"
+        anonymous = self.app.test_client()
+        refused = anonymous.post(url, json={"endpoint": self.push_endpoint, "keys": self.browser_keys()[2]})
+        self.assertEqual(401, refused.status_code)
+        self.assertEqual("ACCOUNT_LOGIN_REQUIRED", refused.get_json()["code"])
+        account = self.bind_web_account()
+
+        without_token = self.client.post(
+            url, json={"endpoint": self.push_endpoint, "keys": self.browser_keys()[2]}
+        )
+        self.assertEqual(403, without_token.status_code)
+        self.assertEqual("CSRF_TOKEN_INVALID", without_token.get_json()["code"])
+        self.assertEqual([], self.push_subscriptions())
+
+        saved = self.subscribe(device="Chrome · Android")
+        self.assertEqual(201, saved.status_code, saved.get_json())
+        self.assertEqual({"ok": True}, saved.get_json())
+        [row] = self.push_subscriptions()
+        self.assertEqual(account["account_id"], row["account_id"])
+        self.assertEqual(self.session_row(account["account_id"], "WEB")["session_id"], row["session_id"])
+        self.assertEqual("Chrome · Android", row["user_agent"])
+        self.assertEqual(0, row["failure_count"])
+        self.assertIsNone(row["last_success_at"])
+
+        self.assertTrue(self.push_subscribed(self.client))
+        self.assertFalse(self.push_subscribed(self.client, "https://push.example.test/send/other"))
+        status_url = "/api/player-account/push/subscriptions/status"
+        self.assertEqual(
+            401, anonymous.get(status_url, query_string={"endpoint": self.push_endpoint}).status_code
+        )
+        self.assertEqual(400, self.client.get(status_url).status_code)
+
+        # Switching it off needs the token too.
+        refused_delete = self.client.delete(url, json={"endpoint": self.push_endpoint})
+        self.assertEqual(403, refused_delete.status_code)
+        self.assertTrue(self.push_subscribed(self.client))
+        self.assertEqual(401, anonymous.delete(url, json={"endpoint": self.push_endpoint}).status_code)
+        deleted = self.client.delete(
+            url, json={"endpoint": self.push_endpoint}, headers=self.csrf_headers(self.client)
+        )
+        self.assertEqual(204, deleted.status_code)
+        self.assertFalse(self.push_subscribed(self.client))
+        self.assertEqual([], self.push_subscriptions())
+        # The browser may call DELETE from another origin.
+        self.assertIn("DELETE", deleted.headers["Access-Control-Allow-Methods"])
+
+        # The player app's token in the header needs no CSRF token.
+        token = self.mobile_login().get_json()["session_token"]
+        from_app = self.app.test_client().post(
+            url,
+            json={"endpoint": self.push_endpoint, "keys": self.browser_keys()[2]},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(201, from_app.status_code, from_app.get_json())
+
+    def test_push_subscriptions_are_checked_before_they_are_kept(self):
+        self.enable_push()
+        self.bind_web_account()
+        keys = self.browser_keys()[2]
+        point = webpush.b64url_decode(keys["p256dh"])
+        url = "/api/player-account/push/subscriptions"
+        refused = [
+            ({"endpoint": "http://push.example.test/send/1", "keys": keys}, "endpoint"),
+            ({"endpoint": "https://push.example.test/" + "x" * 1024, "keys": keys}, "endpoint"),
+            ({"endpoint": "https://192.0.2.1/send/1", "keys": keys}, "endpoint"),
+            ({"endpoint": "https://[2001:db8::1]/send/1", "keys": keys}, "endpoint"),
+            ({"endpoint": "https://localhost/send/1", "keys": keys}, "endpoint"),
+            ({"endpoint": "https://push.local/send/1", "keys": keys}, "endpoint"),
+            ({"endpoint": "https://push/send/1", "keys": keys}, "endpoint"),
+            ({"endpoint": "https://push.example.test:8443/send/1", "keys": keys}, "endpoint"),
+            ({"endpoint": "https://user:pw@push.example.test/send/1", "keys": keys}, "endpoint"),
+            ({"endpoint": "https://push.example.test/send 1", "keys": keys}, "endpoint"),
+            ({"endpoint": 1, "keys": keys}, "endpoint"),
+            ({"keys": keys}, "endpoint"),
+            ({"endpoint": self.push_endpoint}, "keys"),
+            ({"endpoint": self.push_endpoint, "keys": {"p256dh": keys["p256dh"]}}, "keys"),
+            (
+                {"endpoint": self.push_endpoint, "keys": {**keys, "auth": webpush.b64url_encode(os.urandom(15))}},
+                "keys.auth",
+            ),
+            (
+                {"endpoint": self.push_endpoint, "keys": {**keys, "p256dh": webpush.b64url_encode(point[:64])}},
+                "keys.p256dh",
+            ),
+            (
+                # 65 bytes, but no point on the curve.
+                {"endpoint": self.push_endpoint, "keys": {**keys, "p256dh": webpush.b64url_encode(b"\x04" + b"\x01" * 64)}},
+                "keys.p256dh",
+            ),
+            ({"endpoint": self.push_endpoint, "keys": {**keys, "auth": "+/+/+/+/+/+/+/+/+/+/+w"}}, "keys.auth"),
+            ({"endpoint": self.push_endpoint, "keys": keys, "device": "x" * 61}, "device"),
+            ({"endpoint": self.push_endpoint, "keys": keys, "device": "一\n二"}, "device"),
+            ({"endpoint": self.push_endpoint, "keys": keys, "expirationTime": "soon"}, "expirationTime"),
+        ]
+        for body, field in refused:
+            answer = self.client.post(url, json=body, headers=self.csrf_headers(self.client))
+            self.assertEqual(400, answer.status_code, body)
+            self.assertEqual("PUSH_SUBSCRIPTION_INVALID", answer.get_json()["code"], body)
+            self.assertEqual(field, answer.get_json()["field"], body)
+        for body in ([self.push_endpoint], {"endpoint": self.push_endpoint, "keys": keys, "other": 1}):
+            answer = self.client.post(url, json=body, headers=self.csrf_headers(self.client))
+            self.assertEqual(400, answer.status_code, body)
+            self.assertNotIn("code", answer.get_json())
+        self.assertEqual([], self.push_subscriptions())
+
+        # What PushSubscription.toJSON() gives is taken as it is; padded keys are kept unpadded.
+        padded = {name: value + "=" * (-len(value) % 4) for name, value in keys.items()}
+        accepted = self.client.post(
+            url,
+            json={"endpoint": self.push_endpoint, "expirationTime": None, "keys": padded},
+            headers={**self.csrf_headers(self.client), "User-Agent": "浏览器" * 40},
+        )
+        self.assertEqual(201, accepted.status_code, accepted.get_json())
+        [row] = self.push_subscriptions()
+        self.assertEqual((keys["p256dh"], keys["auth"]), (row["p256dh"], row["auth"]))
+        # Without a description the browser's own, shortened.
+        self.assertEqual(60, len(row["user_agent"]))
+
+        # While push is off no subscription is kept.
+        self.app.config["VAPID_PRIVATE_KEY_PATH"] = ""
+        off = self.subscribe(endpoint="https://push.example.test/send/2")
+        self.assertEqual(503, off.status_code)
+        self.assertEqual("PUSH_NOT_CONFIGURED", off.get_json()["code"])
+        self.assertEqual(1, len(self.push_subscriptions()))
+
+    def test_an_endpoint_moves_to_the_account_signed_in_and_an_account_keeps_ten(self):
+        self.enable_push()
+        self.publish(self.two_profile_snapshot())
+        first = self.bound_client(self.profile_id)
+        second = self.bound_client(self.second_profile_id)
+        self.assertEqual(201, self.subscribe(first).status_code)
+        self.assertEqual(201, self.subscribe(second).status_code)
+
+        [row] = self.push_subscriptions()
+        second_account = second.get("/api/player-account").get_json()["account"]["account_id"]
+        self.assertEqual(second_account, row["account_id"])
+        self.assertFalse(self.push_subscribed(first))
+        self.assertTrue(self.push_subscribed(second))
+        # Nobody switches off another account's browser.
+        self.assertEqual(
+            204,
+            first.delete(
+                "/api/player-account/push/subscriptions",
+                json={"endpoint": self.push_endpoint},
+                headers=self.csrf_headers(first),
+            ).status_code,
+        )
+        self.assertTrue(self.push_subscribed(second))
+
+        # An account keeps its ten latest browsers.
+        for number in range(11):
+            self.assertEqual(
+                201,
+                self.subscribe(first, endpoint=f"https://push.example.test/send/{number}").status_code,
+            )
+        first_account = first.get("/api/player-account").get_json()["account"]["account_id"]
+        kept = [row["endpoint"] for row in self.push_subscriptions() if row["account_id"] == first_account]
+        self.assertEqual([f"https://push.example.test/send/{number}" for number in range(1, 11)], kept)
+        self.assertTrue(self.push_subscribed(second))
+
+    def test_signing_out_and_password_changes_end_the_push_subscriptions_of_those_sessions(self):
+        self.enable_push()
+        self.bind_web_account()
+        other = self.signed_in_web_client()
+        third = self.signed_in_web_client()
+        for client, name in ((self.client, "a"), (other, "b"), (third, "c")):
+            self.assertEqual(
+                201, self.subscribe(client, endpoint=f"https://push.example.test/send/{name}").status_code
+            )
+
+        def kept():
+            return [row["endpoint"][-1] for row in self.push_subscriptions()]
+
+        logout = other.post("/api/player-account/logout", headers=self.csrf_headers(other))
+        self.assertEqual(200, logout.status_code)
+        self.assertEqual(["a", "c"], kept())
+
+        changed = self.client.post(
+            "/api/player-account/password",
+            json={
+                "current_password": "app-password",
+                "new_password": "changed-password",
+                "new_password_confirmation": "changed-password",
+            },
+            headers=self.csrf_headers(self.client),
+        )
+        self.assertEqual(200, changed.status_code, changed.get_json())
+        # The other sessions are signed out, and their browsers are no longer notified.
+        self.assertEqual(["a"], kept())
+
+        reset = self.client.post(
+            f"/api/queue-management/profiles/{self.profile_id}/password",
+            json={"new_password": "reset-password", "new_password_confirmation": "reset-password"},
+            headers=self.management_headers,
+        )
+        self.assertEqual(200, reset.status_code, reset.get_json())
+        self.assertEqual([], kept())
+
+    def test_an_account_that_ends_takes_its_push_subscriptions_along(self):
+        self.enable_push()
+        self.bind_web_account()
+        self.assertEqual(201, self.subscribe().status_code)
+        self.assertEqual(
+            201, self.subscribe(self.signed_in_web_client(), endpoint="https://push.example.test/send/2").status_code
+        )
+        # The account is deleted when the profile comes back unbound (see
+        # test_unbound_profile_invalidates_stale_account_and_sessions); deleting the profile in
+        # the management app ends it the same way (invalidate_player_account_for_profile).
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.execute(
+                "UPDATE player_profile SET web_account_bound = 0, web_profile_revision = 0"
+                " WHERE profile_id = ?",
+                (self.profile_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        self.publish(self.remote_ready_snapshot(revision=5))
+        self.assertEqual([], self.push_subscriptions())
+
+    def test_the_terminals_notices_are_pushed_to_the_players_browsers(self):
+        sent, key = self.enable_push()
+        self.bind_web_account()
+        browser, auth, keys = self.browser_keys()
+        self.assertEqual(201, self.subscribe(keys=keys).status_code)
+        before = int(time.time() * 1000)
+        turn_event = self.noticed_event(
+            1,
+            self.player_notice(
+                "PLAYING", "TURN", topic="turn", title="现在轮到你游玩", text="请前往左侧·机台 A。"
+            ),
+        )
+        venue_event = self.noticed_event(
+            2,
+            self.player_notice("MACHINE_STOPPED", "VENUE", topic="venue", quiet=True),
+            # Another player's registration.
+            self.player_notice("REMOVED", registration_id="f" * 24),
+        )
+        self.publish(self.noticed_snapshot(5, turn_event, venue_event))
+
+        self.assertEqual([self.push_endpoint] * 2, [message["endpoint"] for message in sent])
+        turn, venue = sent
+        self.assertEqual(
+            {
+                "title": "现在轮到你游玩",
+                "body": "请前往左侧·机台 A。",
+                "topic": "turn",
+                "category": "TURN",
+                "url": "https://queue.example.test/queue-status",
+                "notice_id": f"{turn_event['event_id']}:0",
+                "registration_id": "a" * 24,
+                "quiet": False,
+            },
+            {
+                name: value
+                for name, value in json.loads(decrypt_message(turn["body"], browser, auth)).items()
+                if name != "sent_at"
+            },
+        )
+        sent_at = json.loads(decrypt_message(turn["body"], browser, auth))["sent_at"]
+        self.assertGreaterEqual(sent_at, before)
+        self.assertEqual("high", turn["headers"]["Urgency"])
+        self.assertEqual("600", turn["headers"]["TTL"])
+        self.assertEqual("aes128gcm", turn["headers"]["Content-Encoding"])
+        self.assertEqual(webpush.topic_header("a" * 24, "turn"), turn["headers"]["Topic"])
+        self.assertLessEqual(len(turn["headers"]["Topic"]), 32)
+        token, public_key = turn["headers"]["Authorization"][len("vapid t="):].split(", k=")
+        self.assertEqual(key.application_server_key, public_key)
+        claims = verify_vapid_token(token, key.public_point)
+        self.assertEqual("https://push.example.test", claims["aud"])
+        # The public site stands for the subject while none is configured.
+        self.assertEqual("https://queue.example.test/queue-status", claims["sub"])
+        self.assertLessEqual(claims["exp"] - time.time(), 24 * 60 * 60)
+        self.assertLessEqual(turn["timeout"], 10)
+
+        venue_message = json.loads(decrypt_message(venue["body"], browser, auth))
+        self.assertEqual(("VENUE", True), (venue_message["category"], venue_message["quiet"]))
+        self.assertEqual("normal", venue["headers"]["Urgency"])
+        self.assertEqual("3600", venue["headers"]["TTL"])
+        self.assertIsNotNone(self.push_subscriptions()[0]["last_success_at"])
+
+        # The same events again send nothing: they are stored once.
+        self.publish(self.noticed_snapshot(6, turn_event, venue_event))
+        self.assertEqual(2, len(sent))
+        # And a notice is sent once, whichever server process takes it up first.
+        jobs = []
+        self.app.config["PUSH_DISPATCHER"] = jobs.append
+        self.publish(
+            self.noticed_snapshot(
+                7, self.noticed_event(3, self.player_notice("CHECKED_IN", "CHECK_IN", topic="check_in"))
+            )
+        )
+        self.assertEqual((1, 2), (len(jobs), len(sent)))
+        jobs[0]()
+        jobs[0]()
+        self.assertEqual(3, len(sent))
+        self.assertEqual("high", sent[-1]["headers"]["Urgency"])
+
+    def test_pushes_follow_the_players_notification_settings(self):
+        sent, _ = self.enable_push()
+        self.bind_web_account()
+        self.assertEqual(201, self.subscribe().status_code)
+        profile = self.client.get("/api/player-account").get_json()["account"]["profile"]
+        changed = self.client.patch(
+            "/api/player-account/profile",
+            json={"expected_profile_revision": profile["profile_revision"], "notify_venue": False},
+            headers=self.csrf_headers(self.client),
+        )
+        self.assertEqual(200, changed.status_code, changed.get_json())
+
+        def turn(number):
+            return self.noticed_event(number, self.player_notice("PLAYING", "TURN", topic="turn"))
+
+        self.publish(
+            self.noticed_snapshot(
+                5, turn(1), self.noticed_event(2, self.player_notice("MACHINE_STOPPED", "VENUE", topic="venue"))
+            )
+        )
+        self.assertEqual(1, len(sent))
+
+        # Settings changed after the upload, before the push goes out, are read again.
+        jobs = []
+        self.app.config["PUSH_DISPATCHER"] = jobs.append
+
+        def set_profile(**columns):
+            connection = sqlite3.connect(self.database_path)
+            try:
+                connection.execute(
+                    "UPDATE player_profile SET "
+                    + ", ".join(f"{column} = ?" for column in columns)
+                    + " WHERE profile_id = ?",
+                    (*columns.values(), self.profile_id),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+        self.publish(self.noticed_snapshot(6, turn(3)))
+        set_profile(notification_enabled=0)
+        jobs.pop()()
+        self.assertEqual(1, len(sent))
+        set_profile(notification_enabled=1)
+        self.publish(self.noticed_snapshot(7, turn(4)))
+        set_profile(notify_turn=0)
+        jobs.pop()()
+        self.assertEqual(1, len(sent))
+        set_profile(notify_turn=1)
+        self.publish(self.noticed_snapshot(8, turn(5)))
+        jobs.pop()()
+        self.assertEqual(2, len(sent))
+
+    def test_a_push_service_that_no_longer_knows_a_browser_ends_its_subscription(self):
+        gone, failing, flaky, fine = (f"https://push.example.test/send/{name}" for name in ("gone", "failing", "flaky", "fine"))
+        statuses = {gone: 410, failing: 500, flaky: 503}
+        sent, _ = self.enable_push(statuses)
+        self.bind_web_account()
+        for endpoint in (gone, failing, flaky, fine):
+            self.assertEqual(201, self.subscribe(endpoint=endpoint).status_code)
+
+        def rows():
+            return {row["endpoint"]: row for row in self.push_subscriptions()}
+
+        def notices(number):
+            return [
+                self.noticed_event(number, self.player_notice("PLAYING", "TURN", topic="turn")),
+                self.noticed_event(number + 1, self.player_notice("REMOVED")),
+            ]
+
+        with self.assertLogs("maimai_q.push", "INFO") as logs:
+            self.publish(self.noticed_snapshot(5, *notices(1)))
+        # Told once that it is gone, the browser is not tried again.
+        self.assertEqual(1, [message["endpoint"] for message in sent].count(gone))
+        self.assertNotIn(gone, rows())
+        self.assertEqual((2, 2, 0), tuple(rows()[endpoint]["failure_count"] for endpoint in (failing, flaky, fine)))
+        self.assertIsNotNone(rows()[fine]["last_success_at"])
+        # The log names the push service, never the browser's address.
+        self.assertFalse(any("/send/" in line for line in logs.output))
+
+        # A success ends a run of failures; five in a row end the subscription.
+        statuses[flaky] = 201
+        with self.assertLogs("maimai_q.push", "WARNING"):
+            self.publish(self.noticed_snapshot(6, *notices(3), self.noticed_event(5, self.player_notice("LEFT"))))
+        self.assertNotIn(failing, rows())
+        self.assertEqual(0, rows()[flaky]["failure_count"])
+
+        # A sender that breaks is a failure like any other, and the upload goes on.
+        statuses[fine] = OSError("unreachable")
+        with self.assertLogs("maimai_q.push", "WARNING"):
+            self.publish(self.noticed_snapshot(7, self.noticed_event(6, self.player_notice("LEFT"))))
+        self.assertEqual(1, rows()[fine]["failure_count"])
+        # 404 ends it as 410 does.
+        statuses[fine] = 404
+        with self.assertLogs("maimai_q.push", "INFO"):
+            self.publish(self.noticed_snapshot(8, self.noticed_event(7, self.player_notice("LEFT"))))
+        self.assertEqual({flaky}, set(rows()))
+
+    def test_late_notices_are_not_pushed_and_nothing_is_without_a_key(self):
+        sent, _ = self.enable_push()
+        self.bind_web_account()
+        browser, auth, keys = self.browser_keys()
+        self.assertEqual(201, self.subscribe(keys=keys).status_code)
+        snapshot = self.noticed_snapshot(
+            5,
+            self.noticed_event(1, self.player_notice("PLAYING", "TURN", topic="turn")),
+            self.noticed_event(2, self.player_notice("REMOVED")),
+        )
+        # A terminal catching up: the first happened 11 minutes before it uploaded, by its clock.
+        snapshot["recent_events"][0]["occurred_at"] = snapshot["captured_at"] - 11 * 60 * 1000
+        snapshot["recent_events"][1]["occurred_at"] = snapshot["captured_at"] - 9 * 60 * 1000
+        self.publish(snapshot)
+        self.assertEqual(
+            [f"{snapshot['recent_events'][1]['event_id']}:0"],
+            [
+                json.loads(decrypt_message(message["body"], browser, auth))["notice_id"]
+                for message in sent
+            ],
+        )
+
+        # Without a key the notices are stored for the app as before, and nothing is pushed.
+        self.app.config["VAPID_PRIVATE_KEY_PATH"] = ""
+        self.publish(self.noticed_snapshot(6, self.noticed_event(3, self.player_notice("LEFT"))))
+        self.assertEqual(1, len(sent))
+        connection = sqlite3.connect(self.database_path)
+        try:
+            stored = connection.execute(
+                "SELECT event_id, pushed_at FROM queue_event_notice ORDER BY event_id"
+            ).fetchall()
+        finally:
+            connection.close()
+        self.assertEqual(3, len(stored))
+        self.assertIsNone(stored[-1][1])
+
+        # Push that cannot even start never fails the upload.
+        self.enable_push()
+
+        def broken(job):
+            raise RuntimeError("no threads")
+
+        self.app.config["PUSH_DISPATCHER"] = broken
+        with self.assertLogs("maimai_q.push", "ERROR"):
+            self.publish(self.noticed_snapshot(7, self.noticed_event(4, self.player_notice("LEFT"))))
+
+    # --- 扫码签到 while no registration can be made (1.2.0) -------------------------------------
+
+    def open_on_site(self, number, code, machine_id=None, headers=None):
+        body = {"request_id": f"00000000-0000-0000-0000-000000000f{number:02d}", "code": code}
+        if machine_id is not None:
+            body["machine_id"] = machine_id
+        return self.app.test_client().post(
+            "/api/queue-mobile/on-site", json=body, headers=headers or {}
+        )
+
+    def test_without_sign_in_a_code_that_opens_no_registration_still_offers_the_check_in(self):
+        closed = self.remote_ready_snapshot(revision=4)
+        closed["registration_open"] = False
+        self.publish(closed)
+        answer = self.open_on_site(1, self.on_site_code())
+        self.assertEqual(409, answer.status_code)
+        self.assertEqual(
+            {
+                "ok": False,
+                "code": "CHECK_IN_ONLY",
+                "error": "现场当前未使用登记排队。",
+                "refusal_code": "REGISTRATION_CLOSED",
+                "check_in_allowed": True,
+            },
+            answer.get_json(),
+        )
+
+        grace = self.remote_ready_snapshot(revision=5)
+        grace["business_hours"] = {
+            "enabled": True,
+            "outside": True,
+            "closing_soon": False,
+            "closing_grace": True,
+            "closes_at": None,
+            "registration_closes_at": 2_200_000,
+        }
+        self.publish(grace)
+        answer = self.open_on_site(2, self.on_site_code())
+        self.assertEqual(409, answer.status_code)
+        self.assertEqual(
+            ("CHECK_IN_ONLY", "闭店收尾期间不再接收新的排队登记。", "REGISTRATION_CLOSED", True),
+            tuple(answer.get_json()[key] for key in ("code", "error", "refusal_code", "check_in_allowed")),
+        )
+
+        self.publish(self.stopped_machine_snapshot(revision=6))
+        answer = self.open_on_site(3, self.on_site_code(machine_id="A"), machine_id="A")
+        self.assertEqual(409, answer.status_code)
+        self.assertEqual(
+            ("CHECK_IN_ONLY", "MACHINE_STOPPED"),
+            (answer.get_json()["code"], answer.get_json()["refusal_code"]),
+        )
+        self.assertIn("已停止使用", answer.get_json()["error"])
+        # The other machine's code still opens a registration.
+        self.assertEqual(201, self.open_on_site(4, self.on_site_code(machine_id="B"), machine_id="B").status_code)
+
+        self.publish(self.remote_ready_snapshot(revision=7, allow_online_registration=False))
+        answer = self.open_on_site(5, self.on_site_code())
+        self.assertEqual(
+            ("CHECK_IN_ONLY", "ONLINE_REGISTRATION_DISABLED"),
+            (answer.get_json()["code"], answer.get_json()["refusal_code"]),
+        )
+
+        # With the sync switched off nothing can be checked in either: the answer is as before.
+        off = self.remote_ready_snapshot(revision=8)
+        off["website_remote_enabled"] = False
+        self.publish(off)
+        answer = self.open_on_site(6, self.on_site_code())
+        self.assertEqual(409, answer.status_code)
+        self.assertEqual("SYNC_DISABLED", answer.get_json()["code"])
+        self.assertNotIn("check_in_allowed", answer.get_json())
+
+        # A signed-in player who has nothing to check in is told the reason as before.
+        closed = self.remote_ready_snapshot(revision=9)
+        closed["registration_open"] = False
+        self.publish(closed)
+        bearer = self.mobile_bearer_for_bound_profile()
+        answer = self.open_on_site(7, self.on_site_code(), headers=bearer)
+        self.assertEqual(409, answer.status_code)
+        self.assertEqual(
+            {"ok": False, "code": "REGISTRATION_CLOSED", "error": "现场当前未使用登记排队。"},
+            answer.get_json(),
+        )
+
+    def test_a_signed_in_player_is_checked_in_by_the_code_while_no_registration_can_be_made(self):
+        snapshot = self.remote_ready_snapshot(with_registration=True, pending_check_in=True)
+        snapshot["on_site_code_supported"] = True
+        snapshot["registration_open"] = False
+        self.publish(snapshot)
+        code = self.on_site_code()
+        self.assertEqual("CHECK_IN_ONLY", self.open_on_site(10, code).get_json()["code"])
+
+        # 登录并签到: the same code, now with the player's session.
+        bearer = self.mobile_bearer_for_bound_profile()
+        answer = self.open_on_site(11, code, headers=bearer)
+        self.assertEqual(202, answer.status_code, answer.get_json())
+        self.assertEqual("CHECK_IN", answer.get_json()["kind"])
+        payload = self.pending_command_payloads()[-1]
+        self.assertEqual(("CHECK_IN", "a" * 24, True), (payload["operation"], payload["registration_id"], payload["on_site"]))
+
+        # The website's session works the same way (with its CSRF token).
+        stopped = self.stopped_machine_snapshot(revision=5)
+        stopped["machines"]["A"]["waiting_positions"][0]["registrations"][0][
+            "online_registration_pending_check_in"
+        ] = True
+        stopped["on_site_code_supported"] = True
+        self.client.post(
+            f"/api/queue-terminal/commands/{answer.get_json()['command']['command_id']}/result",
+            json={"status": "REJECTED", "detail": "测试"},
+            headers=self.headers,
+        )
+        self.publish(stopped)
+        web = self.signed_in_web_client()
+        machine_code = self.on_site_code(machine_id="A")
+        checked_in = web.post(
+            "/api/queue-mobile/on-site",
+            json={"request_id": "00000000-0000-0000-0000-000000000f12", "code": machine_code, "machine_id": "A"},
+            headers=self.csrf_headers(web),
+        )
+        self.assertEqual(202, checked_in.status_code, checked_in.get_json())
+        self.assertEqual("CHECK_IN", checked_in.get_json()["kind"])
+
+    def test_the_online_lookup_names_the_machine_the_profile_joined_last(self):
+        # The website's 确认加入排队 selects it again, as the terminal and the phone page do.
+        def looked_up(revision, last_joined_machine):
+            snapshot = self.paired_remote_snapshot(revision)
+            profile = snapshot["private_player_profiles"][0]
+            if last_joined_machine is not None:
+                profile["last_joined_machine"] = last_joined_machine
+                profile["last_joined_at"] = 1_800_000_000_000 + revision
+            profile["profile_revision"] = revision
+            profile["updated_at"] = profile["created_at"] + revision
+            self.publish(snapshot)
+            answer = self.client.post("/api/queue-online/profile", json={"qq": "12345678"})
+            self.assertEqual(200, answer.status_code, answer.get_json())
+            return answer.get_json()["profile"]
+
+        never = looked_up(70, None)
+        self.assertIsNone(never["last_joined_machine_id"])
+        self.assertIsNone(never["last_joined_at"])
+        machine_b = looked_up(71, "0" * 31 + "2")
+        self.assertEqual("B", machine_b["last_joined_machine_id"])
+        self.assertEqual(1_800_000_000_071, machine_b["last_joined_at"])
+        # A machine no longer configured is not named, nor when.
+        removed = looked_up(72, "f" * 32)
+        self.assertIsNone(removed["last_joined_machine_id"])
+        self.assertIsNone(removed["last_joined_at"])
 
     def remote_ready_snapshot(
         self,

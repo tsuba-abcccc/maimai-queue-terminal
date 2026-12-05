@@ -1,7 +1,9 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -12,6 +14,7 @@ import unicodedata
 import urllib.request
 import warnings
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -30,6 +33,12 @@ from flask import (
     request,
     send_file,
 )
+
+try:
+    import webpush
+except ImportError:  # pragma: no cover - webpush.py or cryptography not deployed
+    # The server goes on without the website's push notifications (push_configuration).
+    webpush = None
 
 
 PUBLIC_SCHEMA_VERSION = 8
@@ -526,7 +535,20 @@ REQUIRED_DATABASE_COLUMNS = {
         "machine_name",
     },
     "queue_event_recipient": {"stored_at", "for_bot", "for_app"},
-    "queue_event_notice": {"stored_at"},
+    "queue_event_notice": {"stored_at", "pushed_at"},
+    "player_push_subscription": {
+        "id",
+        "account_id",
+        "session_id",
+        "endpoint",
+        "p256dh",
+        "auth",
+        "user_agent",
+        "created_at",
+        "updated_at",
+        "last_success_at",
+        "failure_count",
+    },
     "mobile_registration_session": {"machine_stable_id"},
     "service_identity": {
         "bot_version",
@@ -914,6 +936,14 @@ def create_app(config: dict[str, Any] | None = None) -> Flask:
         # The QQ Bot is paused in 1.0.x (maintainer, 2026-11-27); /api/versions says so.
         BOT_AVAILABLE=os.getenv("QUEUE_BOT_AVAILABLE", "false").strip().lower()
         in {"1", "true", "yes", "on"},
+        # The website's push notifications (1.2.0): off while no key file is named. The key is
+        # made by generate_vapid_key.py and stays out of the repository and the database.
+        VAPID_PRIVATE_KEY_PATH=os.getenv("QUEUE_VAPID_PRIVATE_KEY_PATH", "").strip(),
+        # Who runs the server, for the push services (RFC 8292): a mailto: address or an https
+        # URL. Empty means the public site URL.
+        VAPID_SUBJECT=os.getenv("QUEUE_VAPID_SUBJECT", "").strip(),
+        PUSH_SENDER=webpush.post_message if webpush is not None else None,
+        PUSH_DISPATCHER=dispatch_push_job,
         MAX_CONTENT_LENGTH=MAX_AVATAR_REQUEST_BYTES,
         JSON_AS_ASCII=False,
     )
@@ -2047,14 +2077,54 @@ def initialize_database(database_path: str, *, profile_scope_id: str = "default"
                 later_text TEXT,
                 quiet INTEGER NOT NULL,
                 stored_at INTEGER NOT NULL,
+                pushed_at INTEGER,
                 PRIMARY KEY(queue_id, event_id, position, registration_id)
+            )
+            """
+        )
+        event_notice_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(queue_event_notice)")
+        }
+        if "pushed_at" not in event_notice_columns:
+            # When the notice was taken up for the website's push notifications: each is sent
+            # once, by whichever server process gets it first.
+            connection.execute("ALTER TABLE queue_event_notice ADD COLUMN pushed_at INTEGER")
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS queue_event_notice_profile
+            ON queue_event_notice(profile_id, queue_id, event_id)
+            """
+        )
+        # The browsers that receive the website's push notifications of a player account (1.2.0).
+        # Each belongs to the account signed in when it was saved, and to that session: signing
+        # out ends it. Only the push job reads them; no answer and no log shows them.
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS player_push_subscription (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                session_id TEXT,
+                endpoint TEXT NOT NULL UNIQUE,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                user_agent TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                last_success_at INTEGER,
+                failure_count INTEGER NOT NULL DEFAULT 0
             )
             """
         )
         connection.execute(
             """
-            CREATE INDEX IF NOT EXISTS queue_event_notice_profile
-            ON queue_event_notice(profile_id, queue_id, event_id)
+            CREATE INDEX IF NOT EXISTS player_push_subscription_account
+            ON player_push_subscription(account_id, updated_at)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS player_push_subscription_session
+            ON player_push_subscription(session_id)
             """
         )
         connection.execute(
@@ -2114,7 +2184,7 @@ def register_routes(app: Flask) -> None:
     def add_response_headers(response):
         origin = current_app.config["CORS_ORIGIN"]
         response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, OPTIONS"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = (
             "Authorization, Content-Type, X-Device-ID, X-Queue-Schema-Version, "
             "X-Queue-Venue-ID, X-CSRF-Token, "
@@ -2410,6 +2480,20 @@ def register_routes(app: Flask) -> None:
     def player_account_status():
         return read_current_player_account_status()
 
+    @app.get("/api/player-account/push/public-key")
+    def player_account_push_public_key():
+        return read_push_public_key()
+
+    @app.route("/api/player-account/push/subscriptions", methods=["POST", "DELETE"])
+    def player_account_push_subscriptions():
+        if request.method == "DELETE":
+            return delete_push_subscription()
+        return save_push_subscription()
+
+    @app.get("/api/player-account/push/subscriptions/status")
+    def player_account_push_subscription_status():
+        return read_push_subscription_status()
+
     @app.route("/api/queue-bot/players", methods=["GET", "POST"])
     def queue_bot_players():
         authorization_error = authorize_bot_link()
@@ -2692,6 +2776,11 @@ def invalidate_player_account_for_profile(
             WHERE account_id = ?
             """,
             [(now, account_id) for account_id in account_ids],
+        )
+        # The account is gone: none of its browsers is told anything any more.
+        connection.executemany(
+            "DELETE FROM player_push_subscription WHERE account_id = ?",
+            [(account_id,) for account_id in account_ids],
         )
     connection.execute(
         """
@@ -3509,6 +3598,7 @@ def complete_player_binding_session(binding_token: str):
             "UPDATE player_web_session SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL",
             (now, account_id),
         )
+        delete_push_subscriptions_of_ended_sessions(connection, account_id)
         if binding["account_id"] is None:
             connection.execute(
                 """
@@ -4828,6 +4918,7 @@ def update_current_player_account_password():
             """,
             (now, account["account_id"], session["session_id"]),
         )
+        delete_push_subscriptions_of_ended_sessions(connection, account["account_id"])
         updated_account = current_player_account_session_for_id(
             connection, account["account_id"]
         )
@@ -5308,6 +5399,11 @@ def logout_player_account():
                 "UPDATE player_web_session SET revoked_at = ? WHERE session_id = ?",
                 (int(time.time()), session["session_id"]),
             )
+            # The browsers this session asked to be notified stop being notified.
+            connection.execute(
+                "DELETE FROM player_push_subscription WHERE session_id = ?",
+                (session["session_id"],),
+            )
         connection.commit()
     if current is not None and request_test_session() is not None:
         # Signing out is not undone by the end of a test.
@@ -5317,10 +5413,663 @@ def logout_player_account():
                 " WHERE session_id = ? AND revoked_at IS NULL",
                 (int(time.time()), current[0]["session_id"]),
             )
+            connection.execute(
+                "DELETE FROM player_push_subscription WHERE session_id = ?",
+                (current[0]["session_id"],),
+            )
             connection.commit()
     response = make_response(jsonify({"ok": True}))
     clear_player_account_cookies(response)
     return response
+
+
+# --- the website's push notifications (1.2.0) -----------------------------------------------------
+# Web Push (webpush.py: RFC 8030, 8291 and 8292) of the notices the terminal uploads, to the
+# browsers in which a player account asked for them. The website subscribes with the server's
+# public key and keeps the subscription with the account; an upload that stores notices hands
+# them to a background job after its commit, which sends each notice once.
+
+PUSH_LOGGER = logging.getLogger("maimai_q.push")
+PUSH_NOT_CONFIGURED_DETAIL = "服务端尚未配置推送。"
+PUSH_SUBSCRIPTION_FIELDS = {"endpoint", "keys", "device", "expirationTime"}
+MAX_PUSH_ENDPOINT_CHARACTERS = 1024
+MAX_PUSH_KEY_CHARACTERS = 200
+MAX_PUSH_DEVICE_CHARACTERS = 60
+MAX_PUSH_SUBSCRIPTIONS_PER_ACCOUNT = 10
+# A subscription whose messages fail this many times in a row is dropped.
+MAX_PUSH_FAILURES = 5
+# A notice that happened longer ago than this when the terminal uploaded it is not pushed: a
+# terminal catching up after being offline does not ring phones about what is over.
+PUSH_NOTICE_MAX_AGE_SECONDS = 10 * 60
+PUSH_TIMEOUT_SECONDS = 5
+PUSH_URGENT_CATEGORIES = {"TURN", "CHECK_IN"}
+# How long a push service keeps a message for a browser that is not reachable.
+PUSH_URGENT_TTL_SECONDS = 10 * 60
+PUSH_TTL_SECONDS = 60 * 60
+PUSH_WORKERS = 2
+PUSH_MAX_PENDING_JOBS = 100
+PUSH_FORBIDDEN_HOSTS = ("localhost", ".localhost", ".local", ".internal", ".arpa")
+
+
+class PushJobs:
+    """A few threads of this server process that send the push messages.
+
+    At most [max_pending] jobs wait; more are dropped with a warning, so that a push service that
+    hangs cannot take the server's memory.
+    """
+
+    def __init__(self, workers: int, max_pending: int):
+        self.workers = workers
+        self.max_pending = max_pending
+        self.lock = threading.Lock()
+        self.executor: ThreadPoolExecutor | None = None
+        self.pending = 0
+
+    def submit(self, job) -> None:
+        with self.lock:
+            if self.pending >= self.max_pending:
+                PUSH_LOGGER.warning("Web push skipped: %s jobs are already waiting", self.pending)
+                return
+            if self.executor is None:
+                # Made in the server process that uses it, not before a fork.
+                self.executor = ThreadPoolExecutor(
+                    max_workers=self.workers, thread_name_prefix="web-push"
+                )
+            self.pending += 1
+
+        def run():
+            try:
+                job()
+            except Exception:
+                PUSH_LOGGER.exception("Web push job failed")
+            finally:
+                with self.lock:
+                    self.pending -= 1
+
+        self.executor.submit(run)
+
+
+PUSH_JOBS = PushJobs(PUSH_WORKERS, PUSH_MAX_PENDING_JOBS)
+
+
+def dispatch_push_job(job) -> None:
+    """The default PUSH_DISPATCHER: the job runs in the background (tests run it at once)."""
+    PUSH_JOBS.submit(job)
+
+
+_VAPID_KEYS: dict[str, tuple[Any, Any]] = {}
+_VAPID_KEYS_LOCK = threading.Lock()
+
+
+def load_vapid_key(path: str) -> "webpush.VapidKey | None":
+    """The key in [path], read again when the file changes; None when it cannot be used."""
+    try:
+        stat = os.stat(path)
+        version: Any = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        version = None
+    with _VAPID_KEYS_LOCK:
+        cached = _VAPID_KEYS.get(path)
+        if cached is not None and cached[0] == version:
+            return cached[1]
+        key = None
+        if version is None:
+            PUSH_LOGGER.error("Web push is off: the VAPID key file cannot be read")
+        else:
+            try:
+                key = webpush.VapidKey.from_file(path)
+            except Exception as error:
+                PUSH_LOGGER.error(
+                    "Web push is off: the VAPID key cannot be used (%s)", type(error).__name__
+                )
+        _VAPID_KEYS[path] = (version, key)
+        return key
+
+
+def push_configuration_error(message: str) -> None:
+    """Logged once for each app and each reason, not at every request."""
+    logged = current_app.extensions.setdefault("maimai_q_push_errors", set())
+    if message not in logged:
+        logged.add(message)
+        PUSH_LOGGER.error(message)
+
+
+def push_configuration() -> "tuple[webpush.VapidKey, str] | None":
+    """The server's VAPID key and subject; None while push is not configured."""
+    path = (current_app.config.get("VAPID_PRIVATE_KEY_PATH") or "").strip()
+    if not path:
+        return None
+    if webpush is None:
+        push_configuration_error(
+            "Web push is off: webpush.py or the cryptography package is missing"
+        )
+        return None
+    subject = (current_app.config.get("VAPID_SUBJECT") or "").strip() or (
+        current_app.config.get("PUBLIC_SITE_URL") or ""
+    ).strip()
+    if not webpush.valid_subject(subject):
+        # The push services want to know whom to contact (Apple's refuses a message without).
+        push_configuration_error(
+            "Web push is off: QUEUE_VAPID_SUBJECT is neither a mailto: address nor an https URL"
+            f" ({'empty' if not subject else 'invalid'})"
+        )
+        return None
+    key = load_vapid_key(path)
+    return None if key is None else (key, subject)
+
+
+def push_not_configured_response():
+    return jsonify(
+        {"ok": False, "code": "PUSH_NOT_CONFIGURED", "error": PUSH_NOT_CONFIGURED_DETAIL}
+    ), 503
+
+
+def push_login_required_response():
+    return jsonify(
+        {"ok": False, "code": "ACCOUNT_LOGIN_REQUIRED", "error": "请先登录玩家账户。"}
+    ), 401
+
+
+def push_subscription_error(message: str, field: str) -> ValidationError:
+    return ValidationError(message, code="PUSH_SUBSCRIPTION_INVALID", field=field)
+
+
+def read_push_endpoint_text(value: Any) -> str:
+    """Any endpoint a subscription could have been saved with (deleting and asking)."""
+    if not isinstance(value, str) or not value or len(value) > MAX_PUSH_ENDPOINT_CHARACTERS:
+        raise push_subscription_error(
+            f"推送地址无效：必须是不超过 {MAX_PUSH_ENDPOINT_CHARACTERS} 个字符的 https 地址。",
+            "endpoint",
+        )
+    return value
+
+
+def read_push_endpoint(value: Any) -> str:
+    """The endpoint of a browser's push service, which this server is going to POST to.
+
+    It comes from a browser, so it must be an https URL on port 443 of a host name: not an
+    address, not a name of the local network, not with user and password.
+    """
+    endpoint = read_push_endpoint_text(value)
+    invalid = push_subscription_error(
+        f"推送地址无效：必须是不超过 {MAX_PUSH_ENDPOINT_CHARACTERS} 个字符的 https 地址。",
+        "endpoint",
+    )
+    if any(character.isspace() or not character.isprintable() for character in endpoint):
+        raise invalid
+    try:
+        parts = urlsplit(endpoint)
+        port = parts.port
+    except ValueError as error:
+        raise invalid from error
+    host = (parts.hostname or "").lower()
+    if (
+        parts.scheme != "https"
+        or not host
+        or "." not in host
+        or port not in (None, 443)
+        or parts.username is not None
+        or parts.password is not None
+        or parts.fragment
+        or host == PUSH_FORBIDDEN_HOSTS[0]
+        or host.endswith(PUSH_FORBIDDEN_HOSTS[1:])
+    ):
+        raise invalid
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return endpoint
+    raise invalid
+
+
+def read_push_keys(value: Any) -> tuple[str, str]:
+    """p256dh (an uncompressed P-256 point, 65 bytes) and auth (16 bytes), base64url."""
+    if not isinstance(value, dict) or set(value) != {"p256dh", "auth"}:
+        raise push_subscription_error("推送密钥无效：必须包含 p256dh 和 auth。", "keys")
+    decoded = {}
+    for name in ("p256dh", "auth"):
+        text = value[name]
+        try:
+            if not isinstance(text, str) or len(text) > MAX_PUSH_KEY_CHARACTERS:
+                raise webpush.WebPushError("not a key")
+            decoded[name] = webpush.b64url_decode(text)
+            if name == "p256dh":
+                webpush.p256_public_key(decoded[name])
+            elif len(decoded[name]) != webpush.AUTH_SECRET_BYTES:
+                raise webpush.WebPushError("not 16 bytes")
+        except webpush.WebPushError as error:
+            raise push_subscription_error(
+                "推送密钥无效：p256dh 必须是 65 字节的 P-256 公钥，auth 必须是 16 字节，"
+                "均使用 base64url 编码。",
+                f"keys.{name}",
+            ) from error
+    return webpush.b64url_encode(decoded["p256dh"]), webpush.b64url_encode(decoded["auth"])
+
+
+def read_push_device(value: Any) -> str | None:
+    """A short description of the browser the website may give, kept for the maintainer."""
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or len(value) > MAX_PUSH_DEVICE_CHARACTERS
+        or not value.isprintable()
+    ):
+        raise push_subscription_error(
+            f"设备说明无效：最多 {MAX_PUSH_DEVICE_CHARACTERS} 个字符。", "device"
+        )
+    return value.strip() or None
+
+
+def read_push_public_key():
+    """GET /api/player-account/push/public-key: what the browser subscribes with."""
+    configuration = push_configuration()
+    if configuration is None:
+        return push_not_configured_response()
+    return jsonify({"ok": True, "public_key": configuration[0].application_server_key})
+
+
+def save_push_subscription():
+    """POST /api/player-account/push/subscriptions: this browser is to be notified."""
+    source = request.get_json(silent=True)
+    if not isinstance(source, dict):
+        return jsonify({"ok": False, "error": "请求内容必须是 JSON 对象。"}), 400
+    if set(source) - PUSH_SUBSCRIPTION_FIELDS:
+        return jsonify({"ok": False, "error": "请求包含不支持的字段。"}), 400
+    if push_configuration() is None:
+        return push_not_configured_response()
+    try:
+        endpoint = read_push_endpoint(source.get("endpoint"))
+        p256dh, auth = read_push_keys(source.get("keys"))
+        device = read_push_device(source.get("device"))
+        # PushSubscription.toJSON() has it; the push service decides when a subscription ends.
+        expiration = source.get("expirationTime")
+        if expiration is not None and type(expiration) not in (int, float):
+            raise push_subscription_error("expirationTime 必须是数字或 null。", "expirationTime")
+    except ValidationError as error:
+        return jsonify(validation_error_payload(error)), 400
+    user_agent = device or (
+        "".join(
+            character
+            for character in request.headers.get("User-Agent", "")
+            if character.isprintable()
+        )[:MAX_PUSH_DEVICE_CHARACTERS].strip()
+        or None
+    )
+    now = int(time.time())
+    with open_database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = current_player_account_session(connection)
+        if current is None:
+            connection.commit()
+            return push_login_required_response()
+        session, account = current
+        csrf_error = require_player_account_csrf(session)
+        if csrf_error is not None:
+            connection.rollback()
+            return csrf_error
+        # One browser, one subscription: an endpoint saved by another account moves to this one.
+        connection.execute(
+            """
+            INSERT INTO player_push_subscription
+                (account_id, session_id, endpoint, p256dh, auth, user_agent,
+                 created_at, updated_at, last_success_at, failure_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
+            ON CONFLICT(endpoint) DO UPDATE SET
+                created_at = CASE WHEN account_id = excluded.account_id
+                    THEN created_at ELSE excluded.created_at END,
+                last_success_at = CASE WHEN account_id = excluded.account_id
+                    THEN last_success_at ELSE NULL END,
+                account_id = excluded.account_id,
+                session_id = excluded.session_id,
+                p256dh = excluded.p256dh,
+                auth = excluded.auth,
+                user_agent = excluded.user_agent,
+                updated_at = excluded.updated_at,
+                failure_count = 0
+            """,
+            (
+                account["account_id"],
+                session["session_id"],
+                endpoint,
+                p256dh,
+                auth,
+                user_agent,
+                now,
+                now,
+            ),
+        )
+        connection.execute(
+            """
+            DELETE FROM player_push_subscription
+            WHERE account_id = ? AND id NOT IN (
+                SELECT id FROM player_push_subscription
+                WHERE account_id = ?
+                ORDER BY updated_at DESC, id DESC
+                LIMIT ?
+            )
+            """,
+            (account["account_id"], account["account_id"], MAX_PUSH_SUBSCRIPTIONS_PER_ACCOUNT),
+        )
+        connection.commit()
+    return jsonify({"ok": True}), 201
+
+
+def delete_push_subscription():
+    """DELETE /api/player-account/push/subscriptions: this browser is no longer to be notified."""
+    source = request.get_json(silent=True)
+    if not isinstance(source, dict):
+        return jsonify({"ok": False, "error": "请求内容必须是 JSON 对象。"}), 400
+    if set(source) - {"endpoint"}:
+        return jsonify({"ok": False, "error": "请求包含不支持的字段。"}), 400
+    try:
+        endpoint = read_push_endpoint_text(source.get("endpoint"))
+    except ValidationError as error:
+        return jsonify(validation_error_payload(error)), 400
+    with open_database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = current_player_account_session(connection)
+        if current is None:
+            connection.commit()
+            return push_login_required_response()
+        session, account = current
+        csrf_error = require_player_account_csrf(session)
+        if csrf_error is not None:
+            connection.rollback()
+            return csrf_error
+        connection.execute(
+            "DELETE FROM player_push_subscription WHERE endpoint = ? AND account_id = ?",
+            (endpoint, account["account_id"]),
+        )
+        connection.commit()
+    if request_test_session() is not None:
+        # Like signing out, switching the notifications off is not undone by the end of a test.
+        with open_official_database() as connection:
+            connection.execute(
+                "DELETE FROM player_push_subscription WHERE endpoint = ? AND account_id = ?",
+                (endpoint, account["account_id"]),
+            )
+            connection.commit()
+    return "", 204
+
+
+def read_push_subscription_status():
+    """GET /api/player-account/push/subscriptions/status?endpoint=…: is this browser notified."""
+    try:
+        endpoint = read_push_endpoint_text(request.args.get("endpoint"))
+    except ValidationError as error:
+        return jsonify(validation_error_payload(error)), 400
+    with open_database() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = current_player_account_session(connection)
+        if current is None:
+            connection.commit()
+            return push_login_required_response()
+        _, account = current
+        subscribed = connection.execute(
+            "SELECT 1 FROM player_push_subscription WHERE endpoint = ? AND account_id = ?",
+            (endpoint, account["account_id"]),
+        ).fetchone()
+        connection.commit()
+    return jsonify({"ok": True, "subscribed": subscribed is not None})
+
+
+def delete_push_subscriptions_of_ended_sessions(
+    connection: sqlite3.Connection, account_id: str
+) -> None:
+    """The browsers whose sign-in was ended (a password changed or reset) are no longer notified."""
+    connection.execute(
+        """
+        DELETE FROM player_push_subscription
+        WHERE account_id = ? AND session_id IN (
+            SELECT session_id FROM player_web_session
+            WHERE account_id = ? AND revoked_at IS NOT NULL
+        )
+        """,
+        (account_id, account_id),
+    )
+
+
+def queue_notice_pushes(
+    notices: list[dict[str, Any]], *, profile_scope_id: str, captured_at: int
+) -> None:
+    """Hands the notices an upload has just stored to a push job, when push is configured.
+
+    Whatever goes wrong here is logged: the upload has been stored and is answered as such.
+    """
+    try:
+        start_notice_pushes(notices, profile_scope_id=profile_scope_id, captured_at=captured_at)
+    except Exception:
+        PUSH_LOGGER.exception("Web push could not be started")
+
+
+def start_notice_pushes(
+    notices: list[dict[str, Any]], *, profile_scope_id: str, captured_at: int
+) -> None:
+    # Measured on the terminal's own clock, which wrote both times.
+    fresh = [
+        notice
+        for notice in notices
+        if captured_at - notice["occurred_at"] <= PUSH_NOTICE_MAX_AGE_SECONDS * 1000
+    ]
+    if not fresh:
+        return
+    configuration = push_configuration()
+    if configuration is None:
+        return
+    session = request_test_session()
+    job = NoticePushJob(
+        # The notices of a test sync are in its copy, and so are the subscriptions it reaches.
+        database_path=(
+            test_database_path(current_app.config["DATABASE_PATH"], session["session_id"])
+            if session is not None
+            else current_app.config["DATABASE_PATH"]
+        ),
+        profile_scope_id=profile_scope_id,
+        notices=fresh,
+        vapid_key=configuration[0],
+        subject=configuration[1],
+        site_url=(current_app.config.get("PUBLIC_SITE_URL") or "").strip() or None,
+        sender=current_app.config["PUSH_SENDER"],
+    )
+    current_app.config["PUSH_DISPATCHER"](job.run)
+
+
+class NoticePushJob:
+    """Sends the notices of one upload to the subscriptions of their players.
+
+    Runs without the app context and without the request. Each notice is taken up once in the
+    database (queue_event_notice.pushed_at), so that no notice is sent twice; the settings are
+    read again, as the player may have changed them a moment ago. No transaction is held while
+    the push services are asked.
+    """
+
+    def __init__(
+        self,
+        *,
+        database_path: str,
+        profile_scope_id: str,
+        notices: list[dict[str, Any]],
+        vapid_key: "webpush.VapidKey",
+        subject: str,
+        site_url: str | None,
+        sender,
+    ):
+        self.database_path = database_path
+        self.profile_scope_id = profile_scope_id
+        self.notices = notices
+        self.vapid_key = vapid_key
+        self.subject = subject
+        self.site_url = site_url
+        self.sender = sender
+
+    def run(self) -> None:
+        try:
+            connection = connect_database(self.database_path, existing=True)
+        except sqlite3.Error:
+            # The test sync it belonged to has ended.
+            return
+        try:
+            deliveries = self.take_up(connection)
+            if deliveries:
+                self.record(connection, self.send(deliveries))
+        finally:
+            connection.close()
+
+    def take_up(self, connection: sqlite3.Connection) -> list[tuple[sqlite3.Row, dict[str, Any]]]:
+        now = int(time.time())
+        deliveries = []
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            seen = set()
+            for notice in self.notices:
+                # A notice to every registration of an old queue (registration_id null) can
+                # reach one player twice; the player is told once.
+                key = (notice["queue_id"], notice["event_id"], notice["position"], notice["profile_id"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                taken = connection.execute(
+                    """
+                    UPDATE queue_event_notice SET pushed_at = ?
+                    WHERE queue_id = ? AND event_id = ? AND position = ? AND profile_id = ?
+                      AND pushed_at IS NULL
+                    """,
+                    (now, *key),
+                ).rowcount
+                if not taken:
+                    continue
+                profile = connection.execute(
+                    """
+                    SELECT account.account_id, profile.*
+                    FROM player_account AS account
+                    JOIN player_profile AS profile
+                      ON profile.device_id = account.profile_scope_id
+                     AND profile.profile_id = account.profile_id
+                     AND profile.web_account_bound = 1
+                    WHERE account.profile_scope_id = ? AND account.profile_id = ?
+                    """,
+                    (self.profile_scope_id, notice["profile_id"]),
+                ).fetchone()
+                if (
+                    profile is None
+                    or not profile["notification_enabled"]
+                    or not notice_settings(profile)[NOTICE_SETTING_FIELDS[notice["category"]]]
+                ):
+                    continue
+                for subscription in connection.execute(
+                    """
+                    SELECT id, endpoint, p256dh, auth FROM player_push_subscription
+                    WHERE account_id = ? ORDER BY id
+                    """,
+                    (profile["account_id"],),
+                ).fetchall():
+                    deliveries.append((subscription, notice))
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
+        return deliveries
+
+    def message(self, notice: dict[str, Any]) -> bytes:
+        return webpush.fit_payload(
+            {
+                "title": notice["title"],
+                "body": notice["text"],
+                "topic": notice["topic"],
+                "category": notice["category"],
+                "url": self.site_url,
+                "sent_at": int(time.time() * 1000),
+                # As the app reads them: the same notice, the registration it is about, and
+                # whether it is shown without a sound.
+                "notice_id": f"{notice['event_id']}:{notice['position']}",
+                "registration_id": notice["registration_id"],
+                "quiet": notice["quiet"],
+            }
+        )
+
+    def deliver(self, subscription: sqlite3.Row, notice: dict[str, Any]) -> "webpush.PushResult":
+        try:
+            body = webpush.encrypt(
+                self.message(notice),
+                webpush.b64url_decode(subscription["p256dh"]),
+                webpush.b64url_decode(subscription["auth"]),
+            )
+            urgent = notice["category"] in PUSH_URGENT_CATEGORIES
+            headers = webpush.message_headers(
+                self.vapid_key,
+                subscription["endpoint"],
+                self.subject,
+                ttl=PUSH_URGENT_TTL_SECONDS if urgent else PUSH_TTL_SECONDS,
+                urgency="high" if urgent else "normal",
+                # A later message of the same registration and topic replaces one not yet
+                # delivered.
+                topic=webpush.topic_header(notice["registration_id"], notice["topic"]),
+            )
+            result = self.sender(subscription["endpoint"], body, headers, PUSH_TIMEOUT_SECONDS)
+        except Exception as error:
+            return webpush.PushResult(None, type(error).__name__)
+        return result if isinstance(result, webpush.PushResult) else webpush.PushResult(None)
+
+    def send(self, deliveries) -> "list[tuple[sqlite3.Row, webpush.PushResult]]":
+        outcomes = []
+        gone = set()
+        for subscription, notice in deliveries:
+            if subscription["id"] in gone:
+                continue
+            result = self.deliver(subscription, notice)
+            outcomes.append((subscription, result))
+            if result.gone:
+                gone.add(subscription["id"])
+        return outcomes
+
+    def record(self, connection: sqlite3.Connection, outcomes) -> None:
+        now = int(time.time())
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            for subscription, result in outcomes:
+                # The host only: the rest of an endpoint is the browser's secret.
+                host = urlsplit(subscription["endpoint"]).hostname
+                if result.delivered:
+                    connection.execute(
+                        """
+                        UPDATE player_push_subscription
+                        SET failure_count = 0, last_success_at = ? WHERE id = ?
+                        """,
+                        (now, subscription["id"]),
+                    )
+                elif result.gone:
+                    connection.execute(
+                        "DELETE FROM player_push_subscription WHERE id = ?",
+                        (subscription["id"],),
+                    )
+                    PUSH_LOGGER.info(
+                        "Push subscription %s at %s has ended (%s); deleted",
+                        subscription["id"], host, result.status,
+                    )
+                else:
+                    connection.execute(
+                        """
+                        UPDATE player_push_subscription
+                        SET failure_count = failure_count + 1 WHERE id = ?
+                        """,
+                        (subscription["id"],),
+                    )
+                    dropped = connection.execute(
+                        "DELETE FROM player_push_subscription WHERE id = ? AND failure_count >= ?",
+                        (subscription["id"], MAX_PUSH_FAILURES),
+                    ).rowcount
+                    PUSH_LOGGER.warning(
+                        "Web push to subscription %s at %s failed (%s)%s",
+                        subscription["id"],
+                        host,
+                        result.status if result.status is not None else result.detail,
+                        "; deleted after repeated failures" if dropped else "",
+                    )
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
 
 
 def publish_snapshot():
@@ -5906,6 +6655,7 @@ def publish_snapshot():
             for notice in event["player_notices"]
             if notice["kind"] == "ARRIVED"
         }
+        stored_notices: list[dict[str, Any]] = []
         for event in sorted(events, key=lambda value: value["occurred_at"]):
             event_registration_ids = (
                 list(previous_queue_contacts)
@@ -6004,7 +6754,7 @@ def publish_snapshot():
                         if for_bot or for_app
                     ],
                 )
-                store_event_notices(
+                stored_notices += store_event_notices(
                     connection,
                     queue_storage_id=queue_storage_id,
                     event=event,
@@ -6081,6 +6831,13 @@ def publish_snapshot():
 
     if request_test_session() is not None:
         extend_test_session(request_test_session()["session_id"], visible=True)
+    if stored_notices:
+        # After the commit and outside the request: a push service never slows or fails an upload.
+        queue_notice_pushes(
+            stored_notices,
+            profile_scope_id=profile_scope_id,
+            captured_at=normalized["captured_at"],
+        )
     return "", 204
 
 
@@ -8533,7 +9290,21 @@ def read_online_profile():
             "machine_configuration_revision": snapshot.get(
                 "machine_configuration_revision", 1
             ),
-            "profile": serialize_player_profile(profile),
+            "profile": {
+                **serialize_player_profile(profile),
+                # The machine the profile joined last, as a machine of the current configuration:
+                # the website's 确认加入排队 selects it again, as the terminal and the phone page
+                # do (serialize_mobile_profile). Null without a record, or when that machine is no
+                # longer configured.
+                "last_joined_machine_id": machine_ids_by_stable_id(snapshot).get(
+                    profile["last_joined_machine"] or ""
+                ),
+                # When it joined there (milliseconds), for 上次加入 on the player card; null with
+                # the machine.
+                "last_joined_at": profile["last_joined_at"]
+                if machine_ids_by_stable_id(snapshot).get(profile["last_joined_machine"] or "")
+                else None,
+            },
             "existing_registration": serialize_registration_context(registrations[0])
             if registrations
             else None,
@@ -12022,15 +12793,13 @@ def open_on_site_code():
         refusal = mobile_join_refusal(snapshot)
         if refusal is not None:
             connection.commit()
-            detail, status_code, error_code = refusal
-            return jsonify({"ok": False, "code": error_code, "error": detail}), status_code
+            return on_site_join_refusal_response(refusal, signed_in=current is not None)
         machine_stable_id = None
         if machine_id is not None:
             machine = mobile_machine_refusal(snapshot, machine_id, None)
             if isinstance(machine, tuple):
                 connection.commit()
-                detail, status_code, error_code = machine
-                return jsonify({"ok": False, "code": error_code, "error": detail}), status_code
+                return on_site_join_refusal_response(machine, signed_in=current is not None)
             machine_stable_id = machine.get("stable_id") or default_machine_stable_id(machine_id)
         if not ON_SITE_CODE_SESSION_LIMITER.allow(
             code, ON_SITE_CODE_SESSIONS_PER_CODE, time.monotonic()
@@ -12066,6 +12835,39 @@ def open_on_site_code():
         ).fetchone()
         connection.commit()
     return jsonify({"kind": "JOIN", **serialize_mobile_session(created)}), 201
+
+
+# The refusals of a new registration after which the terminal's code still checks a player in:
+# the terminal goes on showing it, and the check-in goes through the terminal as before. With the
+# sync switched off it cannot, and a code of a machine that is gone was never shown.
+ON_SITE_CHECK_IN_ONLY_REFUSALS = {
+    "REGISTRATION_CLOSED",
+    "ONLINE_REGISTRATION_DISABLED",
+    "MACHINE_STOPPED",
+    "MACHINE_FULL",
+}
+
+
+def on_site_join_refusal_response(refusal: tuple[str, int, str], *, signed_in: bool):
+    """Why the on-site code opens no registration.
+
+    Nobody is signed in, so the player may still have an online registration to check in: the
+    answer says so (CHECK_IN_ONLY, from 1.2.0), and the website offers 登录并签到 under the reason;
+    signing in and sending the same code again checks in. Websites before 1.2.0 read the error as
+    before. A signed-in player was looked for a registration to check in already.
+    """
+    detail, status_code, error_code = refusal
+    if not signed_in and error_code in ON_SITE_CHECK_IN_ONLY_REFUSALS:
+        return jsonify(
+            {
+                "ok": False,
+                "code": "CHECK_IN_ONLY",
+                "error": detail,
+                "refusal_code": error_code,
+                "check_in_allowed": True,
+            }
+        ), 409
+    return jsonify({"ok": False, "code": error_code, "error": detail}), status_code
 
 
 def mobile_join_refusal(snapshot: dict[str, Any]):
@@ -13223,7 +14025,7 @@ def find_player_profile_by_qq(connection: sqlite3.Connection, qq_number: str):
                public_player_id, web_account_bound, terminal_editing_allowed,
                visited_venues_public, web_profile_revision,
                paired_machine_queueing_introduced, last_allows_passing,
-               passing_introduced, received_at
+               passing_introduced, last_joined_machine, last_joined_at, received_at
         FROM player_profile
         WHERE device_id = ?
         """,
@@ -14096,6 +14898,7 @@ def update_management_player_password(profile_id: str):
             """,
             (now, account["account_id"]),
         )
+        delete_push_subscriptions_of_ended_sessions(connection, account["account_id"])
         connection.commit()
     return jsonify(
         {
@@ -14514,8 +15317,11 @@ def store_event_notices(
     notification_settings: dict[str, sqlite3.Row],
     arrived_registration_ids: set[str],
     now: int,
-) -> None:
-    """Keeps what each player is told of an event, as far as their settings ask for it."""
+) -> list[dict[str, Any]]:
+    """Keeps what each player is told of an event, as far as their settings ask for it.
+
+    Answers what it kept, for the website's push notifications (queue_notice_pushes).
+    """
     rows = []
     for position, notice in enumerate(event["player_notices"]):
         if notice["kind"] == "PLAYING" and notice["registration_id"] in arrived_registration_ids:
@@ -14561,6 +15367,22 @@ def store_event_notices(
         """,
         rows,
     )
+    return [
+        {
+            "queue_id": row[0],
+            "event_id": row[1],
+            "position": row[2],
+            "registration_id": row[3],
+            "profile_id": row[4],
+            "category": row[7],
+            "topic": row[8],
+            "title": row[9],
+            "text": row[10],
+            "quiet": bool(row[12]),
+            "occurred_at": event["occurred_at"],
+        }
+        for row in rows
+    ]
 
 
 def notification_category_for_event_type(event_type: str) -> str:

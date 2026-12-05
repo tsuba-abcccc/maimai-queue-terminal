@@ -1305,7 +1305,7 @@ Vary: Origin
 成功时返回：
 
 - `queue_id`、`machine_configuration_revision`：查询时的队列批次和机台配置修订号，提交加入请求时原样带回。
-- `profile`：该 QQ 对应玩家资料的完整记录，包含“玩家资料字段”一节除 `recent_usage_at` 以外的全部字段，以及 `public_player_id`（六位玩家编号）、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`。
+- `profile`：该 QQ 对应玩家资料的完整记录，包含“玩家资料字段”一节除 `recent_usage_at` 以外的全部字段，以及 `public_player_id`（六位玩家编号）、`avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public` 和 `web_profile_revision`。1.2.0 起另有 `last_joined_machine_id`：这份资料最近一次加入的机台，按当前机台配置换算成机台编号（如 `B`），没有记录或那台机台已不在配置中时为 `null`，与移动设备登记会话中的同名字段相同；网页端“确认加入排队”据此预选机台。同时另有 `last_joined_at`：那次加入的毫秒时间戳，网页端在玩家资料的“上次加入”中写出日期；`last_joined_machine_id` 为 `null` 时也为 `null`。资料内部的 `last_joined_machine` 不返回。
 - `existing_registration`：该 QQ 当前的登记，没有时为 `null`。包含 `registration_id`、`display_id`、`machine_id`、`position`（`PLAYING` 或 `WAITING`）、`position_index`（等待位置的序号，处于游玩位置时为 `null`）和 `online_registration_pending_check_in`。
 - `registration_open`、`business_hours`：与当前队列响应中的同名字段相同。
 - `terminal`：只有 `online` 一个字段。
@@ -1405,7 +1405,7 @@ Vary: Origin
 
 除头像上传使用 `multipart/form-data` 外，请求体都是 JSON 对象，完整请求体限制为 `1 MiB`。请求体不是 JSON 对象时返回 `400`，不带 `code`。错误响应为 `{"ok": false, "error": "<说明>"}`，部分错误附带 `code`、`field` 或 `retry_after`；客户端应按 HTTP 状态码和 `code` 判断，不要匹配 `error` 文本。两个终端接口、读取绑定会话、读取建档会话、本人排队操作及其结果查询的成功响应不含 `ok` 字段，只能按状态码判断。响应中的时间字段（如 `created_at`、`expires_at`、`received_at`、`updated_at`）都是毫秒时间戳。
 
-除头像文件外，所有响应包含 `Cache-Control: no-store, max-age=0`。服务端配置了 `QUEUE_CORS_ORIGIN` 时，响应带有 `Access-Control-Allow-Credentials: true`，允许的方法包含 `PATCH`，允许的请求头包含 `X-CSRF-Token`；网站以携带 Cookie 的方式调用账户接口。
+除头像文件外，所有响应包含 `Cache-Control: no-store, max-age=0`。服务端配置了 `QUEUE_CORS_ORIGIN` 时，响应带有 `Access-Control-Allow-Credentials: true`，允许的方法包含 `PATCH` 和 `DELETE`（1.2.0 起，用于删除推送订阅），允许的请求头包含 `X-CSRF-Token`；网站以携带 Cookie 的方式调用账户接口。
 
 ### 账户对象
 
@@ -1462,7 +1462,7 @@ Vary: Origin
 
 会话有效期由 `QUEUE_PLAYER_SESSION_TTL_SECONDS` 决定，默认 30 天，最短 5 分钟，从建立时起算，使用过程中不会延长。同一账户可以同时存在多个会话，新登录不会使其他会话失效。会话只在账户对应的资料仍处于已绑定状态时有效。
 
-修改资料、上传头像、修改密码、请求本人排队操作和退出登录必须携带 `X-CSRF-Token`。它的值必须与 `maimai_q_session_csrf` Cookie 相同，并且是该会话建立时签发的令牌，否则返回 `403` 和 `CSRF_TOKEN_INVALID`。读取类接口、登录、查询 QQ 是否已绑定以及凭一次性令牌访问的接口不需要这个请求头。
+修改资料、上传头像、修改密码、请求本人排队操作、保存和删除推送订阅（1.2.0 起）以及退出登录必须携带 `X-CSRF-Token`。它的值必须与 `maimai_q_session_csrf` Cookie 相同，并且是该会话建立时签发的令牌，否则返回 `403` 和 `CSRF_TOKEN_INVALID`。读取类接口、登录、查询 QQ 是否已绑定以及凭一次性令牌访问的接口不需要这个请求头。
 
 需要登录的接口在 Cookie 缺失、会话过期或已撤销时返回 `401` 和 `ACCOUNT_LOGIN_REQUIRED`。只有 `GET /api/player-account` 会在返回 `401` 的同时清除两个 Cookie。
 
@@ -1899,10 +1899,92 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 终端回显之前，服务端按“玩家账户字段”中的合并规则保留网页侧的值，较旧的终端快照不会覆盖网页修改。
 
+### 网页推送（1.2.0）
+
+网页端可以在浏览器中开启推送（Web Push）：现场终端上传的玩家通知（见“玩家通知”）由服务端发送到这名玩家开启过推送的浏览器，网页没有打开时也能收到。服务端按 RFC 8030 发送，按 RFC 8291（`aes128gcm`）加密内容，按 RFC 8292（VAPID）证明身份，只依赖 `cryptography`（代码在 `cloud-server/webpush.py`）。
+
+**配置。**
+
+- `QUEUE_VAPID_PRIVATE_KEY_PATH`：VAPID 私钥文件（P-256，PEM）的路径。未设置时推送关闭；文件不能读取或不是 P-256 私钥时推送同样关闭，并在日志中记一条错误（不记路径）。私钥不放进仓库和数据库，用 `python generate_vapid_key.py <路径>` 生成：文件权限为 `600`，文件已存在时不覆盖，命令只输出公钥。文件只需服务端的运行账户可读。私钥文件改变后，服务端在下一次使用时重新读取，不需要重启。
+- `QUEUE_VAPID_SUBJECT`：告诉推送服务由谁运行这台服务端，必须是 `mailto:` 地址或 `https` 地址；未设置时使用 `QUEUE_PUBLIC_SITE_URL`。两者都不可用时推送关闭。
+- 更换私钥后，已有的浏览器订阅全部失效，玩家需要在网页端重新开启推送。
+
+**鉴权。** 下面的接口使用玩家账户会话（网页的 Cookie 或移动端的 `Authorization: Bearer`），规则与其他账户接口相同：未登录时返回 `401` 和 `ACCOUNT_LOGIN_REQUIRED`；网页会话的写请求缺少或带错 `X-CSRF-Token` 时返回 `403` 和 `CSRF_TOKEN_INVALID`。读取公钥不需要登录。
+
+`GET /api/player-account/push/public-key`
+
+推送已配置时返回 `{"ok": true, "public_key": "<base64url>"}`。`public_key` 是 VAPID 公钥非压缩点（65 字节）的 base64url 编码（不带填充），即浏览器订阅时的 `applicationServerKey`。未配置时返回 `503`：
+
+```json
+{"ok": false, "code": "PUSH_NOT_CONFIGURED", "error": "服务端尚未配置推送。"}
+```
+
+`POST /api/player-account/push/subscriptions`
+
+```json
+{
+  "endpoint": "https://fcm.googleapis.com/fcm/send/…",
+  "keys": {"p256dh": "<base64url>", "auth": "<base64url>"},
+  "device": "Chrome · Android"
+}
+```
+
+- 请求体是浏览器 `PushSubscription.toJSON()` 的内容，另可带 `device`；`toJSON()` 中的 `expirationTime`（数字或 `null`）可以一并提交，服务端不使用。其他字段返回 `400`，不带 `code`。
+- 推送未配置时返回 `503` 和 `PUSH_NOT_CONFIGURED`，不保存订阅。
+- 请求体校验先于会话检查，不通过时返回 `400` 和 `PUSH_SUBSCRIPTION_INVALID`，`field` 为 `endpoint`、`keys`、`keys.p256dh`、`keys.auth`、`device` 或 `expirationTime`：
+  - `endpoint`：不超过 `1024` 个字符的 `https` 地址，使用默认端口 `443`；主机必须是带点的域名，不能是 IP 地址或 `localhost`、`*.local`、`*.internal` 等内部名称，也不能带用户名和密码。服务端会向这个地址发送请求，因此拒绝指向内部网络的地址。
+  - `keys`：只包含 `p256dh` 和 `auth`。`p256dh` 是 P-256 曲线上的非压缩点（65 字节），`auth` 是 16 字节，均为 base64url，可带或不带 `=` 填充，保存时去掉填充。
+  - `device`：可以省略，最多 `60` 个字符，只用于维护时辨认浏览器；省略时保存请求头 `User-Agent` 的前 `60` 个字符。
+- 成功返回 `201` 和 `{"ok": true}`。
+- 同一 `endpoint` 只保存一份。再次提交时更新密钥，并记为当前会话保存的订阅；另一个账户保存过它时，订阅转到当前账户，一个浏览器只接收最后在其中开启推送的账户的通知。
+- 每个账户最多保留 `10` 个订阅，超出时删除最早保存的。
+- 测试同步期间保存的订阅只在测试副本中，测试结束后不保留，与测试期间的其他账户修改相同；网页端届时读到 `subscribed: false`。
+
+`DELETE /api/player-account/push/subscriptions`
+
+请求体为 `{"endpoint": "<地址>"}`，只删除当前账户自己的这个订阅，返回 `204`；没有这个订阅时同样返回 `204`。`endpoint` 缺失、不是字符串或超过 `1024` 个字符时返回 `400` 和 `PUSH_SUBSCRIPTION_INVALID`。测试同步期间删除的订阅，测试结束后也不会恢复。
+
+`GET /api/player-account/push/subscriptions/status?endpoint=<地址>`
+
+返回 `{"ok": true, "subscribed": <布尔值>}`，表示当前账户是否保存着这个浏览器的订阅；`endpoint` 的要求与删除时相同。订阅被服务端删除后（退出登录、修改密码、推送服务告知订阅已失效等）为 `false`，网页端据此显示开关的状态。
+
+订阅只在发送推送时使用，不出现在其他任何接口、操作日志和公开数据中。
+
+**发送。** 终端的上传保存了玩家通知后，服务端在提交数据库之后另起后台线程发送，上传不会因为推送变慢或失败：
+
+- 只发送这次上传第一次保存的通知。同一份资料的同一条通知（`notice_id`）只发送一次，几个服务端进程同时处理时也是如此。
+- 事件发生时间（`occurred_at`）比快照的 `captured_at` 早 `10` 分钟以上的通知不发送（终端离线后补传的情况），两个时间都按终端的时钟比较。
+- 发送前重新读取这名玩家的通知设置，总开关关闭或对应的一类关闭时不发送。
+- 发送给账户的每个订阅，内容为 JSON：
+
+```json
+{
+  "title": "通知标题",
+  "body": "通知正文",
+  "topic": "turn",
+  "category": "TURN",
+  "url": "https://example.com/queue-status",
+  "sent_at": 1790000000000,
+  "notice_id": "<event_id>:<序号>",
+  "registration_id": "<登记编号>",
+  "quiet": false
+}
+```
+
+  `body` 是通知的 `text`；`title`、`topic`、`category`、`notice_id`、`registration_id` 和 `quiet` 与 `GET /api/player-account/status` 的 `notices` 相同，`quiet` 为 `true` 时应静音显示；`url` 是 `QUEUE_PUBLIC_SITE_URL`（这个机厅的网页端地址），未配置时为 `null`；`sent_at` 是毫秒时间戳。整条内容超过一条记录能容纳的 `3993` 字节时，缩短 `body` 并以“…”结尾。
+- 请求头：`TTL` 对 `TURN` 和 `CHECK_IN` 为 `600`，其他为 `3600`；`Urgency` 对 `TURN` 和 `CHECK_IN` 为 `high`，其他为 `normal`；`Topic` 是登记编号和 `topic` 的 SHA-256 摘要的 base64url 前 `32` 个字符，同一份登记、同一 `topic` 的后一条在推送服务中替换尚未送达的前一条；`Content-Encoding: aes128gcm`；`Authorization: vapid t=<JWT>, k=<公钥>`，JWT 用 ES256 签名，`aud` 为推送地址的协议和主机，`exp` 为 12 小时后，`sub` 为 `QUEUE_VAPID_SUBJECT`。请求超时 `5` 秒，不跟随重定向。
+- 推送服务返回 `404` 或 `410` 时删除这个订阅。其他失败（包括无法连接）记一次，连续失败 `5` 次后删除，发送成功时清零。日志只记订阅编号和推送服务的主机名，不记完整地址。
+- 每个服务端进程最多 `2` 个发送线程；等待发送的任务已有 `100` 个时，新的任务被丢弃并记录警告。
+- 测试同步期间，测试终端上传的通知从测试副本发送，发给副本中的订阅（测试开始时从机厅数据复制）。
+- 推送未配置，或服务端缺少 `webpush.py` 或 `cryptography` 时，通知照常保存给移动端，只是不发送推送。
+
+“即将轮到”“现在轮到本人游玩”“即将轮到但仍未签到”和“签到时限将到”不是终端上传的通知，而是移动端按 `registrations` 自己判断的，服务端没有这些内容，因此不推送。终端上传的轮到游玩一类通知（`PLAYING`、`ARRIVED`、`WITHDRAWN`）照常推送。
+
 ### 账户与会话失效
 
 - 退出登录撤销当前会话。
 - 玩家修改密码撤销该账户的其他会话；管理端重置密码撤销该账户的全部会话。
+- 1.2.0 起，会话被撤销时（退出登录、修改密码、管理端重置密码），由这些会话保存的推送订阅一并删除；账户被删除时（下面三种情况），它的全部推送订阅一并删除。会话自然过期不删除推送订阅。见“网页推送”。
 - 终端上传的资料被服务端认定为未绑定或首次出现、并且服务端残留着它的账户记录时，服务端撤销该账户的全部会话，作废尚未使用的绑定会话，并删除账户。没有残留账户时不作任何处理，正在进行的绑定不受影响（2026-11-27 修正）。
 - 资料在 QQ 冲突中被更高版本的资料取代，或作为历史重复资料被合并时，其账户按同样方式删除。
 - 管理端删除玩家资料完成后，服务端删除该资料的账户、绑定会话、建档会话和待同步索引，并撤销其会话。
@@ -1951,7 +2033,7 @@ QQ 格式无效、密码不是字符串、QQ 没有可登录的账户和密码�
 
 - 登记通过绑定找到玩家资料，总开关开启且 `category` 对应的一类开启时保存，与 QQ Bot 联动是否开启无关；没有绑定的登记（临时登记）没有通知。之后改变设置不影响已保存的通知。
 - 同一次上传中，一份登记已有 `ARRIVED` 时，不保存它的 `PLAYING`。
-- 通知只通过 `GET /api/player-account/status` 返回给本人，不进入公开快照和公开日志。
+- 通知只通过 `GET /api/player-account/status` 返回给本人，1.2.0 起另推送到本人开启推送的浏览器（见“网页推送”），不进入公开快照和公开日志。
 - 事件因超出上限被删除、收件关系过期（`QUEUE_EVENT_RECIPIENT_RETENTION_SECONDS`）、管理端删除玩家资料时，通知一并删除。
 
 “即将轮到”“现在轮到本人游玩”“即将轮到但仍未签到”和“签到时限将到”由移动端自己按 `registrations` 判断，不依赖通知。`PLAYING` 留给 QQ Bot，移动端不使用；`ARRIVED` 的正文在移动端用作“现在轮到本人游玩”的正文。
@@ -3615,6 +3697,19 @@ Authorization: Bearer <QUEUE_MANAGEMENT_TOKEN>
   命令的 `payload` 为 `operation: CHECK_IN`、`operation_source: WEBSITE_REMOTE`、`on_site: true`，以及与网页端远程操作相同的预期状态字段；来自移动端时另带 `operation_client: MOBILE`。结果只有扫码的玩家本人能读取：`GET /api/queue-online/commands/<command_id>`，不带这名玩家的会话时返回 `404`。1.1.0 的终端只在 `on_site` 为 `true` 时接受来自网页端的 `CHECK_IN`，执行结果写“现场签到已完成。”，首页横幅标题为“现场签到已完成”，日志来源按 `operation_client` 记为“网页端”或“移动端”。
 
 - 其他情况开出移动设备登记会话：先做与“使用移动设备登记”相同的现场检查（与服务端同步已关闭、闭店收尾、规则不允许线上登记、登记排队未开放，均为 `409`）；带 `machine_id` 时再检查机台（`MACHINE_NOT_FOUND`、`MACHINE_STOPPED`、`MACHINE_FULL`）。返回 `201` 和 `{"kind": "JOIN", ...}`，其余字段与创建会话的响应相同，`machine_id` 在二维码没有机台时为 `null`。
+- 只能签到（1.2.0 起）：请求没有玩家账户会话，而上一条的检查不允许新的登记时，终端仍在显示这张二维码供签到用，扫码的玩家可能有一份待签到的线上登记。原因是闭店收尾或登记排队未开放（`REGISTRATION_CLOSED`）、规则不允许线上登记（`ONLINE_REGISTRATION_DISABLED`）、二维码所属的机台已停止使用（`MACHINE_STOPPED`）或登记已满（`MACHINE_FULL`）时，返回 `409`：
+
+```json
+{
+  "ok": false,
+  "code": "CHECK_IN_ONLY",
+  "error": "现场当前未使用登记排队。",
+  "refusal_code": "REGISTRATION_CLOSED",
+  "check_in_allowed": true
+}
+```
+
+  `error` 是原来的拒绝说明，`refusal_code` 是原来的 `code`。网页端在原因下提供“登录并签到”；玩家登录后用同一张二维码再次请求（新的 `request_id`），按上面已登录的规则签到；登录后没有待签到的登记时，返回原来的拒绝（`code` 为 `refusal_code`）。与服务端同步已关闭（`SYNC_DISABLED`，终端无法执行签到）和 `MACHINE_NOT_FOUND` 照旧返回原来的响应；请求带有玩家账户会话时也照旧返回。1.2.0 以前的网页端只读 `error`，显示的说明与原来相同。
 
 **不绑定机台的会话。** 首页和第 1 步的二维码开出的会话没有机台：
 
