@@ -35,6 +35,7 @@ import QueueMachineCard from './QueueMachineCard.vue'
 import QueueLogPage from './QueueLogPage.vue'
 import QueueVenuePage from './QueueVenuePage.vue'
 import QueueInstallPage from './QueueInstallPage.vue'
+import QueueScanPage from './QueueScanPage.vue'
 import { leavePage, openPage, pageRoute, replacePage, returnToHome } from './pageRoute.js'
 import { applySiteUpdate, installOffered, siteUpdateWaiting } from './pwa.js'
 import PushSwitch from './PushSwitch.vue'
@@ -3224,10 +3225,10 @@ function resendOnlineJoin() {
 // docs/mockups/web-*-2026-12.html): the queue is the home page; the own registration and its
 // operations, 加入排队, the player account, the operation log and 机厅与系统 are full pages
 // (pageRoute.js); read-only details and last confirmations stay dialogs.
-const PAGE_NAMES = ['home', 'mine', 'join', 'account', 'log', 'venue', 'install']
+const PAGE_NAMES = ['home', 'mine', 'join', 'account', 'log', 'venue', 'install', 'scan']
 const knownPage = computed(() => PAGE_NAMES.includes(pageRoute.name))
-// Every page but the queue has the white background of the terminal's pages.
-const pageIsWhite = computed(() => knownPage.value && pageRoute.name !== 'home')
+// Every page but the queue has the white background of the terminal's pages; 扫码 is the camera.
+const pageIsWhite = computed(() => knownPage.value && !['home', 'scan'].includes(pageRoute.name))
 const moreMenuOpen = ref(false)
 const moreMenuPosition = ref({ top: '64px', right: '14px' })
 const myCardElement = ref(null)
@@ -3326,6 +3327,25 @@ const machineCardText = {
   closingSoon: () => businessHoursClosingSoon.value && !businessHoursClosingGrace.value
 }
 
+// 扫码 (docs/mockups/web-scan-2026-12.html): the button beside 登录, 扫码签到 on 我的排队 and the
+// row of 加入排队 open the same page; a code read there opens in this page (QueueScanPage.vue).
+function openScan() {
+  moreMenuOpen.value = false
+  openPage('scan')
+}
+
+// The row under 也可以 on 加入排队, in the words of the player app's join choice (JoinSheets.kt):
+// a player already at the venue joins by scanning, without checking in.
+const SCAN_JOIN_ROW = {
+  title: '扫描现场终端上的二维码',
+  text: '扫描现场终端首页的二维码后，在手机上选择机台。提交成功后无需签到。'
+}
+
+function runMyCardAction() {
+  if (myCard.value?.action === SCAN_CHECK_IN_ACTION) openScan()
+  else clearMarkedSelf()
+}
+
 function toggleMoreMenu(event) {
   if (moreMenuOpen.value) {
     moreMenuOpen.value = false
@@ -3402,6 +3422,8 @@ function selfSummary(location) {
     : { tone, title: wait, wait: '', place: machinePlace, placeShort: place }
 }
 
+const MARKED_SELF_ACTION = '取消标记'
+const SCAN_CHECK_IN_ACTION = '扫码签到'
 const MARKED_SELF_FOOT = '标记仅保存在此浏览器中。'
 const MARKED_SELF_SESSION_FOOT = '标记仅在本次浏览期间保留。'
 // How long the outcome of a registration that left the queue stays on the card of a signed-in
@@ -3419,6 +3441,7 @@ const myCard = computed(() => {
     const lines = [summary.wait, summary.place].filter(Boolean)
     let footStrong = ''
     let foot = marked ? markedFoot : ''
+    let action = marked ? MARKED_SELF_ACTION : ''
     if (!terminalOnline.value) {
       foot = markedSelfStatusDetail()
     } else if (!location.machine.operational) {
@@ -3426,6 +3449,9 @@ const myCard = computed(() => {
     } else if (registration.onlineRegistrationPendingCheckIn) {
       footStrong = `须在 ${onlineCheckIn.value.minutes} 分钟内、轮到游玩之前完成签到。`
       foot = onlineCheckInHow(onlineCheckIn.value, accountSessionActive.value)
+      // 扫码签到 opens the scan page (docs/mockups/web-scan-2026-12.html); a marked registration
+      // still has 取消标记为自己 on its own page.
+      action = SCAN_CHECK_IN_ACTION
     }
     return {
       tone: summary.tone,
@@ -3435,7 +3461,7 @@ const myCard = computed(() => {
       place: summary.placeShort,
       footStrong,
       foot,
-      action: marked ? '取消标记' : '',
+      action,
       opens: true
     }
   }
@@ -4143,14 +4169,19 @@ onBeforeUnmount(() => {
         <header class="q-top">
           <div class="q-top-row">
             <h1>{{ venueHeading?.name || '排队登记' }}</h1>
-            <button v-if="accountSessionActive" class="q-account-btn" type="button" aria-label="打开玩家账户"
-              @click="openPage('account')">
-              <span class="q-avatar" :style="{ width: '36px', height: '36px', fontSize: '16px' }">
-                <img v-if="playerAccount?.profile?.avatar_url" :src="playerAccount.profile.avatar_url" alt="" />
-                <template v-else>{{ accountInitial }}</template>
-              </span>
-            </button>
-            <button v-else class="q-login-btn" type="button" @click="openPage('account')">登录</button>
+            <div class="q-top-actions">
+              <button class="q-login-btn q-scan-btn" type="button" @click="openScan">
+                <OperationIcon name="scan" :size="17" />扫码
+              </button>
+              <button v-if="accountSessionActive" class="q-account-btn" type="button" aria-label="打开玩家账户"
+                @click="openPage('account')">
+                <span class="q-avatar" :style="{ width: '36px', height: '36px', fontSize: '16px' }">
+                  <img v-if="playerAccount?.profile?.avatar_url" :src="playerAccount.profile.avatar_url" alt="" />
+                  <template v-else>{{ accountInitial }}</template>
+                </span>
+              </button>
+              <button v-else class="q-login-btn" type="button" @click="openPage('account')">登录</button>
+            </div>
           </div>
           <div class="q-top-row q-top-second">
             <p>{{ topCountLine }}</p>
@@ -4218,7 +4249,8 @@ onBeforeUnmount(() => {
           <span v-if="myCard.foot || myCard.action" class="q-my-foot">
             <span><strong v-if="myCard.footStrong">{{ myCard.footStrong }}</strong>{{ myCard.foot }}</span>
             <span v-if="myCard.action" class="q-act" role="button" tabindex="0"
-              @click.stop="clearMarkedSelf" @keydown.enter.stop.prevent="clearMarkedSelf">{{ myCard.action }}</span>
+              @click.stop="runMyCardAction" @keydown.enter.stop.prevent="runMyCardAction"><OperationIcon
+                v-if="myCard.action === SCAN_CHECK_IN_ACTION" name="check-in" :size="15" />{{ myCard.action }}</span>
           </span>
         </button>
 
@@ -4523,6 +4555,15 @@ onBeforeUnmount(() => {
             <p class="q-hint">没有找到资料时，请先在现场终端的玩家资料库中创建并绑定 QQ。</p>
             <div class="q-note"><p>为他人创建线上登记时，{{ onlineCheckInForOtherText(onlineCheckIn) }}</p></div>
             <p v-if="onlineJoinError" class="q-hint is-warn" role="alert">{{ onlineJoinError }}</p>
+            <template v-if="!accountSessionActive">
+              <p class="q-group-label">也可以</p>
+              <div class="q-list">
+                <button type="button" class="q-li" @click="openScan">
+                  <span class="q-li-main"><b><OperationIcon name="scan" :size="18" />{{ SCAN_JOIN_ROW.title }}</b><span>{{ SCAN_JOIN_ROW.text }}</span></span>
+                  <ChevronRight class="q-chev" :size="16" aria-hidden="true" />
+                </button>
+              </div>
+            </template>
             <div class="q-fixed"><div>
               <button class="q-primary" type="submit" :disabled="onlineJoinLoading">{{ onlineJoinLoading ? '正在查询' : '查询玩家资料' }}</button>
             </div></div>
@@ -4594,6 +4635,15 @@ onBeforeUnmount(() => {
               <span>创建后，这份登记会显示为“线上登记·待签到”。请在创建线上登记后的 {{ onlineCheckIn.minutes }} 分钟内完成现场签到，超过时限仍未签到的登记会自动移除。<strong>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</strong>{{ onlineCheckInHow(onlineCheckIn, onlineJoinAudience === 'SELF') }}完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
               <span v-if="!onlineJoinProfile.setupComplete"><br>这份玩家资料尚未补全排队通知设置和 QQ 显示范围。线上登记可以先创建；到场后须先在终端补全资料，才能签到。</span>
             </div>
+            <template v-if="onlineJoinAudience === 'SELF'">
+              <p class="q-group-label">也可以</p>
+              <div class="q-list">
+                <button type="button" class="q-li" @click="openScan">
+                  <span class="q-li-main"><b><OperationIcon name="scan" :size="18" />{{ SCAN_JOIN_ROW.title }}</b><span>{{ SCAN_JOIN_ROW.text }}</span></span>
+                  <ChevronRight class="q-chev" :size="16" aria-hidden="true" />
+                </button>
+              </div>
+            </template>
             <div v-if="onlineJoinAudience === 'OTHER'" class="q-status t-warn">
               <b class="q-status-title">请确认已取得本人同意</b>
               <span>线上登记只代表排队意向，不代表本人已到场。请把机台和签到规则告知对方，并由对方本人到现场完成签到。</span>
@@ -4689,6 +4739,7 @@ onBeforeUnmount(() => {
         :has-versions="Boolean(clientVersions)" :mobile-download-url="mobileDownloadUrl"
         @back="leavePage('')" @reload-page="reloadPage" @reload="loadClientVersions" />
       <QueueInstallPage v-else-if="pageRoute.name === 'install'" @back="leavePage('')" />
+      <QueueScanPage v-else-if="pageRoute.name === 'scan'" @back="leavePage('')" />
     </div>
 
     <!-- ============================================================ 弹窗 -->

@@ -24,12 +24,16 @@ function serviceWorker() {
     writeBundle(options) {
       const outDir = options.dir || resolve(projectRoot, 'dist')
       const built = readdirSync(resolve(outDir, 'assets')).sort().map((fileName) => `assets/${fileName}`)
+      // jsQR reads the codes of 扫码 only where the browser cannot (Safari on iPhone) and is of no
+      // use without a network, so it is not kept: phones that never need it do not download it
+      // with every version (docs/mockups/web-scan-2026-12.html).
+      const kept = built.filter((fileName) => !fileName.startsWith('assets/jsQR-'))
       const precache = [
         '/',
         '/manifest.webmanifest',
         '/favicon.svg',
         '/icons/icon-192.png',
-        ...built.map((fileName) => `/${fileName}`)
+        ...kept.map((fileName) => `/${fileName}`)
       ]
       const digest = createHash('sha256').update(built.join('\n')).digest('hex').slice(0, 12)
       const source = readFileSync(resolve(projectRoot, 'src/sw-template.js'), 'utf8')
