@@ -22,6 +22,11 @@ export const covers = {
   'recommended-order': ['Mika', 'Rin', 'Kai'].map((n, i) => card(54, 26 + i * 47, 223, 42) + disc(80, 47 + i * 47, 13, n[0], AV[i]) + T(104, 47 + i * 47, n, 14, { w: 600 }) + mid(254, 47 + i * 47, String(i + 1), 13, { w: 600, c: i ? C.ter : C.blue })).join(''),
   'synced-settings': card(28, 46, 112, 98) + R(62, 64, 44, 32, 5, 'none', C.blue, 2) + mid(84, 121, '现场终端', 13, { w: 600 }) + `<path d="M152 88h27M172 82l7 6-7 6M179 106h-27M159 100l-7 6 7 6" fill="none" stroke="${C.blue}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` + card(191, 46, 112, 98) + R(227, 62, 40, 15, 4, 'none', C.blue, 2) + R(227, 81, 40, 15, 4, 'none', C.blue, 2) + mid(247, 121, '服务端', 13, { w: 600 }),
   'mobile-app': card(82, 22, 168, 190, { r: 24 }) + T(98, 51, '我的排队', 10.5, { w: 600, c: C.sec }) + T(98, 72, 'Mika', 16, { w: 600 }) + T(98, 97, '约 24 分钟后游玩', 14, { w: 600, c: C.blue }) + T(98, 118, `位置 A2 · ${OPEN}`, 11, { c: C.sec }) + L(82, 134, 250, 134) + ops(109, 162, 38),
+  // 1.1.4: the profile first, then the machine already selected (the one joined last).
+  'join-two-pages': card(18, 61, 136, 68) + disc(46, 95, 17, 'M', AV[0]) + T(72, 88, 'Mika', 15, { w: 600 }) + T(72, 108, OPEN, 10.5, { c: C.sec }) +
+    arrow(172, 95, C.blue) +
+    R(189, 46, 118, 98, 14, '#F5F9FF', C.blue, 2) + T(201, 70, '右侧·机台 B', 13, { w: 600 }) + `<circle cx="290" cy="69" r="9" fill="${C.blue}"/>` + I('check', 290, 69, 11, '#fff', 2.6) +
+    T(201, 95, '新登记预计等待', 10, { c: C.ter }) + T(201, 114, '约 23 分钟', 15, { w: 600 }) + T(201, 133, '上次加入的机台', 10, { c: C.blue }),
   'scan-to-join': code(36, 43, 104) + arrow(172, 95, C.blue) + reg(204, 67, 100, 'Mika', OPEN, { fill: '#EAF8EF', line: '#8CCBA3' }),
   'scan-check-in': reg(22, 67, 122, 'Mika', '线上登记·待签到', { fill: C.tealbg, line: '#A9D9CF', sc: C.teal }) + `<circle cx="166" cy="95" r="17" fill="${C.teal}"/>` + I('check', 166, 95, 18, '#fff', 2.6) + reg(188, 67, 122, 'Mika', OPEN),
   'player-account': card(62, 30, 207, 130) + disc(105, 78, 24, 'M', '#5A677D') + T(142, 68, 'Mika', 17, { w: 600 }) + T(142, 90, '玩家编号 123456', 11.5, { c: C.sec }) + L(62, 118, 269, 118) + T(80, 139, '玩家账户', 12.5) + pill(205, 139, '已登录', C.blue, C.soft),
