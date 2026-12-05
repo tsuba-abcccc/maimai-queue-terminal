@@ -1,6 +1,6 @@
 # 网页端重新绘制和 PWA（2026-12 方案）
 
-状态：方向已定，现状已盘点（[`../reviews/web-current-2026-12.html`](../reviews/web-current-2026-12.html)）；三个整体方向已画出（[`../mockups/web-directions-2026-12.html`](../mockups/web-directions-2026-12.html)），维护者偏向甲并要求结合丙，结合版见 [`../mockups/web-direction-combined-2026-12.html`](../mockups/web-direction-combined-2026-12.html)，维护者：“确认，开始细化”。细化分四批，第一批（框架与首页）见 [`../mockups/web-frame-2026-12.html`](../mockups/web-frame-2026-12.html)，第二批（自己的登记和各项操作）见 [`../mockups/web-operations-2026-12.html`](../mockups/web-operations-2026-12.html)，第三批（加入排队）见 [`../mockups/web-join-2026-12.html`](../mockups/web-join-2026-12.html)；还没有开始实现。路线图见 [`../roadmap.md`](../roadmap.md)，交接 8.63、8.64。
+状态：方向已定，现状已盘点（[`../reviews/web-current-2026-12.html`](../reviews/web-current-2026-12.html)）；三个整体方向已画出（[`../mockups/web-directions-2026-12.html`](../mockups/web-directions-2026-12.html)），维护者偏向甲并要求结合丙，结合版见 [`../mockups/web-direction-combined-2026-12.html`](../mockups/web-direction-combined-2026-12.html)，维护者：“确认，开始细化”。细化分四批，第一批（框架与首页）见 [`../mockups/web-frame-2026-12.html`](../mockups/web-frame-2026-12.html)，第二批（自己的登记和各项操作）见 [`../mockups/web-operations-2026-12.html`](../mockups/web-operations-2026-12.html)，第三批（加入排队）见 [`../mockups/web-join-2026-12.html`](../mockups/web-join-2026-12.html)，第四批（玩家账户、日志、机厅与系统、详情）见 [`../mockups/web-account-2026-12.html`](../mockups/web-account-2026-12.html)；四批都已画完，等维护者看过后开始实现。路线图见 [`../roadmap.md`](../roadmap.md)，交接 8.63、8.64。
 
 ## 一、维护者的决定
 
@@ -87,7 +87,7 @@
    - 第二批：自己的登记和各项操作（更改游玩偏好、转至、延后游玩、退出排队、修改登记昵称、与朋友共同游玩、日志）（2026-12-05 已画）；维护者看第一批时说“感觉第一行有点挤”，顶栏改为两行；
    - 第三批：加入排队（线上、扫码、建档、签到）（2026-12-05 已画）：线上加入和扫码加入都改成终端 1.1.4 的两页（选择玩家资料 › 确认），确认页按上次加入预选机台；本次游玩偏好照终端，只有“每次询问”的资料才选择；三处登录合一；创建玩家资料和创建玩家账户用同一张表；绑定玩家账户改为整页。
    - 维护者要求同时反思前两批：独立审查后按终端代码核对，改了待签到和暂缓时照常写预计时间、登记块小字和未到场底色、本轮超时和机台停止的画法、共同游玩的“将与/正在与”、待签到不能改昵称、转至的浅红框、单选列表、提示里的操作改蓝字、“更多”不随“加入排队”变灰等（交接 8.69）；
-   - 第四批：玩家账户（含推送开关）、操作日志、机厅与系统、他人的登记、位置、机台和预览的详情。
+   - 第四批：玩家账户（含推送开关）、操作日志、机厅与系统、他人的登记、位置、机台和预览的详情（2026-12-05 已画）：玩家账户改为一页首页加四个设置页；“在这台设备上推送”画在排队通知里，三种状态，推送实现前不显示；操作日志的来源筛选不再截断；机厅与系统机厅在前、版本在后；只看不改的详情用居中弹窗，机台详情加“新登记预计等待”和“加入排队”。
 4. 实现、拆分代码、各浏览器核对。
 5. 推送：维护者决定后，按第三节实现。
 
