@@ -1,6 +1,6 @@
 # 网页端重新绘制和 PWA（2026-12 方案）
 
-状态：方向已定，现状已盘点（[`../reviews/web-current-2026-12.html`](../reviews/web-current-2026-12.html)）；三个整体方向已画出（[`../mockups/web-directions-2026-12.html`](../mockups/web-directions-2026-12.html)），维护者偏向甲并要求结合丙，结合版见 [`../mockups/web-direction-combined-2026-12.html`](../mockups/web-direction-combined-2026-12.html)，维护者：“确认，开始细化”。细化分四批，第一批（框架与首页）见 [`../mockups/web-frame-2026-12.html`](../mockups/web-frame-2026-12.html)；还没有开始实现。路线图见 [`../roadmap.md`](../roadmap.md)，交接 8.63、8.64。
+状态：方向已定，现状已盘点（[`../reviews/web-current-2026-12.html`](../reviews/web-current-2026-12.html)）；三个整体方向已画出（[`../mockups/web-directions-2026-12.html`](../mockups/web-directions-2026-12.html)），维护者偏向甲并要求结合丙，结合版见 [`../mockups/web-direction-combined-2026-12.html`](../mockups/web-direction-combined-2026-12.html)，维护者：“确认，开始细化”。细化分四批，第一批（框架与首页）见 [`../mockups/web-frame-2026-12.html`](../mockups/web-frame-2026-12.html)，第二批（自己的登记和各项操作）见 [`../mockups/web-operations-2026-12.html`](../mockups/web-operations-2026-12.html)；还没有开始实现。路线图见 [`../roadmap.md`](../roadmap.md)，交接 8.63、8.64。
 
 ## 一、维护者的决定
 
@@ -84,7 +84,7 @@
    - “标记为自己”保留：“保留吧，扫码加入排队不登录记忆上次玩家资料也保留，因为有的人不爱注册账户。”即“我的排队”有两种来源（登录，或在这台设备上加入、标记后记住），扫码登记不登录时记住上次使用的玩家资料也照旧。
 3. 定下方向后逐个组件细化，同时画 PWA 的安装提示、新版本提示、断网页面和推送开关。分四批，每批画完给维护者看：
    - 第一批：页面框架和首页的各种状态、“我的排队”卡片、顶部提示、操作结果、队列里的状态、分组栏，以及 PWA 的添加到主屏幕、新版本提示、断网页面（2026-12-05 已画）；
-   - 第二批：自己的登记和各项操作（更改游玩偏好、转至、延后游玩、退出排队、修改登记昵称、与朋友共同游玩、日志）；
+   - 第二批：自己的登记和各项操作（更改游玩偏好、转至、延后游玩、退出排队、修改登记昵称、与朋友共同游玩、日志）（2026-12-05 已画）；维护者看第一批时说“感觉第一行有点挤”，顶栏改为两行；
    - 第三批：加入排队（线上、扫码、建档、签到）；
    - 第四批：玩家账户（含推送开关）、操作日志、机厅与系统、他人的登记、位置、机台和预览的详情。
 4. 实现、拆分代码、各浏览器核对。
