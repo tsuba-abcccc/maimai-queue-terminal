@@ -229,7 +229,7 @@ ${show('完整的操作日志', ['队列与每份登记的变化都会记录下�
 
 page({
   path: 'news/', active: 'news/', title: '新功能', description: '各版本新功能的介绍。', image: posts[0].cover,
-  body: (up) => `<h1 class="h-page">新功能</h1><p class="lead">各版本的新功能，按版本从新到旧排列。</p><div class="label">重点功能</div><div class="posts pin">${pinned.map((p) => card(p, up)).join('')}</div>${
+  body: (up) => `<h1 class="h-page">新功能</h1><p class="lead">各版本的新功能，按版本从新到旧排列。</p>${pinned.length ? `<div class="label">重点功能</div><div class="posts pin">${pinned.map((p) => card(p, up)).join('')}</div>` : ''}${
     [...new Set(posts.map(series))].map((v) => `<div class="label">${v}</div><div class="posts">${posts.filter((p) => series(p) === v && !p.pinned).map((p) => card(p, up)).join('')}</div>`).join('')}`
 })
 posts.forEach((post, i) => {
