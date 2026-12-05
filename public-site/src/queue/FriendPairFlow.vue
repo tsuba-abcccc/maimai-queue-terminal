@@ -1,5 +1,5 @@
 <script setup>
-import { ChevronRight } from '@lucide/vue'
+import { Check, ChevronRight } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import OperationIcon from './OperationIcon.vue'
 import SoloPassTickBox from './SoloPassTickBox.vue'
@@ -12,7 +12,9 @@ import { FRIEND_PAIR_TEXT } from './queueActionAvailability.js'
 // confirmation says the general rule, and the result is what the terminal answers. No consent
 // of the friend is collected online: the confirmation stays grey until the box is ticked, as on
 // the terminal.
-// The account dialog and the registration detail of the status page both show this component.
+// A page of its own under 我的排队 (1.2.0 redraw, web-operations-2026-12.html): the list, then the
+// confirmation with 确认组成固定组合 fixed at the bottom. ← 返回 above goes from the confirmation
+// back to the list (goBack), and from the list back to 更改游玩偏好 (`back`).
 const props = defineProps({
   // The rows of 选择朋友的登记 (friendPairCandidateRows).
   rows: { type: Array, required: true },
@@ -49,6 +51,15 @@ function backToList() {
   reason.value = ''
 }
 
+// ← 返回 of the page: the confirmation goes back to the list; true when it did.
+function goBack() {
+  if (!selectedId.value) return false
+  backToList()
+  return true
+}
+
+defineExpose({ goBack })
+
 function confirm() {
   if (props.disabled || selectionChanged.value) return
   if (!consent.value) {
@@ -66,99 +77,51 @@ function confirm() {
 <template>
   <div class="friend-pair-flow">
     <template v-if="!selectedId">
-      <strong class="friend-pair-title">{{ FRIEND_PAIR_TEXT.selectTitle }}</strong>
-      <p class="friend-pair-detail">{{ FRIEND_PAIR_TEXT.selectIntro }}</p>
-      <div class="friend-pair-rows">
-        <button v-for="row in rows" :key="row.id" type="button" class="friend-pair-row"
-          :class="{ 'is-unavailable': row.reason }" :aria-disabled="row.reason ? 'true' : 'false'"
-          :disabled="disabled" @click="choose(row)">
-          <span class="friend-pair-row-main">
-            <strong>{{ row.name }}</strong>
-            <small>{{ row.description }}</small>
-          </span>
-          <ChevronRight v-if="!row.reason" :size="16" aria-hidden="true" />
+      <h1 class="q-page-title">{{ FRIEND_PAIR_TEXT.selectTitle }}</h1>
+      <p class="q-intro">{{ FRIEND_PAIR_TEXT.selectIntro }}</p>
+      <div class="q-list">
+        <button v-for="row in rows" :key="row.id" type="button" class="q-li" :class="{ 'is-off': row.reason }"
+          :aria-disabled="row.reason ? 'true' : 'false'" :disabled="disabled" @click="choose(row)">
+          <span class="q-li-main"><b>{{ row.name }}</b><span>{{ row.description }}</span></span>
+          <ChevronRight v-if="!row.reason" class="q-chev" :size="16" aria-hidden="true" />
         </button>
-      </div>
-      <div class="friend-pair-actions is-single">
-        <button type="button" :disabled="disabled" @click="emit('back')">返回</button>
       </div>
     </template>
     <template v-else>
-      <strong class="friend-pair-title">{{ FRIEND_PAIR_TEXT.confirmTitle }}</strong>
-      <div v-if="selectedRow" class="friend-pair-row is-chosen" :class="{ 'is-unavailable': selectedRow.reason }">
-        <span class="friend-pair-row-main">
-          <strong>{{ selectedRow.name }}</strong>
-          <small>{{ selectedRow.description }}</small>
-        </span>
+      <!-- No icon on this title, as on the terminal. -->
+      <h1 class="q-page-title">{{ FRIEND_PAIR_TEXT.confirmTitle }}</h1>
+      <div v-if="selectedRow" class="q-list">
+        <div class="q-li" :class="selectedRow.reason ? 'is-off' : 'is-on'">
+          <span class="q-li-main"><b>{{ selectedRow.name }}</b><span>{{ selectedRow.description }}</span></span>
+        </div>
       </div>
-      <p v-if="selectionChanged" class="friend-pair-changed" role="alert">{{ FRIEND_PAIR_TEXT.changed }}</p>
+      <p v-if="selectionChanged" class="q-hint is-red" role="alert">{{ FRIEND_PAIR_TEXT.changed }}</p>
       <template v-else>
-        <p class="friend-pair-detail">{{ FRIEND_PAIR_TEXT.rule }}</p>
-        <p class="friend-pair-note">{{ FRIEND_PAIR_TEXT.note }}</p>
+        <p class="friend-pair-para">{{ FRIEND_PAIR_TEXT.rule }}</p>
+        <p class="friend-pair-para is-small">{{ FRIEND_PAIR_TEXT.note }}</p>
         <SoloPassTickBox v-if="passingOffered" v-model="pairPassing" fixed-pair :disabled="disabled"
           :explanation-shown="passingExplanationShown" :explanation-key="passingExplanationKey" />
-        <label class="friend-pair-consent" :class="{ 'is-disabled': disabled }">
-          <input v-model="consent" type="checkbox" :disabled="disabled" @change="reason = ''" />
-          <span>{{ FRIEND_PAIR_TEXT.consent }}</span>
-        </label>
+        <div class="q-consent">
+          <button type="button" class="q-tick" role="checkbox" :aria-checked="consent ? 'true' : 'false'" :disabled="disabled"
+            @click="consent = !consent; reason = ''">
+            <span class="q-box" :class="{ 'is-on': consent }"><Check v-if="consent" :size="15" :stroke-width="3" aria-hidden="true" /></span>
+            <span class="q-tick-text"><b>{{ FRIEND_PAIR_TEXT.consent }}</b></span>
+          </button>
+        </div>
       </template>
-      <p v-if="reason" class="friend-pair-reason" role="alert">{{ reason }}</p>
-      <div class="friend-pair-actions" :class="{ 'is-single': selectionChanged }">
-        <button type="button" :disabled="disabled" @click="backToList">返回</button>
-        <button v-if="!selectionChanged" type="button" class="primary" :class="{ 'is-unavailable': !consent }"
+      <p v-if="reason" class="q-hint is-red" role="alert">{{ reason }}</p>
+      <div v-if="!selectionChanged" class="q-fixed"><div>
+        <button type="button" class="q-primary" :class="{ 'is-off': !consent }"
           :aria-disabled="consent ? 'false' : 'true'" :disabled="disabled" @click="confirm">
-          <OperationIcon name="form-pair" :size="14" />
-          {{ FRIEND_PAIR_TEXT.confirm }}
+          <OperationIcon name="form-pair" :size="18" />{{ FRIEND_PAIR_TEXT.confirm }}
         </button>
-      </div>
+      </div></div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.friend-pair-flow { display: grid; min-width: 0; gap: 9px; }
-.friend-pair-title { font-size: 12px; font-weight: 620; color: var(--queue-text, #1d1d1f); }
-.friend-pair-detail { margin: 0; color: var(--queue-secondary, #6e6e73); font-size: 11px; line-height: 1.65; }
-.friend-pair-note {
-  margin: 0; padding: 9px 10px; border-left: 3px solid var(--queue-blue, #007aff);
-  color: var(--queue-secondary, #6e6e73); background: var(--queue-soft-blue, #eaf3ff);
-  font-size: 10px; line-height: 1.6;
-}
-.friend-pair-rows { display: grid; max-height: 280px; gap: 6px; overflow-y: auto; }
-.friend-pair-row {
-  display: flex; min-height: 52px; padding: 9px 11px; align-items: center; justify-content: space-between;
-  gap: 12px; border: 1px solid var(--queue-separator, #d2d2d7); border-radius: 8px; text-align: left; font: inherit;
-  color: var(--queue-text, #1d1d1f); background: var(--queue-card, #fff);
-}
-button.friend-pair-row { cursor: pointer; }
-button.friend-pair-row:disabled, .friend-pair-row.is-unavailable { cursor: default; }
-.friend-pair-row.is-chosen { border-color: var(--queue-blue, #007aff); background: var(--queue-soft-blue, #eaf3ff); }
-.friend-pair-row.is-unavailable {
-  border-color: var(--queue-separator, #d2d2d7); color: var(--queue-tertiary, #8e8e93);
-  background: var(--queue-disabled, #e8e8ed);
-}
-.friend-pair-row-main { display: grid; min-width: 0; gap: 2px; }
-.friend-pair-row-main strong { overflow-wrap: anywhere; font-size: 12px; font-weight: 620; line-height: 1.4; }
-.friend-pair-row-main small { color: var(--queue-secondary, #6e6e73); font-size: 10px; font-weight: 400; line-height: 1.5; }
-.friend-pair-row.is-unavailable small { color: var(--queue-tertiary, #8e8e93); }
-.friend-pair-row > svg { flex: none; color: var(--queue-tertiary, #8e8e93); }
-.friend-pair-consent {
-  display: flex; padding: 10px 12px; align-items: center; gap: 9px; border-radius: 9px; cursor: pointer;
-  color: var(--queue-text, #1d1d1f); background: var(--queue-position, var(--queue-soft, #f5f5f7));
-  font-size: 11px; line-height: 1.55;
-}
-.friend-pair-consent.is-disabled { cursor: default; opacity: .55; }
-.friend-pair-consent input { width: 17px; height: 17px; flex: none; margin: 0; padding: 0; accent-color: var(--queue-blue, #007aff); }
-.friend-pair-changed, .friend-pair-reason { margin: 0; color: var(--queue-red, #c9342e); font-size: 10px; line-height: 1.55; }
-.friend-pair-actions { display: grid; grid-template-columns: .8fr 1.2fr; gap: 6px; }
-.friend-pair-actions.is-single { grid-template-columns: 1fr; }
-.friend-pair-actions button {
-  min-height: 42px; padding: 0 9px; border: 0; border-radius: 7px; cursor: pointer; font-size: 10px; font-weight: 620;
-  color: var(--queue-text, #1d1d1f); background: var(--queue-position, var(--queue-soft, #f5f5f7));
-}
-.friend-pair-actions button.primary { display: flex; align-items: center; justify-content: center; gap: 6px; color: #fff; background: var(--queue-blue, #007aff); }
-.friend-pair-actions button.primary.is-unavailable, .friend-pair-actions button:disabled {
-  color: var(--queue-tertiary, #8e8e93); background: var(--queue-disabled, #e8e8ed);
-}
-.friend-pair-actions button:disabled { cursor: default; }
+.friend-pair-para { margin: 12px 0 0; font-size: 14px; line-height: 1.6; color: var(--q-text, #1d1d1f); }
+.friend-pair-para.is-small { margin-top: 6px; font-size: 13px; color: var(--q-muted, #6e6e73); }
+.friend-pair-flow :deep(.solo-pass-tick-box.is-fixed-pair) { margin-top: 12px; }
 </style>

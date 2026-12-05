@@ -4,7 +4,8 @@
    what is current, green for online registrations awaiting check-in and for done, orange for
    postponements, dark yellow for warnings, red only for what cannot be undone and for no-shows. */
 
-.q-app {
+.q-app, .q-tokens {
+  --q-radio: #c7c7cc;
   --q-page: #f5f5f7;
   --q-card: #ffffff;
   --q-position: #f9f9fb;
@@ -47,7 +48,8 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-html.dark .q-app {
+html.dark .q-app, html.dark .q-tokens {
+  --q-radio: #636366;
   --q-page: #000000;
   --q-card: #1c1c1e;
   --q-position: #242426;
@@ -453,3 +455,8 @@ html.dark .q-app .q-switch { background: #39393d; }
 .q-op.is-off .q-op-sub { color: var(--q-tert); }
 /* 操作日志 carries its icon wherever it appears. */
 .q-menu-icon { display: flex; align-items: center; gap: 8px; }
+.q-hint.is-red { color: var(--q-red); }
+.q-input.is-error { box-shadow: inset 0 0 0 1px var(--q-red); }
+.q-gender { margin-left: 4px; font-size: 14px; }
+.q-search input::-webkit-search-cancel-button, .q-search input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+.q-qq-row .q-text-btn { min-height: 44px; padding: 0 14px; color: var(--q-blue); font-size: 14px; font-weight: 600; }

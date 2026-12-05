@@ -13362,6 +13362,11 @@ def serialize_mobile_profile(
         # (join-flow-redesign-2026-12): the phone page selects it again, as the terminal does.
         # Null without a record, or when that machine is no longer configured.
         "last_joined_machine_id": (machine_ids_by_stable_id or {}).get(last_joined_machine or ""),
+        # When (milliseconds), for 上次加入 on the confirm page; null with the machine.
+        "last_joined_at": profile["last_joined_at"]
+        if "last_joined_at" in profile.keys()
+        and (machine_ids_by_stable_id or {}).get(last_joined_machine or "")
+        else None,
     }
 
 

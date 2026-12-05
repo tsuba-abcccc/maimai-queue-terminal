@@ -5302,9 +5302,12 @@ class QueueStatusApiTest(unittest.TestCase):
         removed = opened_with("f" * 32)
 
         self.assertIsNone(never["last_joined_machine_id"])
+        self.assertIsNone(never["last_joined_at"])
         self.assertEqual("B", machine_b["last_joined_machine_id"])
+        self.assertEqual(1_800_000_000_001, machine_b["last_joined_at"])
         # An unknown machine is not named; the profile keeps its record (a later join replaces it).
         self.assertIsNone(removed["last_joined_machine_id"])
+        self.assertIsNone(removed["last_joined_at"])
 
     def test_mobile_registration_needs_no_profile_setting(self):
         snapshot = self.paired_remote_snapshot(70)

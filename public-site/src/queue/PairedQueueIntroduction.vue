@@ -65,7 +65,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div class="paired-details-backdrop" @click.self="close">
+    <div class="paired-details-backdrop q-tokens" @click.self="close">
       <section class="paired-details" role="dialog" aria-modal="true" :aria-label="heading">
         <h2>{{ heading }}</h2>
         <template v-for="(block, index) in blocks" :key="index">
@@ -85,12 +85,23 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.paired-details-backdrop { position: fixed; z-index: 12000; inset: 0; display: grid; place-items: center; padding: 20px; overflow-y: auto; background: rgba(0, 0, 0, .38); }
-.paired-details { width: min(100%, 460px); padding: 22px 20px 18px; border-radius: 14px; color: #1d1d1f; background: #fff; box-shadow: 0 18px 48px rgba(0, 0, 0, .22); }
-.paired-details h2 { margin: 0 0 10px; font-size: 18px; line-height: 1.35; }
-.paired-details p { margin: 8px 0 0; color: #6e6e73; font-size: 13px; line-height: 1.65; }
-.paired-details ul { margin: 4px 0 0; padding-left: 20px; color: #6e6e73; font-size: 13px; line-height: 1.65; }
-.paired-details button { width: 100%; min-height: 46px; margin-top: 18px; border: 0; border-radius: 9px; color: #fff; background: #007aff; cursor: pointer; font-size: 14px; font-weight: 650; }
-.paired-details button:disabled { cursor: default; opacity: .45; }
-.paired-details small { display: block; margin-top: 8px; color: #8e8e93; font-size: 11px; line-height: 1.5; text-align: center; }
+/* A dialog as the other dialogs of the 1.2.0 website (queue/ui.css .q-dialog); teleported to the
+   body, so it takes the tokens with .q-tokens. */
+.paired-details-backdrop {
+  position: fixed; z-index: 12000; inset: 0; display: grid; place-items: center; overflow-y: auto;
+  padding: 24px 12px calc(24px + env(safe-area-inset-bottom)); background: var(--q-dim, rgba(0, 0, 0, .38));
+}
+.paired-details {
+  width: min(100%, 440px); padding: 20px 18px 16px; border-radius: 20px; text-align: left;
+  color: var(--q-text, #1d1d1f); background: var(--q-card, #fff); box-shadow: var(--q-shadow, 0 18px 48px rgba(0, 0, 0, .22));
+}
+.paired-details h2 { margin: 0 0 8px; font-size: 22px; font-weight: 600; line-height: 1.3; }
+.paired-details p { margin: 8px 0 0; color: var(--q-muted, #6e6e73); font-size: 14px; line-height: 1.6; }
+.paired-details ul { margin: 4px 0 0; padding-left: 20px; color: var(--q-muted, #6e6e73); font-size: 14px; line-height: 1.6; }
+.paired-details button {
+  width: 100%; min-height: 52px; margin-top: 18px; border: 0; border-radius: 12px; cursor: pointer;
+  color: #fff; background: var(--q-blue, #007aff); font: inherit; font-size: 15px; font-weight: 600;
+}
+.paired-details button:disabled { cursor: default; color: var(--q-tert, #aeaeb2); background: var(--q-dis, #e5e5ea); }
+.paired-details small { display: block; margin-top: 8px; color: var(--q-muted, #8e8e93); font-size: 12px; line-height: 1.5; text-align: center; }
 </style>

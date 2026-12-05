@@ -84,12 +84,26 @@ function openDetails(countdownSeconds) {
 </template>
 
 <style scoped>
-.paired-tick-box { display: block; min-width: 0; margin-top: 10px; text-align: left; }
+.paired-tick-box { display: block; min-width: 0; margin-top: 14px; text-align: left; }
 .paired-tick-box:first-child { margin-top: 0; }
-.paired-tick-box-row { display: flex; align-items: center; gap: 6px; }
-.paired-tick-box-row label { display: flex; min-width: 0; flex: 1; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 13px; font-weight: 580; line-height: 1.5; }
+.paired-tick-box-row { display: flex; align-items: flex-start; gap: 6px; }
+.paired-tick-box-row label {
+  display: flex; min-width: 0; flex: 1; align-items: flex-start; gap: 10px; cursor: pointer;
+  font-size: 15px; font-weight: 500; line-height: 1.45; color: var(--q-text, #1d1d1f);
+}
 .paired-tick-box-row label.is-disabled { cursor: default; opacity: .55; }
-.paired-tick-box-row input { width: 17px; height: 17px; flex: none; margin: 2px 0 0; accent-color: var(--queue-blue, #007aff); }
-.paired-tick-box-help { display: grid; width: 34px; height: 34px; flex: none; place-items: center; padding: 0; border: 0; border-radius: 50%; color: var(--queue-blue, #007aff); background: transparent; cursor: pointer; }
-.paired-tick-box small { display: block; margin-top: 4px; color: var(--queue-secondary, var(--mobile-secondary, #6e6e73)); font-size: 11px; font-weight: 400; line-height: 1.55; }
+.paired-tick-box-row input {
+  appearance: none; -webkit-appearance: none; display: block; flex: none; width: 22px; height: 22px; margin: 0;
+  border-radius: 6px; box-shadow: inset 0 0 0 2px var(--q-radio, #c7c7cc); background: transparent center / 14px no-repeat;
+  cursor: inherit;
+}
+.paired-tick-box-row input:checked {
+  box-shadow: none; background-color: var(--q-blue, #007aff);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+}
+.paired-tick-box-help {
+  display: grid; width: 34px; height: 34px; flex: none; place-items: center; margin: -6px -6px 0 0; padding: 0;
+  border: 0; border-radius: 50%; color: var(--q-blue, #007aff); background: transparent; cursor: pointer;
+}
+.paired-tick-box small { display: block; margin: 4px 0 0 32px; color: var(--q-muted, #6e6e73); font-size: 13px; font-weight: 400; line-height: 1.5; }
 </style>

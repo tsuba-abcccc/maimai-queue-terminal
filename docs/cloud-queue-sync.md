@@ -584,7 +584,7 @@ DELETE /api/queue-terminal/test-session
 - `avatar_url`、`web_account_bound`、`terminal_editing_allowed`、`visited_venues_public`、`web_profile_revision`：头像和玩家账户状态，取值由服务端决定，终端保存取回的值并在快照中回显，见“玩家账户字段”。
 - `setup_version`、`profile_revision`：`setup_version` 用于判断旧资料是否已经确认本版必填设置，当前版本为 `1`。`profile_revision` 是不小于 `1` 的整数，每次资料变更递增，用于拒绝过期修改；记录一次使用也会让它递增。
 - `created_at`、`updated_at`：终端记录的创建时间和最近修改时间，毫秒时间戳。
-- `last_joined_machine`、`last_joined_at`（下一个小版本起）：这份资料最近一次加入的机台和时间。`last_joined_machine` 是机台内部编号（32 位小写十六进制，即机台配置里的 `stable_id`），`last_joined_at` 是毫秒时间戳，两项同时出现或同时省略。用这份资料创建登记时记录，无论在终端、移动设备、网页还是管理端创建，认领临时登记和与朋友组成固定组合也算。终端“加入排队”的确认页预选这台机台。移动设备登记会话的 `profiles` 里另有 `last_joined_machine_id`：按当前机台配置换算成的机台编号（如 `B`），没有记录或那台机台已不在配置中时为 `null`；网页扫码登记据此预选机台。服务端保存时：省略这两项的上传（旧版终端）保留已保存的值，时间早于已保存值的上传不覆盖。`GET /api/queue-terminal/profiles` 返回这两项（没有记录时为 `null`），换终端后也能取回。机台只属于当前机厅；以后一个服务端承载多个机厅时要按机厅分开。
+- `last_joined_machine`、`last_joined_at`（下一个小版本起）：这份资料最近一次加入的机台和时间。`last_joined_machine` 是机台内部编号（32 位小写十六进制，即机台配置里的 `stable_id`），`last_joined_at` 是毫秒时间戳，两项同时出现或同时省略。用这份资料创建登记时记录，无论在终端、移动设备、网页还是管理端创建，认领临时登记和与朋友组成固定组合也算。终端“加入排队”的确认页预选这台机台。移动设备登记会话的 `profiles` 里另有 `last_joined_machine_id`：按当前机台配置换算成的机台编号（如 `B`），没有记录或那台机台已不在配置中时为 `null`；网页扫码登记据此预选机台。1.2.0 起同时有 `last_joined_at`（毫秒时间戳，`last_joined_machine_id` 为 `null` 时也为 `null`），网页端在“上次加入”中写出日期。服务端保存时：省略这两项的上传（旧版终端）保留已保存的值，时间早于已保存值的上传不覆盖。`GET /api/queue-terminal/profiles` 返回这两项（没有记录时为 `null`），换终端后也能取回。机台只属于当前机厅；以后一个服务端承载多个机厅时要按机厅分开。
 
 字段随协议版本加入，服务端按快照的 `schema_version` 决定读取哪些：
 

@@ -3746,7 +3746,21 @@ function afterOwnSubmit() {
   if (!detailActionSubmitting.value) return
   detailActionMode.value = null
   detailActionTargetMachineId.value = ''
-  if (pageRoute.name === 'mine' && pageRoute.segments[1]) leavePage('mine')
+  if (pageRoute.name !== 'mine' || !pageRoute.segments[1]) return
+  // 与朋友共同游玩 lies two pages above 我的排队 (更改游玩偏好 › 与朋友共同游玩).
+  const steps = pageRoute.segments[1] === 'friend' ? 2 : 1
+  if ((Number(window.history.state?.maimaiQDepth) || 0) >= steps) window.history.go(-steps)
+  else replacePage('mine')
+}
+
+const friendPairFlow = ref(null)
+
+// ← 返回 of 我的排队 and its pages: back as the browser goes; the confirmation of 与朋友共同游玩
+// first goes back to its list.
+function ownPageBack() {
+  const sub = pageRoute.segments[1] || ''
+  if (sub === 'friend' && friendPairFlow.value?.goBack()) return
+  leavePage(sub === 'friend' ? 'mine/preference' : sub ? 'mine' : '')
 }
 
 // The last confirmation of an operation, a dialog over its page as on the terminal.
@@ -3840,6 +3854,10 @@ watch(() => pageRoute.path, (path, previousPath = '') => {
       detailActionMode.value = null
       detailActionTargetMachineId.value = ''
       detailActionError.value = ''
+    }
+    // Back from 与朋友共同游玩 to 更改游玩偏好, with the choices kept.
+    if (sub === 'preference' && previousSub === 'friend' && detailActionMode.value === 'friend_pair') {
+      detailActionMode.value = 'preference'
     }
     syncOwnDetail()
     if (sub && OWN_PAGE_MODES[sub] && !OWN_PAGE_MODES[sub].includes(detailActionMode.value) && sub !== 'log') {
@@ -4213,7 +4231,7 @@ onBeforeUnmount(() => {
       <!-- ============================================================ 自己的登记 -->
       <template v-else-if="pageRoute.name === 'mine'">
         <div class="q-nav">
-          <button class="q-back" type="button" @click="leavePage(pageRoute.segments[1] ? 'mine' : '')">
+          <button class="q-back" type="button" @click="ownPageBack">
             <ArrowLeft :size="18" aria-hidden="true" />返回
           </button>
         </div>
@@ -4406,7 +4424,7 @@ onBeforeUnmount(() => {
 
         <!-- 与朋友共同游玩 -->
         <div v-else-if="pageRoute.segments[1] === 'friend' && ownAccountRegistration" class="q-page">
-          <FriendPairFlow :rows="friendPairCandidateRows(ownAccountRegistration, queuePageRegistrations)"
+          <FriendPairFlow ref="friendPairFlow" :rows="friendPairCandidateRows(ownAccountRegistration, queuePageRegistrations)"
             :disabled="detailActionSubmitting"
             :passing-offered="detailNewPairPassingOffered(ownAccountRegistration)"
             :passing-explanation-shown="playerAccount?.profile?.passing_introduced === true"
@@ -4473,7 +4491,7 @@ onBeforeUnmount(() => {
               <div class="q-li" style="padding: 0 0 8px; min-height: 0">
                 <span class="q-avatar" :style="{ width: '44px', height: '44px', fontSize: '18px' }">{{ Array.from(onlineJoinProfile.nickname)[0] }}</span>
                 <span class="q-li-main">
-                  <b>{{ onlineJoinProfile.nickname }}<span v-if="playerGenderText(onlineJoinProfile.gender)" :style="{ color: onlineJoinProfile.gender === 'MALE' ? 'var(--q-male)' : 'var(--q-female)', fontSize: '14px' }">{{ playerGenderText(onlineJoinProfile.gender) }}</span></b>
+                  <b>{{ onlineJoinProfile.nickname }}<span v-if="['MALE', 'FEMALE'].includes(onlineJoinProfile.gender)" class="q-gender" :style="{ color: onlineJoinProfile.gender === 'MALE' ? 'var(--q-male)' : 'var(--q-female)', fontSize: '14px' }">{{ playerGenderText(onlineJoinProfile.gender) }}</span></b>
                   <span v-if="onlineJoinProfile.publicPlayerId">玩家编号 {{ onlineJoinProfile.publicPlayerId }}</span>
                 </span>
               </div>
@@ -4491,12 +4509,12 @@ onBeforeUnmount(() => {
             <div class="q-list">
               <button v-for="machine in onlineJoinMachineOptions" :key="machine.stableId || machine.id" class="q-li"
                 :class="{ 'is-on': onlineJoinMachineId === machine.id, 'is-off': !machine.available }" type="button"
-                :disabled="onlineJoinLoading" @click="machine.available ? chooseOnlineJoinMachine(machine) : (onlineJoinError = machine.row.description)">
+                :disabled="onlineJoinLoading" @click="machine.available ? chooseOnlineJoinMachine(machine) : (onlineJoinError = onlineJoinMachineRow(machine).description)">
                 <span v-if="machine.available" class="q-radio" :class="{ 'is-on': onlineJoinMachineId === machine.id }"></span>
-                <span class="q-li-main"><b>{{ machine.name }}</b><span>{{ machine.row.description }}</span></span>
-                <span v-if="machine.available && machine.row.wait" class="q-li-right">
+                <span class="q-li-main"><b>{{ machine.name }}</b><span>{{ onlineJoinMachineRow(machine).description }}</span></span>
+                <span v-if="machine.available && onlineJoinMachineRow(machine).wait" class="q-li-right">
                   <span>{{ NEW_REGISTRATION_WAIT_LABEL }}</span>
-                  <b :class="{ 'is-soon': machine.row.wait === '很快可以游玩' }">{{ machine.row.wait }}</b>
+                  <b :class="{ 'is-soon': onlineJoinMachineRow(machine).wait === '很快可以游玩' }">{{ onlineJoinMachineRow(machine).wait }}</b>
                 </span>
                 <span v-else-if="!machine.available" class="q-li-right"><b>不能选择</b></span>
               </button>
@@ -4522,7 +4540,7 @@ onBeforeUnmount(() => {
                 <p>本次将使用“{{ profilePreferenceText(onlineJoinProfile.defaultPreference) }}”。</p>
                 <p>这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。</p>
               </div>
-              <SoloPassTickBox v-if="onlineJoinSoloByDefault && onlineJoinPassingAvailable" v-model="onlineJoinPassing"
+              <SoloPassTickBox v-if="onlineJoinSoloByDefault && onlineJoinPassingAvailable" v-model="onlineJoinPassing" class="is-plain"
                 :disabled="onlineJoinLoading"
                 :explanation-shown="onlineJoinProfile?.passingExplanationShown === true"
                 :explanation-key="onlineJoinProfile?.profileId || ''" />
@@ -4551,7 +4569,7 @@ onBeforeUnmount(() => {
           <template v-else-if="onlineJoinStep === 'EXISTING'">
             <div class="q-status t-blue">
               <b class="q-status-title">这名玩家已经有一份有效登记，不能重复加入。</b>
-              <span>当前在{{ existingOnlineRegistrationText() }}。<template v-if="onlineJoinExistingRegistration.online_registration_pending_check_in">{{ onlineCheckInExistingText(onlineCheckIn) }}<strong>{{ onlineCheckInTurnNotice(onlineCheckIn, onlineJoinExistingRegistration.temporary_away_skipped_turns || 0) }}</strong></template></span>
+              <span>“{{ onlineJoinProfile?.nickname || onlineJoinExistingRegistration.display_id }}”当前在 {{ machineNameById(onlineJoinExistingRegistration.machine_id ?? onlineJoinExistingRegistration.machineId) }} 的{{ existingOnlineRegistrationText() }}。<template v-if="onlineJoinExistingRegistration.online_registration_pending_check_in">{{ onlineCheckInExistingText(onlineCheckIn) }}<strong>{{ onlineCheckInTurnNotice(onlineCheckIn, onlineJoinExistingRegistration.temporary_away_skipped_turns || 0) }}</strong></template></span>
             </div>
             <div class="q-button-stack">
               <button class="q-primary" type="button" @click="openExistingOnlineRegistration(onlineJoinExistingRegistration)">
