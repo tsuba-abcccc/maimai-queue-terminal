@@ -21,5 +21,11 @@ data class MenuAction(
      */
     val explained: Boolean = false,
     /** The operation's icon, for the few key operations that have one (OperationIcons.kt). */
-    val icon: OperationIcon? = null
+    val icon: OperationIcon? = null,
+    /**
+     * A grey line under the name of a round button: what the operation changes as it stands now,
+     * such as the current preference under 更改游玩偏好 (maintainer, 2026-12-05). Round buttons
+     * without names (the player app's card) leave it out.
+     */
+    val subtitle: String = ""
 )

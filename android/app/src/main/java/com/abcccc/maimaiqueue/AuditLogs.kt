@@ -410,6 +410,7 @@ fun createQueueAuditLog(
         if (old.requiresOnSiteCheckIn != new.requiresOnSiteCheckIn) {
             affectedRegistrationKeys += key
             changeKinds += "check_in"
+            if (!new.requiresOnSiteCheckIn) changeKinds += "check_in_completed"
             details += if (new.requiresOnSiteCheckIn) {
                 "“${new.displayId}”已标记为线上登记，需在现场签到"
             } else {
@@ -444,6 +445,9 @@ fun createQueueAuditLog(
 
     val publicEventType = publicEventTypeOverride ?: when {
         temporaryAwayExpired.isNotEmpty() -> PublicQueueEventType.TEMPORARY_AWAY_EXPIRED
+        // A check-in and nothing else, as 管理端's 立即签到 or a scan sends it: the same entry as
+        // 已到场 on the terminal (handoff 8.70, point 4).
+        changeKinds == setOf("check_in", "check_in_completed") -> PublicQueueEventType.ONLINE_CHECK_IN_COMPLETED
         "no_show" in changeKinds -> PublicQueueEventType.REGISTRATION_UPDATED
         "absence" in changeKinds -> PublicQueueEventType.ABSENCE_CHANGED
         "added" in changeKinds && "removed" !in changeKinds -> PublicQueueEventType.REGISTRATION_ADDED

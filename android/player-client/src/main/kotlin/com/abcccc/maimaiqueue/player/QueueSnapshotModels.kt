@@ -85,6 +85,8 @@ data class QueueMachine(
     val waitingPositions: List<QueuePosition>,
     val registrationCount: Int,
     val pairedMachineId: String?,
+    /** 新登记预计等待 as the terminal sends it (new_registration_estimated_wait_minutes); null without. */
+    val newRegistrationWaitMinutes: Long? = null,
     /** The machine's own grouping, kept where [waitingPositions] includes the other machine's previews. */
     val ownWaitingPositions: List<QueuePosition>? = null,
     /** paired_waiting_positions as sent; only read while the snapshot is read. */

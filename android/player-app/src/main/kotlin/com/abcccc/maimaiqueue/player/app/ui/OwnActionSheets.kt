@@ -419,7 +419,10 @@ fun ownMenuActions(actions: OwnActions, view: QueueView): List<MenuAction> {
             onClick = { if (why.isEmpty()) actions.open(mode, view) },
             destructive = mode == QueueActionMode.LEAVE,
             enabled = why.isEmpty(),
-            icon = icon
+            icon = icon,
+            // The current preference under 更改游玩偏好, as on the terminal and the website
+            // (maintainer, 2026-12-05); the card's round buttons without names have none.
+            subtitle = if (mode == QueueActionMode.PREFERENCE) QueueSnapshot.preferenceLabel(location.registration) else ""
         )
     }
 }

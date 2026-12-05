@@ -842,7 +842,14 @@ internal fun decideRemoteQueueOperation(
         command.operation != RemoteQueueOperation.LEAVE_QUEUE &&
         command.operation != RemoteQueueOperation.TRANSFER_MACHINE
     ) {
-        return reject("${state.machineLabel(actualMachineId)} 已停止使用，恢复正常使用前只能退出排队或转至其他机台。")
+        // An online registration that has not checked in cannot move (handoff 8.70, point 5).
+        return reject(
+            if (registration.requiresOnSiteCheckIn) {
+                "${state.machineLabel(actualMachineId)} 已停止使用，恢复正常使用前只能退出排队。"
+            } else {
+                "${state.machineLabel(actualMachineId)} 已停止使用，恢复正常使用前只能退出排队或转至其他机台。"
+            }
+        )
     }
     if (
         registration.requiresOnSiteCheckIn &&
@@ -1016,7 +1023,12 @@ internal fun decideRemoteQueueOperation(
                 pairedMachineOrders = execution.state.pairedMachineOrders,
                 pairedArrangements = execution.state.pairedArrangements
             ),
-            detail = "管理端已为这份线上登记完成签到。",
+            // The player's own scan of the on-site code, or 管理端's 立即签到 (handoff 8.70, point 4).
+            detail = if (command.onSite) {
+                "“${registration.displayId}”已在现场完成签到。"
+            } else {
+                "管理端已为这份线上登记完成签到。"
+            },
             changedMachineIds = setOf(actualMachineId),
             action = queueAction
         )

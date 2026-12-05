@@ -19465,7 +19465,12 @@ private fun RegistrationActions(
 ) {
     val context = LocalContext.current
     // On a stopped machine a registration can still leave the queue or move to another machine.
-    val stoppedActionReason = "当前机台已停止使用，恢复正常使用前只能退出排队或转至其他机台。"
+    // An online registration that has not checked in cannot move (handoff 8.70, point 5).
+    val stoppedActionReason = if (registration.requiresOnSiteCheckIn) {
+        "当前机台已停止使用，恢复正常使用前只能退出排队。"
+    } else {
+        "当前机台已停止使用，恢复正常使用前只能退出排队或转至其他机台。"
+    }
     ModalSurface(onDismiss, width = if (mode == RegistrationActionMode.PREFERENCE) 680.dp else 560.dp) {
         when (mode) {
             RegistrationActionMode.PREFERENCE -> {
@@ -19991,7 +19996,9 @@ private fun RegistrationActions(
                         if (machineOperational) "" else stoppedActionReason,
                         onChangePreference,
                         enabled = machineOperational,
-                        icon = OperationIcon.CHANGE_PREFERENCE
+                        icon = OperationIcon.CHANGE_PREFERENCE,
+                        // What the button changes, as it stands (maintainer, 2026-12-05).
+                        subtitle = playPreferenceLabel(registration)
                     ).takeIf { allowsSharedPlay || pairedQueueOption != null },
                     MenuAction(
                         transferMachineName?.let { "转至 $it" } ?: "转至其他机台",

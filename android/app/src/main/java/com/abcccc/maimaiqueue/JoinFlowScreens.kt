@@ -369,7 +369,8 @@ private fun JoinScanPanel(
         listOf(
             "扫码后，在移动设备上选择机台和玩家资料，无需在终端上输入。",
             "加入以后，可以在移动设备上查看队列；登录玩家账户后，还可以更改游玩偏好、延后游玩或退出排队。",
-            "已有线上登记的玩家扫码后直接完成签到。"
+            // Only a signed-in player checks in at once; anybody else signs in first (handoff 8.70).
+            "已有线上登记的玩家，扫码并登录玩家账户后即可完成签到。"
         )
     }
     Column(

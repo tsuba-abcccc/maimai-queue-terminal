@@ -429,6 +429,7 @@ class QueuePageParityTest {
         "waitingPositions" to JSONArray(m.waitingPositions.map(::positionJson)),
         "registrationCount" to m.registrationCount,
         "pairedMachineId" to m.pairedMachineId,
+        "newRegistrationWaitMinutes" to m.newRegistrationWaitMinutes,
         "ownWaitingPositions" to m.ownWaitingPositions?.let { JSONArray(it.map(::positionJson)) }
     )
 

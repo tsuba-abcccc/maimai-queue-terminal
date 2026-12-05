@@ -222,6 +222,9 @@ object QueueSnapshot {
             waitingPositions = waitingPositions,
             registrationCount = playing.size + waitingPositions.sumOf { it.registrations.size },
             pairedMachineId = normalizePairedMachineId(machine.either("paired_machine_id", "pairedMachineId")),
+            newRegistrationWaitMinutes = toNonNegativeInteger(
+                machine.either("new_registration_estimated_wait_minutes", "newRegistrationEstimatedWaitMinutes")
+            ),
             pairedWaitingSource = machine.either("paired_waiting_positions", "pairedWaitingPositions")
         )
     }

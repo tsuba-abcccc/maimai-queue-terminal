@@ -341,6 +341,18 @@ fun OperationCircleButton(action: MenuAction, modifier: Modifier = Modifier) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = 116.dp)
         )
+        if (action.subtitle.isNotBlank()) {
+            Text(
+                action.subtitle,
+                color = if (enabled) SecondaryText else TertiaryText,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 116.dp)
+            )
+        }
     }
 }
 
