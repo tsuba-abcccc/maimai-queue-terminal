@@ -37,7 +37,7 @@ import QueueVenuePage from './QueueVenuePage.vue'
 import QueueInstallPage from './QueueInstallPage.vue'
 import QueueScanPage from './QueueScanPage.vue'
 import { leavePage, openPage, pageRoute, replacePage, returnToHome } from './pageRoute.js'
-import { applySiteUpdate, installOffered, siteUpdateWaiting } from './pwa.js'
+import { applySiteUpdate, installOffered, isStandalone, siteUpdateWaiting } from './pwa.js'
 import PushSwitch from './PushSwitch.vue'
 import './ui.css'
 import {
@@ -443,6 +443,27 @@ function retrySafeRefresh() {
   // A retry only reads authoritative state; it never repeats a queued command.
   loadQueue()
   if (playerAccount.value) refreshLoggedInPlayerQueue()
+}
+
+// Back in front: a phone pauses the timers of a page it puts away (the home-screen app above
+// all), so the queue is read at once rather than up to 10 seconds later, the 10 seconds count
+// from now, and the shown times move on. A page restored from the browser's back-forward cache
+// (pageshow, persisted) counts as coming back too.
+function refreshOnReturn(event) {
+  if (event?.type === 'pageshow' && !event.persisted) return
+  if (document.visibilityState !== 'visible') return
+  currentTime.value = Date.now()
+  loadQueue(true)
+  if (refreshTimer) window.clearInterval(refreshTimer)
+  refreshTimer = window.setInterval(() => loadQueue(true), REFRESH_INTERVAL)
+}
+
+// 刷新 in 更多, only when opened from the home screen: there the browser has no reload of its own.
+// It reloads the whole site, as the browser's own reload does.
+const openedFromHomeScreen = isStandalone()
+function reloadSite() {
+  moreMenuOpen.value = false
+  window.location.reload()
 }
 
 const totalRegistrationCount = computed(() => queueTotalRegistrationCount(machines.value))
@@ -4144,6 +4165,8 @@ onMounted(async () => {
   syncOwnDetail()
   refreshTimer = window.setInterval(() => loadQueue(true), REFRESH_INTERVAL)
   clockTimer = window.setInterval(() => { currentTime.value = Date.now() }, 30000)
+  document.addEventListener('visibilitychange', refreshOnReturn)
+  window.addEventListener('pageshow', refreshOnReturn)
   window.addEventListener('keydown', handleKeydown)
   await nextTick()
 })
@@ -4151,6 +4174,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (refreshTimer) window.clearInterval(refreshTimer)
   if (clockTimer) window.clearInterval(clockTimer)
+  document.removeEventListener('visibilitychange', refreshOnReturn)
+  window.removeEventListener('pageshow', refreshOnReturn)
   if (onlineCommandTimer) window.clearTimeout(onlineCommandTimer)
   clearOperationFeedback()
   window.removeEventListener('keydown', handleKeydown)
@@ -4292,6 +4317,7 @@ onBeforeUnmount(() => {
             <button v-if="installOffered" type="button" role="menuitem" @click="moreMenuOpen = false; openPage('install')">
               添加到主屏幕<small>从主屏幕打开，断网时也能打开页面。</small>
             </button>
+            <button v-if="openedFromHomeScreen" type="button" role="menuitem" @click="reloadSite">刷新</button>
           </div>
         </template>
       </template>
