@@ -348,7 +348,9 @@ fun OperationCircleButton(action: MenuAction, modifier: Modifier = Modifier) {
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                // A phone's button is about 74 wide: 与朋友共同游玩 takes a second line rather
+                // than an ellipsis, also with a larger system font.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 116.dp)
             )
