@@ -1559,6 +1559,8 @@ class QueueStatusApiTest(unittest.TestCase):
         self.assertEqual("CHECK_IN", payload["operation"])
         self.assertEqual("a" * 24, payload["registration_id"])
         self.assertTrue(payload["on_site"])
+        # Terminals take a website command on a registration only with this mark.
+        self.assertIs(True, payload["profile_identity_verified"])
         self.assertEqual("MOBILE", payload["operation_client"])
         # Its result is the player's alone.
         command_id = answer.get_json()["command"]["command_id"]

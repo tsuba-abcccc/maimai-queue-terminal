@@ -12938,6 +12938,10 @@ def create_on_site_check_in_command(
         "operation_source": "WEBSITE_REMOTE",
         # Proven on site by the terminal's code; 1.1.0 terminals check in such a command.
         "on_site": True,
+        # The signed-in session owns this profile. Terminals ignore a website command on a
+        # registration without this mark (isValidQueueOperationCommand), as the account's other
+        # commands carry it; without it no scan check-in was ever carried out (2026-12-05).
+        "profile_identity_verified": True,
         "registration_id": registration_id,
         "machine_id": machine_id,
         "machine_stable_id": machine.get("stable_id") or default_machine_stable_id(machine_id),

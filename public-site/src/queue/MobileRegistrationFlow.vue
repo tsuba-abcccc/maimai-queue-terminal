@@ -69,6 +69,8 @@ const ON_SITE_API_URL = QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queu
 const COMMAND_API_BASE = import.meta.env.VITE_QUEUE_ONLINE_COMMAND_API_BASE ||
   QUEUE_API_URL.replace(/queue-status\/?(?:\?.*)?$/, 'queue-online/commands')
 const PROFILE_COOKIE = 'maimai_q_mobile_profile'
+// The refusals of a new registration from the on-site code (mobile_join_refusal).
+const JOIN_REFUSAL_CODES = new Set(['REGISTRATION_CLOSED', 'ONLINE_REGISTRATION_DISABLED', 'MACHINE_STOPPED', 'MACHINE_FULL', 'SYNC_DISABLED'])
 const RESULT_POLL_INTERVAL = 1500
 const DEFAULT_NOTIFICATIONS = Object.freeze(notificationSettings(null))
 const PROFILE_FORM_ERROR_CODES = new Set([
@@ -993,12 +995,13 @@ async function openOnSiteCode() {
       step.value = 'CHECK_IN_ONLY'
       return
     }
-    // A signed-in player already in the queue is told where, as when a registration could be
-    // made; otherwise the reason alone, without 登录并签到.
+    // A signed-in player whose registration has already checked in, refused a new registration,
+    // is told where it is; any other refusal (a check-in still waiting for the terminal, a stale
+    // code) keeps the server's reason, which 已在排队 would hide (2026-12-05).
     const account = await readLoggedInProfile()
     signedIn.value = Boolean(account)
-    const queued = account ? await readLoggedInRegistration() : null
-    if (queued) {
+    const queued = account && JOIN_REFUSAL_CODES.has(error?.code) ? await readLoggedInRegistration() : null
+    if (queued && !queued.online_registration_pending_check_in) {
       alreadyQueuedRegistration.value = queued
       step.value = 'ALREADY_QUEUED'
       return

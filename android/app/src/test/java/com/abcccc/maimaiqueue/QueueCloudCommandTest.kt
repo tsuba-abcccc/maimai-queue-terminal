@@ -208,6 +208,46 @@ class QueueCloudCommandTest {
         assertEquals(AuditLogSource.WEBSITE_REMOTE, (parsed[1] as RemoteQueueOperationCommand).auditLogSource)
     }
 
+    // The scan check-in exactly as the server makes it (create_on_site_check_in_command). It
+    // carried no profile_identity_verified until 2026-12-05, so every terminal skipped it and no
+    // scan check-in was carried out; this keeps the two sides together.
+    @Test
+    fun theServersScanCheckInIsAcceptedAndAllowedToCheckIn() {
+        fun command(verified: Boolean) = """
+            {
+              "command_id": "00000000-0000-0000-0000-000000000430",
+              "type": "QUEUE_OPERATION",
+              "created_at": 2000,
+              "payload": {
+                "queue_id": "00000000-0000-0000-0000-000000000001",
+                "machine_configuration_revision": 3,
+                "profile_id": "00000000-0000-0000-0000-000000000901",
+                "actor_qq": "12345678",
+                "operation": "CHECK_IN",
+                "operation_source": "WEBSITE_REMOTE",
+                "on_site": true,
+                ${if (verified) "\"profile_identity_verified\": true," else ""}
+                "registration_id": "000000000000000000000001",
+                "machine_id": "A",
+                "machine_stable_id": "10000000000000000000000000000001",
+                "expected_position": "WAITING",
+                "expected_fixed_pair_id": null,
+                "expected_absence_status": "NONE",
+                "expected_temporary_away_skipped_turns": 0,
+                "expected_pending_check_in": true
+              }
+            }
+        """.trimIndent()
+
+        val parsed = parseRemoteTerminalCommands("""{"commands": [${command(verified = true)}]}""")
+        val checkIn = parsed.single() as RemoteQueueOperationCommand
+        assertEquals(RemoteQueueOperation.CHECK_IN, checkIn.operation)
+        assertTrue(checkIn.onSite)
+        assertTrue(checkIn.checkInAllowed)
+        // Without the mark the command is not a valid website command.
+        assertTrue(parseRemoteTerminalCommands("""{"commands": [${command(verified = false)}]}""").isEmpty())
+    }
+
     @Test
     fun terminalCommandResponseSkipsMalformedOrUnknownCommands() {
         val parsed = parseRemoteTerminalCommands(

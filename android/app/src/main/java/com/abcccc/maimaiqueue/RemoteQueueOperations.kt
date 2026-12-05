@@ -1024,8 +1024,9 @@ internal fun decideRemoteQueueOperation(
                 pairedArrangements = execution.state.pairedArrangements
             ),
             // The player's own scan of the on-site code, or 管理端's 立即签到 (handoff 8.70, point 4).
+            // The home page puts the nickname before it (“X”：……), so it is not repeated here.
             detail = if (command.onSite) {
-                "“${registration.displayId}”已在现场完成签到。"
+                "这份线上登记已在现场完成签到。"
             } else {
                 "管理端已为这份线上登记完成签到。"
             },
