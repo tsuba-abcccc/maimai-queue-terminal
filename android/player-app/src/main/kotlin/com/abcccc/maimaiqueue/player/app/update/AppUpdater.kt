@@ -48,6 +48,13 @@ object AppUpdater {
     /** When the last check without words started (see [checkQuietly]). */
     private var quietCheckedAt = 0L
 
+    /**
+     * The build whose 下载更新 was tapped in 发现新版本 (P9) since the app was started: not offered
+     * again until the app is started anew (MobileUpdatePrompt.shouldOpen).
+     */
+    var offeredVersionCode by mutableStateOf<Long?>(null)
+        private set
+
     /** Starts afresh for another venue; keeps everything while it stays the same. */
     fun bind(venueOrigin: String) {
         if (origin == venueOrigin || busy) return
@@ -60,14 +67,17 @@ object AppUpdater {
     }
 
     /**
-     * On opening the app (design 4.8): a check without words, at most every few hours (internal
-     * rule), so that 应用详情 on P1 shows the blue dot; no window, and nothing when it fails. A
-     * newer package shows on P8 as if 检查更新 had found it.
+     * On opening the app and on coming back to the front (design 4.8): a check without words, at
+     * most once an hour (MobileUpdates.quietCheckDue), so that 应用详情 on P1 shows the blue dot and
+     * 发现新版本 (P9) opens; nothing is said when it fails. A newer package shows on P8 as if
+     * 检查更新 had found it, and a build newer than the one found earlier replaces it, until a
+     * download has started.
      */
     fun checkQuietly(api: PlayerApi) {
-        if (origin == null || busy || update != null) return
+        val checkedOrigin = origin ?: return
+        if (busy || apk != null) return
         val now = System.currentTimeMillis()
-        if (quietCheckedAt != 0L && now - quietCheckedAt < QUIET_CHECK_INTERVAL_MS) return
+        if (!MobileUpdates.quietCheckDue(quietCheckedAt, now)) return
         quietCheckedAt = now
         scope.launch {
             val found = try {
@@ -77,11 +87,24 @@ object AppUpdater {
             } catch (_: Exception) {
                 null
             }
-            if (found != null && update == null && !busy) {
+            val known = update
+            if (found != null && origin == checkedOrigin && !busy && apk == null &&
+                (known == null || found.versionCode > known.versionCode)
+            ) {
                 update = found
                 status = "发现新版本 ${found.versionName}。"
             }
         }
+    }
+
+    /**
+     * 下载更新 in 发现新版本 (P9): the download starts at once, as the same button on P8 starts it,
+     * and the sheet is not offered again until the app is started anew.
+     */
+    fun downloadOffered(context: Context, api: PlayerApi) {
+        val offered = update ?: return
+        offeredVersionCode = offered.versionCode
+        if (apk == null) act(context, api)
     }
 
     val action: String
@@ -200,5 +223,4 @@ object AppUpdater {
     }
 
     private const val MAX_PACKAGE_BYTES = 256L * 1024 * 1024
-    private const val QUIET_CHECK_INTERVAL_MS = 6 * 60 * 60_000L
 }

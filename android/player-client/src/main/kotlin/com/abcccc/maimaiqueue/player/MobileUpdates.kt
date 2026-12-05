@@ -76,6 +76,16 @@ object MobileUpdates {
         else -> "暂时无法连接服务器，请稍后重试。"
     }
 
+    /**
+     * The check without words when the app is opened or comes back to the front (design 4.8):
+     * always on the first time since the app was started ([lastCheckedAt] 0), then once an hour
+     * at most (internal rule, 6 hours until the prompt of 2026-12-05). A clock set back counts as due.
+     */
+    const val QUIET_CHECK_INTERVAL_MS = 60 * 60_000L
+
+    fun quietCheckDue(lastCheckedAt: Long, now: Long): Boolean =
+        lastCheckedAt == 0L || now < lastCheckedAt || now - lastCheckedAt >= QUIET_CHECK_INTERVAL_MS
+
     /** The whole percent of [total] bytes out of [length]: at most 99 until the last byte. */
     fun downloadPercent(total: Long, length: Long): Int = when {
         length <= 0L -> 0

@@ -81,6 +81,14 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(JOIN_REMINDER_ASKED, false)
         set(value) = prefs.edit().putBoolean(JOIN_REMINDER_ASKED, value).apply()
 
+    /**
+     * The highest build closed with 暂不更新 in 发现新版本 (P9, design 4.8), or 0: that build and
+     * older ones are not offered again; the blue dot on 应用详情 stays.
+     */
+    var declinedUpdateVersionCode: Long
+        get() = prefs.getLong(UPDATE_DECLINED, 0L)
+        set(value) = prefs.edit().putLong(UPDATE_DECLINED, value).apply()
+
     @Synchronized
     fun reminderMemory(origin: String): ReminderMemory =
         ReminderMemory.fromJson(prefs.getString(memoryKey(origin), null)?.let { runCatching { JSONObject(it) }.getOrNull() })
@@ -108,5 +116,6 @@ class AppPreferences(context: Context) {
         const val REMINDERS = "reminders_enabled"
         const val BACKGROUND_EXPLAINED = "background_explained"
         const val JOIN_REMINDER_ASKED = "join_reminder_asked"
+        const val UPDATE_DECLINED = "update_declined_version_code"
     }
 }

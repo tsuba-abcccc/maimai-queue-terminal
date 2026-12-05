@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +55,8 @@ import com.abcccc.maimaiqueue.player.app.ui.ProfilePageCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.ProfilePageScreen
 import com.abcccc.maimaiqueue.player.app.ui.ProfileRow
 import com.abcccc.maimaiqueue.player.app.update.AppUpdater
+import com.abcccc.maimaiqueue.player.app.ui.UpdatePromptSheet
+import com.abcccc.maimaiqueue.player.MobileUpdatePrompt
 import com.abcccc.maimaiqueue.player.app.ui.CreationCallbacks
 import com.abcccc.maimaiqueue.player.app.ui.CreationScreen
 import com.abcccc.maimaiqueue.player.app.ui.OnlineJoinCallbacks
@@ -477,7 +480,7 @@ private fun MainTabs(state: AppState) {
     LaunchedEffect(repository, lifecycle) {
         repository ?: return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            // A newer app shows as a blue dot on 应用详情 (design 4.8), without a window.
+            // A newer app shows as a blue dot on 应用详情 and opens 发现新版本 (design 4.8).
             state.venue?.origin?.let(AppUpdater::bind)
             state.api()?.let(AppUpdater::checkQuietly)
             launch {
@@ -507,14 +510,28 @@ private fun MainTabs(state: AppState) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { resumed = System.nanoTime() }
     }
     val notificationsAllowed = remember(resumed) { ReminderService.canNotify(context) }
+    // 发现新版本 (P9, design 4.8): over the main tabs only, once another sheet or the system's
+    // question has closed; a build closed with 暂不更新 is not offered again.
+    val foundUpdate = AppUpdater.update
+    val updatePromptOpen = state.tab != AppTab.SCAN && MobileUpdatePrompt.shouldOpen(
+        update = foundUpdate,
+        downloadStarted = AppUpdater.busy || AppUpdater.apk != null,
+        declinedVersionCode = state.declinedUpdateVersionCode,
+        offeredVersionCode = AppUpdater.offeredVersionCode,
+        otherWindowOpen = state.signOutVisible || state.backgroundExplanationVisible || state.askingToNotify ||
+            joinChooserVisible || detailSheet != null || state.ownActions.sheet != null ||
+            state.ownActions.explanation != null
+    )
+    val updatePromptShown by rememberUpdatedState(updatePromptOpen)
     // A registration made at the terminal: J3 has not asked whether the app may post notifications.
+    // Not over 发现新版本: the question comes at the next return to the app.
     val askToNotify = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
         state::askToNotifyAnswered
     )
     LaunchedEffect(registrationIds.isNotEmpty(), lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            state.askToNotify(ReminderService.canNotify(context), canAsk = android.os.Build.VERSION.SDK_INT >= 33) {
+            if (!updatePromptShown) state.askToNotify(ReminderService.canNotify(context), canAsk = android.os.Build.VERSION.SDK_INT >= 33) {
                 askToNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
         }
@@ -560,6 +577,14 @@ private fun MainTabs(state: AppState) {
                 }
             },
             onClose = { state.backgroundExplanationVisible = false }
+        )
+    }
+    if (updatePromptOpen && foundUpdate != null) {
+        UpdatePromptSheet(
+            foundUpdate,
+            MobileUpdatePrompt.registrationText(registrationIds.isNotEmpty(), state.remindersShown(notificationsAllowed)),
+            onDownload = { state.downloadUpdate(context) },
+            onLater = { state.declineUpdate(foundUpdate) }
         )
     }
     if (state.tab == AppTab.SCAN) {

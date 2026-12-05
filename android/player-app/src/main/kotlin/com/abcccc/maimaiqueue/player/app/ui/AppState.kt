@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abcccc.maimaiqueue.player.OnlineCheckInCopy
@@ -12,6 +13,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import com.abcccc.maimaiqueue.player.ConnectionLostException
+import com.abcccc.maimaiqueue.player.MobileUpdate
+import com.abcccc.maimaiqueue.player.MobileUpdatePrompt
 import com.abcccc.maimaiqueue.player.OnlineJoinAudience
 import com.abcccc.maimaiqueue.player.OnlineJoinContext
 import com.abcccc.maimaiqueue.player.OnlineJoinStep
@@ -31,6 +34,7 @@ import com.abcccc.maimaiqueue.player.app.data.VenueAddresses
 import com.abcccc.maimaiqueue.player.app.data.VenueRepository
 import com.abcccc.maimaiqueue.player.app.reminders.ReminderPermission
 import com.abcccc.maimaiqueue.player.app.storage.SavedVenue
+import com.abcccc.maimaiqueue.player.app.update.AppUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -239,16 +243,41 @@ class AppState(private val context: Context) {
     /** The result banner of P1 (design 1.5), after a page saved. */
     var profileBanner by mutableStateOf<ResultBanner?>(null)
 
-    fun openProfilePage(page: ProfilePage) {
+    /** The tab a page goes back to: 玩家资料, whose rows open them, unless opened from elsewhere. */
+    private var profileReturnTab = AppTab.PROFILE
+
+    fun openProfilePage(page: ProfilePage, returnTab: AppTab = AppTab.PROFILE) {
         notificationsError = ""
         profilePage = ProfileEditState(page, repository?.state?.value?.account?.profile)
+        profileReturnTab = returnTab
         screen = Screen.Profile
     }
 
     fun leaveProfilePage() {
         profilePage = null
         screen = Screen.Main
-        tab = AppTab.PROFILE
+        tab = profileReturnTab
+        profileReturnTab = AppTab.PROFILE
+    }
+
+    // 发现新版本 (P9, design 4.8)
+
+    /** The highest build closed with 暂不更新, kept on the phone (MobileUpdatePrompt.shouldOpen). */
+    var declinedUpdateVersionCode by mutableLongStateOf(graph.preferences.declinedUpdateVersionCode)
+        private set
+
+    /** 暂不更新, or the sheet closed by dragging it down or going back: this build is not offered again. */
+    fun declineUpdate(update: MobileUpdate) {
+        val declined = MobileUpdatePrompt.declined(graph.preferences.declinedUpdateVersionCode, update)
+        graph.preferences.declinedUpdateVersionCode = declined
+        declinedUpdateVersionCode = declined
+    }
+
+    /** 下载更新: the download starts and 应用详情 shows it; going back returns to the tab the sheet was over. */
+    fun downloadUpdate(context: Context) {
+        val api = api() ?: return
+        AppUpdater.downloadOffered(context, api)
+        openProfilePage(ProfilePage.APP_DETAILS, returnTab = tab)
     }
 
     /** 保存玩家资料 (P2, P3, 默认游玩偏好) and 修改密码 (P6), with the website's checks. */
@@ -1212,8 +1241,9 @@ class AppState(private val context: Context) {
         }
     }
 
-    /** The system's question of [ReminderPermission.shouldAsk] is on screen. */
-    private var askingToNotify = false
+    /** The system's question of [ReminderPermission.shouldAsk] is on screen (发现新版本 waits for it). */
+    var askingToNotify by mutableStateOf(false)
+        private set
 
     /**
      * Asks whether the app may post notifications, once, when it sees a registration that was not
