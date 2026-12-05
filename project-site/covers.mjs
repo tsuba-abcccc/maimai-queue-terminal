@@ -47,6 +47,14 @@ export const covers = {
   'web-account': card(48, 26, 235, 138, { fill: '#F0F5FE', line: '#A8C8F5' }) + T(66, 49, '我的排队', 11, { w: 600, c: C.sec }) + T(66, 72, 'Mika', 17, { w: 600 }) + pill(212, 72, '已登录', C.blue, '#E3EDFC') + L(48, 92, 283, 92, '#CFE0F8') + ops(90, 128, 50),
   'player-number': card(62, 40, 207, 110) + disc(104, 95, 24, 'M', AV[0]) + T(142, 76, 'Mika', 15, { w: 600 }) + T(142, 98, '玩家编号', 11, { c: C.sec }) + T(142, 121, '123456', 19, { w: 600, c: C.blue }),
   local: R(60, 30, 211, 130, 14, C.text) + R(67, 37, 197, 116, 8, C.page) + T(80, 56, '排队登记', 13, { w: 600 }) + R(207, 46, 46, 20, 7, C.blue) + mid(230, 56, '加入', 10.5, { w: 600, c: '#fff' }) + R(80, 76, 84, 64, 10, C.soft) + T(89, 90, '游玩位置 A', 10, { w: 600, c: C.blue }) + R(86, 102, 72, 32, 8, '#fff') + T(94, 118, '小雨', 12, { w: 500 }) + R(170, 76, 84, 64, 10, C.card) + T(179, 90, '位置 A1', 10, { w: 600, c: C.sec }) + R(176, 102, 72, 32, 8, C.pos) + T(184, 118, 'Rin', 12, { w: 500 }),
+  // 1.2.0: the website's 我的排队 card, and the buttons that name what they change.
+  'website-redraw': R(24.5, 26.5, 282, 70, 14, C.soft, '#B9D7FF') + T(40, 45, '我的排队', 10.5, { w: 500, c: C.blue }) + T(40, 68, 'Mika', 16, { w: 600 }) + T(286, 50, '约 9 分钟后游玩', 14, { w: 600, c: C.blue, a: 'end' }) + T(286, 70, '右侧·机台 B·位置 B1', 11, { c: C.sec, a: 'end' }) +
+    round(64, 128, 20, 'pref', '', { size: 19 }) + mid(64, 162, OPEN, 10.5, { c: C.sec }) + round(136, 128, 20, 'transfer', '', { size: 19 }) + round(208, 128, 20, 'postpone', '', { size: 19 }) + round(280, 128, 20, 'leave', '', { red: true, size: 19 }),
+  // 1.2.0: the website on the home screen, and a push of the queue.
+  'home-screen-push': R(34, 50, 70, 70, 16, C.blue) + `<circle cx="66" cy="83" r="21" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="7" stroke-dasharray="6 3"/><circle cx="66" cy="83" r="7" fill="#FFD34D"/><circle cx="88" cy="105" r="5" fill="#fff"/>` + mid(69, 138, 'maimai Q', 12, { w: 600 }) +
+    card(124, 58, 186, 68) + T(138, 77, 'maimai Q', 10.5, { w: 600, c: C.sec }) + T(138, 98, '现在轮到本人游玩', 14, { w: 600 }) + T(138, 116, '右侧·机台 B·游玩位置 B', 11, { c: C.sec }),
+  // 1.2.0: the player app offers a newer version.
+  'app-update': card(48, 30, 235, 130) + T(66, 58, '发现新版本 1.2.1', 16, { w: 600 }) + T(66, 84, '登记不受影响。', 12.5, { c: C.sec }) + button(66, 104, 199, '下载更新'),
   groups: R(22, 56, 287, 78, 18, '#E8E8ED') + R(27, 61, 136, 68, 14, C.card) + mid(95, 84, '1F', 18, { w: 600 }) + mid(95, 110, '机台 A、B', 12, { c: C.sec }) + mid(236, 84, '2F', 18, { w: 600, c: C.sec }) + mid(236, 110, '机台 C、D', 12, { c: C.sec })
 }
 for (const name of Object.keys(covers)) covers[name] = cover(covers[name])

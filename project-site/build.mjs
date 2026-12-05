@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { drawings } from './drawings.mjs'
+import { drawings as baseDrawings } from './drawings.mjs'
+import { drawings as drawings12 } from './drawings-1.2.mjs'
+const drawings = { ...baseDrawings, ...drawings12 }
 import { covers } from './covers.mjs'
 import * as coming from './drawings-next.mjs'
 
