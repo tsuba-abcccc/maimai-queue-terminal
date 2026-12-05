@@ -306,6 +306,8 @@ systemd 部署建议先停止服务并备份数据目录，再更新文件：
 sudo systemctl stop maimai-queue-status
 sudo cp -a /var/lib/maimai-queue-status "/var/lib/maimai-queue-status.backup-$(date +%Y%m%d-%H%M%S)"
 sudo install -m 0644 cloud-server/app.py /opt/maimai-queue-status/app.py
+sudo install -m 0644 cloud-server/webpush.py /opt/maimai-queue-status/webpush.py
+sudo install -m 0644 cloud-server/generate_vapid_key.py /opt/maimai-queue-status/generate_vapid_key.py
 sudo install -m 0644 cloud-server/requirements.txt /opt/maimai-queue-status/requirements.txt
 sudo /opt/maimai-queue-status/venv/bin/pip install -r /opt/maimai-queue-status/requirements.txt
 sudo install -m 0644 cloud-server/maimai-queue-status.service /etc/systemd/system/maimai-queue-status.service
@@ -313,6 +315,8 @@ sudo systemctl daemon-reload
 sudo systemctl start maimai-queue-status
 sudo systemctl status maimai-queue-status --no-pager
 ```
+
+网页推送（1.2.0 起）：服务端用 `webpush.py` 向玩家开启推送的浏览器发送排队通知，依赖 `requirements.txt` 中的 `cryptography`。在服务器上运行一次 `sudo -u <服务账户> /opt/maimai-queue-status/venv/bin/python /opt/maimai-queue-status/generate_vapid_key.py /var/lib/maimai-queue-status/vapid-private.pem` 生成私钥（权限 600，已存在时不覆盖，只输出公钥），再在环境文件中设置 `QUEUE_VAPID_PRIVATE_KEY_PATH=/var/lib/maimai-queue-status/vapid-private.pem`，可选 `QUEUE_VAPID_SUBJECT`（`mailto:` 或 `https` 地址，默认用 `QUEUE_PUBLIC_SITE_URL`），重启服务。不设置时推送关闭，其他功能照常。私钥与数据库一起备份；更换私钥后，玩家需要在网页端重新开启推送。详见 `docs/cloud-queue-sync.md` 的“网页推送”。
 
 `app.py` 启动时会补齐新增的数据表和字段，不会清空已有队列快照。上述命令假定当前目录是仓库根目录；若服务器上的源码位于其他位置，应替换命令左侧的源文件路径。
 

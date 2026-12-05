@@ -347,7 +347,7 @@ def make_backup(config, version, parts, state):
     if backup_database(config, os.path.join(directory, "queue.db")):
         record["files"]["database"] = "queue.db"
     server_files = []
-    for name_ in ("app.py", "requirements.txt"):
+    for name_ in SERVER_FILES:
         source = os.path.join(config["SERVER_DIR"], name_)
         if os.path.isfile(source):
             os.makedirs(os.path.join(directory, "server"), exist_ok=True)
@@ -427,6 +427,11 @@ def wait_until_healthy(config, expected_version=None):
 # ---------------------------------------------------------------- the parts
 
 
+# The server's files in a release package and in SERVER_DIR: webpush.py (1.2.0) is imported by
+# app.py, generate_vapid_key.py makes the key for web push.
+SERVER_FILES = ("app.py", "webpush.py", "generate_vapid_key.py", "requirements.txt")
+
+
 def deploy_server(config, root, release, backup_dir, undo):
     target_dir = config["SERVER_DIR"]
     if not os.path.isdir(target_dir):
@@ -437,7 +442,7 @@ def deploy_server(config, root, release, backup_dir, undo):
                             or sha256_of(old_requirements) != sha256_of(new_requirements))
 
     def put_back():
-        for name in ("app.py", "requirements.txt"):
+        for name in SERVER_FILES:
             saved = os.path.join(backup_dir, "server", name)
             if os.path.isfile(saved):
                 target = os.path.join(target_dir, name)
@@ -446,7 +451,10 @@ def deploy_server(config, root, release, backup_dir, undo):
         wait_until_healthy(config)
 
     undo.append(("服务端", put_back))
-    for name in ("app.py", "requirements.txt"):
+    for name in SERVER_FILES:
+        # Release packages before 1.2.0 carry app.py and requirements.txt only.
+        if not os.path.isfile(os.path.join(root, "server", name)):
+            continue
         target = os.path.join(target_dir, name)
         owner = owner_of(target) if os.path.exists(target) else owner_of(target_dir)
         install_file(os.path.join(root, "server", name), target, owner=owner)

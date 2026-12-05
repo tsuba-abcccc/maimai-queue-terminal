@@ -30,7 +30,18 @@ const sharedFiles = [
   'queueCommandChain.js',
   'queueSnapshot.js',
   'soloPassCopy.js',
-  'waitEstimateCopy.js'
+  'waitEstimateCopy.js',
+  'onSiteCheckIn.js',
+  'testNotice.js',
+  'QueueMachineCard.vue',
+  'QueueLogPage.vue',
+  'QueueVenuePage.vue',
+  'QueueInstallPage.vue',
+  'PushSwitch.vue',
+  'pageRoute.js',
+  'pwa.js',
+  'avatarColor.js',
+  'ui.css'
 ]
 
 function parseTarget() {

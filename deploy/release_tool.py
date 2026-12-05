@@ -215,7 +215,9 @@ def command_package(args):
         copy(apk, stage / folders[flavor] / apk.name)
     copy(out / "terminal-update.json", stage / "terminal" / "terminal-update.json")
     copy(out / "mobile-update.json", stage / "mobile" / "mobile-update.json")
-    for file_name in ("app.py", "requirements.txt", "maimai-queue-status.service"):
+    # webpush.py (1.2.0) is imported by app.py; generate_vapid_key.py makes the push key.
+    for file_name in ("app.py", "webpush.py", "generate_vapid_key.py", "requirements.txt",
+                      "maimai-queue-status.service"):
         copy(ROOT / "cloud-server" / file_name, stage / "server" / file_name)
     copy(ROOT / "cloud-server" / "nginx-location.conf.example", stage / "nginx" / "server-locations.conf.example")
     copy(ROOT / "public-site" / "nginx-location.conf.example", stage / "nginx" / "site-locations.conf.example")
