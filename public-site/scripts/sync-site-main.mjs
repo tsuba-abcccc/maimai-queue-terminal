@@ -37,6 +37,8 @@ const sharedFiles = [
   'QueueLogPage.vue',
   'QueueVenuePage.vue',
   'QueueInstallPage.vue',
+  'QueueScanPage.vue',
+  'qrScan.js',
   'PushSwitch.vue',
   'pageRoute.js',
   'pwa.js',

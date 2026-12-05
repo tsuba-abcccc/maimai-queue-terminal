@@ -11,6 +11,9 @@ importers:
       '@lucide/vue':
         specifier: 1.25.0
         version: 1.25.0(vue@3.5.33(typescript@5.9.3))
+      jsqr:
+        specifier: 1.4.0
+        version: 1.4.0
       vue:
         specifier: 3.5.33
         version: 3.5.33(typescript@5.9.3)
@@ -374,6 +377,9 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
+  jsqr@1.4.0:
+    resolution: {integrity: sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==}
+
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
@@ -702,6 +708,8 @@ snapshots:
 
   fsevents@2.3.3:
     optional: true
+
+  jsqr@1.4.0: {}
 
   magic-string@0.30.21:
     dependencies:

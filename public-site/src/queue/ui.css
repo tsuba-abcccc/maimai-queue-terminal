@@ -108,6 +108,9 @@ html.dark .q-app, html.dark .q-tokens {
 .q-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .q-account-btn { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 50%; }
 .q-login-btn { flex: none; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--q-card); box-shadow: inset 0 0 0 1px var(--q-sep); color: var(--q-blue); font-size: 14px; font-weight: 600; }
+/* 扫码 beside 登录 (docs/mockups/web-scan-2026-12.html): the same white button, the icon first. */
+.q-top-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+.q-scan-btn { display: flex; align-items: center; gap: 4px; padding: 0 14px 0 12px; }
 .q-btn-group { flex: none; display: flex; height: 44px; border-radius: 12px; overflow: hidden; }
 .q-btn-group .q-g-main { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 10px; background: var(--q-blue); color: #fff; font-size: 15px; font-weight: 600; }
 .q-btn-group .q-g-main.is-off { background: var(--q-dis); color: var(--q-tert); }
@@ -150,7 +153,7 @@ html.dark .q-app, html.dark .q-tokens {
 .q-my-foot { display: flex; align-items: flex-start; gap: 12px; border-top: 1px solid rgba(127, 127, 127, .18); margin-top: 8px; padding-top: 8px; font-size: 12px; color: var(--q-muted); }
 .q-my-foot > span { flex: 1; }
 .q-my-foot strong { display: block; font-weight: 600; }
-.q-my-foot .q-act { flex: none; color: var(--q-blue); font-weight: 600; white-space: nowrap; }
+.q-my-foot .q-act { flex: none; display: inline-flex; align-items: center; gap: 3px; color: var(--q-blue); font-weight: 600; white-space: nowrap; }
 .q-my .q-chev { flex: none; }
 .q-my.t-blue { background: var(--q-soft); box-shadow: inset 0 0 0 1px var(--q-blue-line); }
 .q-my.t-blue .q-my-label, .q-my.t-blue .q-my-right b, .q-my.t-blue .q-chev { color: var(--q-blue); }

@@ -42,6 +42,11 @@ const ICONS = {
   // 解除固定组合: the chain broken.
   'dissolve-pair': {
     paths: ['M14.6 9.4l1.4-1.4a3.3 3.3 0 0 1 4.7 4.7l-1.4 1.4M9.4 14.6L8 16a3.3 3.3 0 0 1-4.7-4.7l1.4-1.4M4 4l16 16']
+  },
+  // 扫码: four corners and a line, the player app's 扫码 tab (AppIcons.ScanTab; the website's
+  // scan button since 2026-12-05, docs/mockups/web-scan-2026-12.html).
+  scan: {
+    paths: ['M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16M7 12h10']
   }
 }
 
