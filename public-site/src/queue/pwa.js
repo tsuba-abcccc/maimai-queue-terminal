@@ -1,6 +1,7 @@
 // The website as an app on the home screen (1.2.0, docs/plans/web-redesign-2026-12.md): whether
 // the page runs from the home screen, inside QQ or WeChat, and the browser's own install prompt.
-// The service worker and its update notice are registered in main.js (registerServiceWorker).
+// The service worker (sw.js, built from src/sw-template.js) is registered from main.js; a new
+// version waits until the page's notice 网页端已更新 › 重新载入 (applySiteUpdate).
 import { computed, ref } from 'vue'
 
 const hasWindow = typeof window !== 'undefined'
@@ -50,4 +51,56 @@ export async function promptInstall() {
   event.prompt()
   const choice = await event.userChoice.catch(() => null)
   return choice?.outcome === 'accepted'
+}
+
+let registration = null
+
+// Registers sw.js once the page has loaded; not in the development server, which has none.
+export function registerServiceWorker() {
+  if (!hasWindow || !('serviceWorker' in navigator) || import.meta.env.DEV) return
+  const register = async () => {
+    try {
+      registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    } catch {
+      return
+    }
+    // Only an update shows the notice: the first worker of a browser just keeps the files.
+    const noticeWaiting = () => {
+      if (registration.waiting && navigator.serviceWorker.controller) siteUpdateWaiting.value = true
+    }
+    noticeWaiting()
+    registration.addEventListener('updatefound', () => {
+      const worker = registration.installing
+      worker?.addEventListener('statechange', () => {
+        if (worker.state === 'installed') noticeWaiting()
+      })
+    })
+    // A page left open for long, or opened again from the home screen, looks for a new version.
+    window.setInterval(() => { registration.update().catch(() => {}) }, 30 * 60 * 1000)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') registration.update().catch(() => {})
+    })
+  }
+  if (document.readyState === 'complete') register()
+  else window.addEventListener('load', register, { once: true })
+}
+
+// 重新载入: the waiting version takes over, then the page loads again.
+export function applySiteUpdate() {
+  const waiting = registration?.waiting
+  if (!waiting || !navigator.serviceWorker?.controller) {
+    window.location.reload()
+    return
+  }
+  navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true })
+  waiting.postMessage({ type: 'SKIP_WAITING' })
+}
+
+// The registration once it is ready, for push (webPush.js); null without a service worker.
+export async function readyServiceWorker(timeoutMs = 8000) {
+  if (!hasWindow || !('serviceWorker' in navigator)) return null
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((resolve) => { window.setTimeout(() => resolve(null), timeoutMs) })
+  ])
 }

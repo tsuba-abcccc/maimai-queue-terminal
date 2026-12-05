@@ -36,7 +36,8 @@ import QueueLogPage from './QueueLogPage.vue'
 import QueueVenuePage from './QueueVenuePage.vue'
 import QueueInstallPage from './QueueInstallPage.vue'
 import { leavePage, openPage, pageRoute, replacePage } from './pageRoute.js'
-import { installOffered, siteUpdateWaiting } from './pwa.js'
+import { applySiteUpdate, installOffered, siteUpdateWaiting } from './pwa.js'
+import PushSwitch from './PushSwitch.vue'
 import './ui.css'
 import {
   PAIRED_QUEUE_LEAD_MINUTES,
@@ -4131,7 +4132,7 @@ onBeforeUnmount(() => {
 
         <div v-if="siteUpdateAvailable" class="q-notice t-blue">
           <div><b>网页端已更新</b><span>重新载入后使用新版本。</span></div>
-          <button class="q-act" type="button" @click="reloadPage">重新载入</button>
+          <button class="q-act" type="button" @click="applySiteUpdate">重新载入</button>
         </div>
         <div v-if="hasSnapshot && testData" class="q-notice t-warn">
           <div><b>{{ TEST_NOTICE_TITLE }}</b><span>{{ TEST_NOTICE_TEXT }}</span></div>
@@ -4624,18 +4625,15 @@ onBeforeUnmount(() => {
       <PlayerAccountDialog v-else-if="pageRoute.name === 'account'"
         :binding-token="playerAccountBindingToken"
         :section="pageRoute.segments[1] || ''"
-        :focus-registration-id="playerAccountFocusRegistrationId"
         :capabilities="capabilities"
         :testing="testData"
-        :solo-pass-states="soloPassStates"
-        :queue-page-places="queuePagePlaces"
-        :waiting-position-counts="waitingPositionCounts"
-        :queue-page-registrations="queuePageRegistrations"
         @close="closeAccountPage"
         @bound="handlePlayerAccountBound"
         @session="handlePlayerAccountSession"
         @queue-state="handlePlayerAccountQueueState"
-      />
+      >
+        <template #push><PushSwitch :api-url="PLAYER_ACCOUNT_API_URL" /></template>
+      </PlayerAccountDialog>
       <QueueLogPage v-else-if="pageRoute.name === 'log'"
         :logs="filteredLogs" :loading="logsLoading" :loading-more="logsLoadingMore" :error="logsError"
         :has-more="Boolean(currentLogsNextCursor)" :machine-filters="logMachineFilters" :source-filters="logSourceDefinitions"

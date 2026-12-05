@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import App from './App.vue'
 import './styles.css'
+import { registerServiceWorker } from './queue/pwa.js'
 
 const darkModeQuery = window.matchMedia('(prefers-color-scheme: dark)')
 
@@ -16,3 +17,4 @@ applyColorScheme()
 darkModeQuery.addEventListener?.('change', applyColorScheme)
 
 createApp(App).mount('#app')
+registerServiceWorker()
