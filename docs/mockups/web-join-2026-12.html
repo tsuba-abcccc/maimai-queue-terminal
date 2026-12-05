@@ -1,0 +1,432 @@
+<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>网页端加入排队</title><style>
+:root{--blue:#007AFF;--soft:#EAF3FF;--text:#1D1D1F;--muted:#6E6E73;--tert:#8E8E93;--sep:#D2D2D7;--line:#E5E5EA;--page:#F5F5F7;--card:#fff;--dis:#E8E8ED;--red:#FF3B30;--online:#087F73;--online-bg:#E8F7F4}
+*{box-sizing:border-box}
+body{margin:0;background:#E5E5EA;color:var(--text);font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;line-height:1.5}
+main{max-width:1320px;margin:0 auto;padding:32px 16px 80px}
+h1{font-size:30px;margin:0 0 8px}
+.lead{color:var(--muted);font-size:15px;margin:0 0 6px;max-width:960px}
+.block{background:#fff;border-radius:20px;padding:24px;margin-top:20px}
+.block h2{font-size:22px;margin:0 0 6px}
+.block>p{color:var(--muted);font-size:15px;margin:0 0 16px;max-width:960px}
+table.cmp{border-collapse:collapse;width:100%;font-size:14px}
+table.cmp th,table.cmp td{border-top:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+table.cmp thead th{color:var(--muted);font-weight:600;border-top:0}
+table.cmp tbody th{white-space:nowrap}
+.rec{background:var(--soft);border-radius:14px;padding:14px 16px;margin-top:16px;font-size:15px}
+.phones{display:flex;gap:24px;overflow-x:auto;padding:4px 4px 16px}
+.phone-fig{margin:0;flex:none;width:390px}
+figcaption{margin-top:10px;font-size:13px;color:var(--muted)}
+figcaption b{display:block;color:var(--text);font-size:15px;margin-bottom:2px}
+ul.notes{margin:12px 0 0;padding-left:20px;font-size:14px;color:var(--muted)}
+ul.notes li{margin:4px 0}
+ul.notes b{color:var(--text)}
+
+/* the phone */
+.phone{width:390px;height:844px;background:var(--page);border-radius:40px;position:relative;overflow:hidden;box-shadow:0 0 0 10px #1D1D1F,0 12px 40px rgba(0,0,0,.25);margin:10px}
+.phone.white{background:#fff}
+.statusbar{height:47px}
+.screen{position:absolute;top:47px;left:0;right:0;bottom:0;overflow:hidden}
+.ic{flex:none;display:block}
+
+/* top bars */
+.top{display:flex;justify-content:space-between;align-items:center;padding:6px 16px 12px}
+.top h2{font-size:22px;font-weight:600;margin:0;display:flex;align-items:center;gap:2px;line-height:1.3}
+.top h2 small{font-size:13px;font-weight:400;color:var(--muted);margin-left:8px}
+.top p{margin:2px 0 0;font-size:12px;color:var(--muted)}
+.title-chev{color:var(--tert)}
+.top-actions{display:flex;align-items:center;gap:10px}
+.clock{font-size:15px;font-weight:500;margin-right:2px}
+.icon-btn{width:40px;height:40px;border-radius:20px;background:#fff;box-shadow:inset 0 0 0 1px var(--sep);display:flex;align-items:center;justify-content:center}
+.text-btn{height:40px;padding:0 16px;border-radius:20px;background:#fff;box-shadow:inset 0 0 0 1px var(--sep);color:var(--blue);font-size:14px;font-weight:600;display:flex;align-items:center}
+.avatar{border-radius:50%;color:#fff;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.btn-group{display:flex;height:44px;border-radius:12px;overflow:hidden}
+.g-main{background:var(--blue);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;gap:4px;padding:0 12px 0 10px}
+.g-more{background:var(--soft);color:var(--blue);width:44px;display:flex;align-items:center;justify-content:center;box-shadow:inset 1px 0 0 #fff}
+.top.plain{padding-bottom:8px}
+
+/* 我的排队 */
+.my-card{margin:0 16px 12px;background:var(--soft);border:1px solid #B9D7FF;border-radius:14px;padding:10px 12px 10px 14px;display:flex;align-items:center;gap:10px}
+.my-card>div:first-child{flex:1;min-width:0}
+.my-label{display:block;font-size:11px;font-weight:500;color:var(--blue)}
+.my-name{font-size:17px;font-weight:600}
+.my-right{text-align:right}
+.my-right b{display:block;font-size:15px;color:var(--blue);font-weight:600}
+.my-right span{font-size:12px;color:var(--muted)}
+.my-chev{color:var(--blue)}
+.float-bar{position:absolute;left:12px;right:12px;bottom:30px;background:#fff;border-radius:16px;box-shadow:0 6px 24px rgba(0,0,0,.16),inset 0 0 0 1px #B9D7FF;padding:10px 12px 10px 16px;display:flex;align-items:center;justify-content:space-between}
+.float-bar b{font-size:15px;font-weight:600}
+.float-right{display:flex;align-items:center;gap:4px}
+.float-right b{color:var(--blue)}
+
+/* machines and positions (terminal look) */
+.machine{background:#fff;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line);margin:0 12px 12px;padding:12px 10px 10px}
+.m-head{display:flex;justify-content:space-between;align-items:flex-start;padding:0 4px 8px}
+.m-title{font-size:18px;display:flex;align-items:center;line-height:1.3}
+.m-title .remark{color:var(--muted);font-weight:400;margin-right:1px}
+.m-title b{font-weight:600;margin-left:1px}
+.m-chev{color:var(--text);margin-left:1px}
+.m-count{font-size:12px;color:var(--muted);margin-top:1px}
+.m-wait{text-align:right}
+.m-wait span{display:block;font-size:11px;color:var(--muted)}
+.m-wait b{font-size:14px;font-weight:600}
+.wrap{display:flex;flex-wrap:wrap;gap:8px}
+.row-wrap{position:relative}
+.row{display:flex;gap:6px;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,#000 78%,transparent);mask-image:linear-gradient(90deg,#000 78%,transparent)}
+.more-pill{position:absolute;right:2px;top:50%;transform:translateY(-50%);height:32px;padding:0 10px 0 12px;border-radius:16px;background:#fff;box-shadow:inset 0 0 0 1px #B9D7FF;color:var(--blue);font-size:12px;font-weight:500;display:flex;align-items:center;gap:2px}
+.pos{background:#F9F9FB;border-radius:14px;box-shadow:inset 0 0 0 1px var(--sep);padding:8px;flex:none}
+.pos.playing{background:var(--soft);box-shadow:inset 0 0 0 1px #B9D7FF}
+.wrap .pos{flex:1 1 auto}
+.wrap .pos.playing{flex-basis:100%}
+.wrap .tile{flex:1 1 0}
+.pos-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;font-size:12px;font-weight:500;color:var(--muted);padding:0 4px 8px;column-gap:12px;row-gap:2px}
+.pos.playing .pos-head>span:first-child{color:var(--blue);font-weight:600}
+.pos-right{display:flex;align-items:center;gap:1px;color:var(--tert);font-weight:400}
+.pos-right .chev{width:13px;height:13px}
+.tiles{display:flex;gap:8px}
+.tile{background:#fff;border-radius:10px;padding:8px 6px 8px 10px;display:flex;align-items:center;gap:4px;min-width:104px}
+.pos.playing .tile{background:rgba(255,255,255,.75)}
+.tile-text{flex:1;min-width:0}
+.tile b{display:block;font-size:15px;font-weight:500;white-space:nowrap}
+.tile span{display:block;font-size:12px;color:var(--muted);white-space:nowrap}
+.tile .chev{color:var(--tert);width:14px;height:14px}
+.tile.k-online{background:var(--online-bg);box-shadow:inset 0 0 0 1px #BFE6DF}
+.tile.k-online span{color:var(--online);font-weight:500}
+.tile.k-moves span{color:var(--blue);font-weight:500}
+.tile.k-preview{background:var(--dis)}
+.tile.k-preview b,.tile.k-preview span{color:var(--tert)}
+.tile.k-self{box-shadow:inset 0 0 0 1.5px var(--blue)}
+.tile.k-self .chev{color:var(--blue)}
+.self-mark{color:var(--blue)}
+
+/* pages */
+.nav{height:44px;display:flex;align-items:center;padding:0 12px}
+.back{display:flex;align-items:center;gap:4px;color:var(--blue);font-size:15px}
+.page-pad{padding:0 16px}
+.reg-top{text-align:center;padding:4px 0 10px}
+.reg-top .avatar{margin:0 auto 6px}
+.reg-top h3{font-size:22px;font-weight:600;margin:0 0 6px}
+.chips{display:flex;gap:6px;justify-content:center}
+.chip{font-size:11px;font-weight:500;color:var(--muted);background:var(--page);border-radius:6px;padding:3px 8px}
+.reg-status{background:var(--soft);border-radius:12px;padding:10px 12px;text-align:center;margin:4px 0 6px}
+.reg-status b{display:block;font-size:20px;font-weight:600;color:var(--blue)}
+.reg-status span{font-size:12px;color:var(--muted)}
+.rows .r{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}
+.rows .r span{color:var(--muted)}
+.rows .r b{font-weight:500;font-size:14px}
+.log-link{display:flex;justify-content:flex-end;align-items:center;gap:4px;color:var(--blue);font-size:13px;font-weight:500;padding:8px 0 4px}
+.ops{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:8px 0 4px}
+.op{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+.op-circle{width:56px;height:56px;border-radius:50%;background:var(--soft);color:var(--blue);display:flex;align-items:center;justify-content:center}
+.nw{white-space:nowrap}
+.op-name{font-size:13px;font-weight:600;color:var(--blue);line-height:1.3}
+.op.danger .op-circle{background:#FFEDEC;color:var(--red)}
+.op.danger .op-name{color:var(--red)}
+.page-foot{position:absolute;left:0;right:0;bottom:24px;text-align:center}
+.page-foot.above-tabs{bottom:104px}
+.text-link{color:var(--blue);font-size:14px}
+.card{background:#fff;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line);padding:16px;margin-bottom:12px}
+.card h4{margin:0 0 4px;font-size:17px;font-weight:600}
+.card p{margin:0 0 12px;font-size:14px;color:var(--muted)}
+.card p:last-child{margin-bottom:0}
+.primary,.secondary{height:52px;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:15px;font-weight:600}
+.primary{background:var(--blue);color:#fff}
+.secondary{background:#fff;color:var(--blue);box-shadow:inset 0 0 0 1px #B9D7FF}
+.bottom-bar{position:absolute;left:0;right:0;bottom:0;padding:12px 16px 30px;background:linear-gradient(rgba(245,245,247,0),var(--page) 30%)}
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:84px;background:#FBFBFD;box-shadow:0 -1px 0 var(--sep);display:grid;grid-template-columns:repeat(4,1fr);padding-bottom:34px}
+.tabbar span{display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:500;color:var(--tert)}
+.tabbar span.on{color:var(--blue);font-weight:600}
+
+/* overlays */
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.32)}
+.dim.light{background:rgba(0,0,0,.12)}
+.menu{position:absolute;right:14px;top:104px;width:236px;background:#fff;border-radius:14px;box-shadow:0 10px 32px rgba(0,0,0,.2);padding:6px 0}
+.mi{padding:11px 16px;font-size:15px}
+.mi+.mi{border-top:1px solid var(--line)}
+.mi small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.dialog{position:absolute;left:12px;right:12px;top:96px;background:#fff;border-radius:20px;padding:18px 16px 8px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.dialog-close{text-align:center;color:var(--blue);font-size:14px;padding:12px 0 6px}
+
+.top-title{min-width:0}
+.top-actions{gap:8px}
+.page-title{display:flex;align-items:center;gap:8px;font-size:22px;font-weight:600;margin:4px 0 6px}
+.title-icon{color:var(--text);display:flex}
+.page-intro{font-size:14px;color:var(--muted);margin:0 0 14px}
+.opt{position:relative;border-radius:12px;box-shadow:inset 0 0 0 1px var(--sep);padding:12px 40px 12px 14px;margin-bottom:8px}
+.opt b{display:block;font-size:15px;font-weight:600}
+.opt span{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.opt.on{background:var(--soft);box-shadow:inset 0 0 0 2px var(--blue)}
+.opt.on b{color:var(--blue)}
+.opt-check{position:absolute;right:12px;top:12px;width:20px;height:20px;border-radius:10px;background:var(--blue);display:flex;align-items:center;justify-content:center}
+.tick{display:flex;gap:10px;align-items:flex-start;padding:10px 0 4px}
+.tick b{display:block;font-size:15px;font-weight:500}
+.tick span{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.box{flex:none;width:22px;height:22px;border-radius:6px;box-shadow:inset 0 0 0 2px #C7C7CC;margin-top:1px;display:flex;align-items:center;justify-content:center}
+.box.on{background:var(--blue);box-shadow:none}
+.help{flex:none;color:var(--blue);display:flex}
+.group-label{font-size:12px;font-weight:600;color:var(--muted);margin:14px 0 6px}
+.entry{display:flex;align-items:center;gap:8px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--sep);padding:12px 12px 12px 14px}
+.entry>div{flex:1}
+.entry b{display:block;font-size:15px;font-weight:600}
+.entry span{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.entry-chev{color:var(--tert)}
+.fixed-foot{position:absolute;left:0;right:0;bottom:0;padding:12px 16px 34px;background:#fff;box-shadow:0 -1px 0 var(--line)}
+.dialog.confirm{top:250px;padding:22px 20px 8px}
+.dialog-title{display:flex;align-items:center;justify-content:center;gap:8px;font-size:22px;font-weight:600;margin:0 0 8px}
+.dialog.confirm p{font-size:14px;color:var(--muted);text-align:center;margin:0 0 18px}
+.danger-btn{height:52px;border-radius:12px;background:var(--red);color:#fff;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
+.dialog .secondary{margin-top:8px}
+.fine{font-size:12px;color:var(--muted);text-align:center;margin:8px 0 0}
+.dialog .reg-top{padding-top:2px}
+.reg-top.left{text-align:left}
+.reg-top.left .chips{justify-content:flex-start}
+
+.top2{padding:2px 16px 12px}
+.t2-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.top2 h2{font-size:22px;font-weight:600;margin:0;line-height:1.3;min-width:0}
+.t2-second{margin-top:8px}
+.t2-second p{margin:0;font-size:13px;color:var(--muted)}
+.btn-group.off .g-main{background:var(--dis);color:var(--tert)}
+/* 我的排队 card, by tone */
+.mc{margin:0 12px 12px;border-radius:14px;padding:10px 12px 10px 14px}
+.mc-main{display:flex;align-items:center;gap:10px}
+.mc-left{flex:none;max-width:46%}
+.mc-label{display:block;font-size:11px;font-weight:500}
+.mc-name{font-size:17px;font-weight:600}
+.mc-right{flex:1;min-width:0;text-align:right}
+.mc-right b{display:block;font-size:15px;font-weight:600}
+.mc-right span{font-size:12px;color:var(--muted)}
+.mc-foot{display:flex;align-items:flex-start;gap:12px;border-top:1px solid rgba(0,0,0,.08);margin-top:8px;padding-top:8px;font-size:12px;color:var(--muted)}
+.mc-foot span{flex:1}
+.mc-strong{display:block;font-weight:600}
+.mc-act{color:var(--blue);font-weight:600;white-space:nowrap}
+.t-blue.mc{background:var(--soft);box-shadow:inset 0 0 0 1px #B9D7FF}.t-blue .mc-label,.t-blue .mc-right b,.t-blue .mc-chev{color:var(--blue)}
+.t-green.mc{background:var(--online-bg);box-shadow:inset 0 0 0 1px #BFE6DF}.t-green .mc-label,.t-green .mc-right b,.t-green .mc-chev,.t-green .mc-strong{color:var(--online)}
+.t-orange.mc{background:#FFF1DC;box-shadow:inset 0 0 0 1px #F3D2A2}.t-orange .mc-label,.t-orange .mc-right b,.t-orange .mc-chev{color:#B85C00}
+.t-warn.mc{background:#FFF4E5;box-shadow:inset 0 0 0 1px #F1D5A8}.t-warn .mc-label,.t-warn .mc-right b,.t-warn .mc-chev{color:#9A5B00}
+.t-gray.mc{background:#fff;box-shadow:inset 0 0 0 1px var(--line)}.t-gray .mc-label{color:var(--muted)}.t-gray .mc-right b{color:var(--text)}.t-gray .mc-chev{color:var(--tert)}
+.mc-chev{flex:none}
+.mc-outcome{display:block;font-size:15px;font-weight:600;margin-top:4px}
+/* notices and results */
+.nt{margin:0 12px 10px;border-radius:12px;padding:10px 12px 10px 14px;display:flex;align-items:center;gap:12px}
+.nt>div{flex:1}
+.nt b{display:block;font-size:14px;font-weight:600}
+.nt span{display:block;font-size:12px;color:var(--muted);margin-top:1px}
+.nt.t-warn{background:#FFF4E5}.nt.t-warn b{color:#9A5B00}
+.nt.t-blue{background:var(--soft)}.nt.t-blue b{color:var(--blue)}
+.nt.t-gray{background:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+.nt .nt-act{display:block;flex:none;color:var(--blue);font-size:14px;font-weight:600;margin:0}
+.rs{margin:0 12px 10px;border-radius:12px;padding:10px 10px 10px 14px;display:flex;gap:10px;align-items:flex-start}
+.rs>div{flex:1}
+.rs b{display:block;font-size:14px;font-weight:600}
+.rs span{display:block;font-size:12px;color:var(--muted);margin-top:1px}
+.rs .rs-link{color:var(--blue);font-size:13px;font-weight:600;margin-top:6px}
+.rs.t-green{background:#EAF8EF}.rs.t-green>div>b{color:#248A4B}
+.rs.t-blue{background:var(--soft)}.rs.t-blue>div>b{color:var(--blue)}
+.rs.t-warn{background:#FFF4E5}.rs.t-warn>div>b{color:#9A5B00}
+.close-x{color:var(--tert);flex:none;margin-top:2px}
+/* inside the queue */
+.m-tag{margin-left:8px;font-size:11px;font-weight:600;color:#fff;background:#9A5B00;border-radius:6px;padding:2px 6px}
+.pos.playing.over{box-shadow:inset 0 0 0 2px #E2A84B}
+.pos-right .over{background:#FFF4E5;color:#9A5B00;border-radius:6px;padding:1px 6px;font-weight:600}
+.tile.k-red{background:#FFEFEE;box-shadow:inset 0 0 0 1px #F2C6C2}
+.m-msg{border-radius:10px;padding:8px 10px;margin:0 0 8px}
+.m-msg b{display:block;font-size:13px;font-weight:600}
+.m-msg span{display:block;font-size:12px;color:var(--muted)}
+.m-msg.t-warn{background:#FFF4E5}.m-msg.t-warn b{color:#9A5B00}
+.m-msg.t-gray{background:var(--page)}
+.pos .m-msg{margin:0 0 6px}
+.dimmed{opacity:.55}
+.tile.k-orange span{color:#B85C00;font-weight:500}
+.tile.k-red span{color:#C9342C;font-weight:500}
+.wrap .tile{white-space:normal}
+.tile span{white-space:nowrap}
+/* group bar */
+.gb{margin:0 12px 12px;background:var(--dis);border-radius:14px;padding:4px;display:flex;gap:4px}
+.gb-cell{flex:1;border-radius:10px;padding:6px 8px;text-align:center}
+.gb-cell b{display:block;font-size:15px;font-weight:600;color:var(--muted)}
+.gb-cell span{display:block;font-size:12px;color:var(--muted)}
+.gb-cell.on{background:#fff}
+.gb-cell.on b{color:var(--text)}
+/* pages */
+.inline-ic{display:inline-block;vertical-align:-2px;color:var(--blue)}
+.state-card{background:#fff;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line);padding:24px 20px;margin-top:40px;text-align:center}
+.state-card h4{margin:0 0 6px;font-size:17px;font-weight:600}
+.state-card p{margin:0 0 16px;font-size:14px;color:var(--muted)}
+.state-card p:last-child{margin-bottom:0}
+.phone.white .card{box-shadow:inset 0 0 0 1px var(--sep)}
+/* component columns */
+.comp-col{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(390px,100%),1fr));gap:16px 24px}
+.comp{background:var(--page);border-radius:16px;padding:12px 0 2px;width:100%;max-width:390px}
+.comp-label{font-size:13px;color:var(--muted);margin:0 16px 8px}
+.comp .machine{margin-bottom:12px}
+.menu2{top:154px}
+ul.rules{margin:8px 0 0;padding-left:20px;font-size:14px}
+ul.rules li{margin:5px 0}
+
+.chip.blue{color:var(--blue);background:var(--soft)}
+.st{text-align:left!important}
+.st b{font-size:20px}
+.ops2 .op.off .op-circle{background:var(--dis);color:var(--tert)}
+.ops2 .op.off .op-name{color:var(--tert)}
+.ops-reason{font-size:12px;color:var(--muted);text-align:center;margin:6px 0 0}
+.card3{border-radius:14px;background:var(--page);padding:12px 14px;margin-top:10px}
+.card3 p{margin:0 0 10px;font-size:14px}
+.unmark{text-align:center;margin-top:14px}
+.unmark p{font-size:12px;color:var(--muted);margin:6px 0 0}
+.icon-tile{flex:none;width:42px;height:42px;border-radius:12px;background:var(--soft);color:var(--blue);display:flex;align-items:center;justify-content:center}
+.entry{gap:12px}
+.warn-box{background:rgba(255,59,48,.07);box-shadow:inset 0 0 0 1px rgba(255,59,48,.18);border-radius:12px;padding:10px 12px;color:var(--red)!important}
+.consent{background:var(--page);border-radius:12px;padding:10px 12px;margin-top:12px}
+.consent .tick{padding:0}
+.consent .tick b{font-size:13px}
+.tick b{font-weight:400!important}
+
+.pencil{position:absolute;right:0;top:4px;color:var(--blue);width:36px;height:36px;display:flex;align-items:center;justify-content:center}
+.reg-top{position:relative}
+.st{border-radius:12px;padding:10px 12px;margin:4px 0 6px;text-align:center}
+.st b{display:block;font-size:20px;font-weight:600}
+.st span{display:block;font-size:12px;color:var(--muted)}
+.st strong{font-weight:600;color:var(--text)}
+.st.t-blue{background:var(--soft)}.st.t-blue b{color:var(--blue)}
+.st.t-green{background:var(--online-bg);text-align:left}.st.t-green b{color:var(--online)}
+.st.t-orange{background:#FFF1DC;text-align:left}.st.t-orange b{color:#B85C00}
+.ops2{display:flex;justify-content:center;padding:8px 0 4px}
+.ops2 .op{width:25%;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+.banner-wrap{margin:0 0 4px}
+.banner-wrap .rs{margin:0 16px 8px}
+.plist{border-radius:14px;box-shadow:inset 0 0 0 1px var(--sep);overflow:hidden;margin-bottom:6px}
+.prow{display:flex;gap:12px;align-items:flex-start;padding:14px 14px 14px 14px}
+.prow+.prow{border-top:1px solid var(--line)}
+.prow.on{background:#F5F9FF}
+.prow-main{flex:1;min-width:0}
+.prow-main>b{display:block;font-size:15px;font-weight:600}
+.prow-main>span{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.pdot{flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1.5px #C7C7CC;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.pdot.on{box-shadow:inset 0 0 0 2px var(--blue)}
+.pdot.on::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--blue)}
+.opt-inner{margin-top:10px;padding-top:8px;border-top:1px solid #DCE8F8}
+.opt-inner .tick{padding:2px 0 0}
+.opt-inner .tick b{font-size:13px;font-weight:500;color:var(--text)}
+.help-ic{flex:none;color:var(--blue)}
+.primary.off{background:var(--dis);color:var(--tert)}
+.dialog-title.left{justify-content:flex-start}
+/* Dialogs as on the terminal: title and text from the left; 取消 centred at the bottom. */
+.dialog .dialog-title{justify-content:flex-start}
+.dialog.confirm p{text-align:left}
+.explain-body ul{margin:0 0 10px;padding-left:18px}
+.explain-body li{margin:2px 0}
+.dialog.explain{top:110px;bottom:40px;padding:20px 20px 10px;display:flex;flex-direction:column}
+.explain-body{flex:1;overflow:hidden;font-size:14px;color:var(--text);-webkit-mask-image:linear-gradient(#000 80%,transparent);mask-image:linear-gradient(#000 80%,transparent)}
+.explain-body p{margin:0 0 10px}
+.fade-more{color:var(--tert)}
+.dialog.confirm p.left{text-align:left}
+.dialog.confirm p.small{font-size:13px}
+.dialog.confirm p.warn-red{color:var(--red)}
+.dialog.confirm p{margin:0 0 12px}
+.dialog.confirm .primary{margin-top:6px}
+.list{border-radius:14px;box-shadow:inset 0 0 0 1px var(--sep);overflow:hidden}
+.li{display:flex;align-items:center;gap:10px;padding:12px 12px 12px 14px}
+.li+.li{border-top:1px solid var(--line)}
+.li>div:first-child{flex:1;min-width:0}
+.li b{display:block;font-size:15px;font-weight:600}
+.li span{display:block;font-size:13px;color:var(--muted)}
+.li-right{text-align:right}
+.li-right span{font-size:11px}
+.li-right b{font-size:14px}
+.li.off{background:var(--page)}
+.li.off b,.li.off span{color:var(--tert)}
+.li.chosen{background:var(--soft)}
+.pc{border-radius:14px;box-shadow:inset 0 0 0 1px var(--sep);padding:12px 14px;margin-bottom:10px}
+.pc-head{display:flex;justify-content:space-between;align-items:center}
+.pc-head b{font-size:17px;font-weight:600}
+.pc-sum{margin:2px 0 6px;font-size:14px;font-weight:600;color:#B85C00}
+.pc dl{margin:0;font-size:13px}
+.pc dt{font-size:11px;color:var(--muted);margin-top:4px}
+.pc dd{margin:0;color:var(--text)}
+.field-label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:4px 0 6px}
+.input{height:48px;border-radius:12px;box-shadow:inset 0 0 0 2px var(--blue);display:flex;align-items:center;padding:0 14px;font-size:16px}
+.caret{display:inline-block;width:2px;height:20px;background:var(--blue);margin-left:1px}
+.hint{font-size:12px;color:var(--muted);margin:6px 0 0}
+.para{font-size:14px;margin:12px 0 0}
+.para.small{font-size:13px;color:var(--muted);margin-top:6px}
+.log .le{padding:10px 0;border-bottom:1px solid var(--line)}
+.le p{margin:0}
+.le-meta{font-size:12px;color:var(--muted)}
+.le-title{display:flex;align-items:center;gap:8px;margin-top:2px!important}
+.le-title b{font-size:15px;font-weight:600}
+.le-detail{font-size:13px;color:var(--muted)}
+.le-tags{display:flex;gap:6px;margin:4px 0 2px!important}
+
+.jhead{padding:0 16px 4px}
+.jhead .page-title{margin:2px 0 2px}
+.kind-chip{margin-left:8px;font-size:11px;font-weight:600;color:var(--blue);background:var(--soft);border-radius:100px;padding:2px 8px}
+.steps{margin:0 0 6px;font-size:13px;color:var(--tert)}
+.steps .on{color:var(--blue);font-weight:600}
+.steps .sep{margin:0 6px}
+.player{border-radius:16px;box-shadow:inset 0 0 0 1px var(--sep);padding:12px 14px 4px;margin:6px 0 4px}
+.pl-top{display:flex;align-items:center;gap:12px;padding-bottom:8px}
+.nm{display:flex;align-items:baseline;gap:6px;font-size:17px;font-weight:600}
+.nm .g{font-size:14px;font-weight:600}
+.pl-sub{display:block;font-size:12px;color:var(--muted)}
+.player .rows .r{padding:8px 0;border-bottom:0;border-top:1px solid var(--line)}
+.pc-note{font-size:12px;color:var(--muted);margin:0 0 8px}
+.sec{display:flex;align-items:baseline;gap:8px;margin:16px 0 8px}
+.sec b{font-size:15px;font-weight:600}
+.sec span{font-size:12px;color:var(--muted)}
+.group{border-radius:14px;box-shadow:inset 0 0 0 1px var(--sep);overflow:hidden;background:#fff}
+.group.pad{padding:4px 12px;margin-top:10px}
+.group .lrow{display:flex;align-items:center;gap:12px;padding:12px 12px 12px 14px;min-height:64px}
+.group .lrow+.lrow{border-top:1px solid var(--line)}
+.group .lrow.on{background:#F5F9FF}
+.group .lrow .tick{padding:0;flex:1}
+.row-main{flex:1;min-width:0}
+.row-main b{display:flex;align-items:center;gap:6px;font-size:15px;font-weight:600}
+.row-main span{display:block;font-size:13px;color:var(--muted);margin-top:1px}
+.row-main span.need{color:#B85C00}
+.row-wait{text-align:right;flex:none}
+.row-wait span{display:block;font-size:11px;color:var(--muted)}
+.row-wait b{font-size:14px;font-weight:600}
+.radio{flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1.5px #C7C7CC;display:flex;align-items:center;justify-content:center}
+.radio.on{box-shadow:inset 0 0 0 2px var(--blue)}
+.radio.on::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--blue)}
+.badge{font-size:11px;font-weight:600;color:var(--blue);background:var(--soft);border-radius:100px;padding:1px 8px}
+.jnote{background:var(--page);border-radius:12px;padding:10px 12px;margin-top:10px}
+.jnote p{margin:0;font-size:13px;color:var(--muted)}
+.jnote p:first-child{color:var(--text);font-size:14px}
+.st.left{text-align:left}
+.st .st-title{font-size:15px!important;margin-bottom:4px}
+.st.t-green .st-title{color:var(--online)}
+.st.t-warn{background:#FFF4E5;margin-top:10px}.st.t-warn .st-title{color:#9A5B00}
+.st span{font-size:13px!important;line-height:1.55}
+.fixed-foot .sum{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.fixed-foot .sum b{color:var(--text);font-weight:600}
+.fixed-foot .sum.warn{color:#9A5B00}
+.card2{border-radius:16px;box-shadow:inset 0 0 0 1px var(--sep);padding:14px;margin-top:6px}
+.card2 b{font-size:17px;font-weight:600}
+.card2 p{margin:4px 0 12px;font-size:14px;color:var(--muted)}
+.input2{height:48px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--sep);display:flex;align-items:center;padding:0 14px;font-size:16px;letter-spacing:1px}
+.input2.focus{box-shadow:inset 0 0 0 2px var(--blue)}
+.input2 .ph{color:var(--tert);letter-spacing:0;font-size:15px}
+.field-label{margin-top:14px!important}
+.seg{display:flex;background:var(--dis);border-radius:12px;padding:3px;gap:3px}
+.seg span{flex:1;text-align:center;font-size:14px;padding:8px 4px;border-radius:10px;color:var(--muted);white-space:nowrap}
+.seg span.on{background:#fff;color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.switch{flex:none;width:46px;height:28px;border-radius:14px;background:#E9E9EB;position:relative}
+.switch.on{background:#34C759}
+.switch i{position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.switch.on i{left:20px}
+.search + .hint{margin:6px 0 10px}
+.search{height:44px;border-radius:12px;box-shadow:inset 0 0 0 2px var(--blue);display:flex;align-items:center;padding:0 14px;font-size:16px;margin-top:6px}
+.lrow.prof{min-height:60px}
+.done{text-align:center;padding:24px 8px 12px}
+.done h3{font-size:22px;font-weight:600;margin:0 0 6px}
+.done p{font-size:14px;color:var(--muted);margin:0}
+.spinner{width:28px;height:28px;border-radius:50%;border:3px solid var(--soft);border-top-color:var(--blue);margin:24px auto 0}
+.qq-row{height:48px;border-radius:12px;background:var(--page);display:flex;align-items:center;justify-content:space-between;padding:0 14px}
+.qq-row b{font-size:16px;font-weight:500}
+.hint.link{color:var(--blue);font-size:13px}
+.ic-inline{display:inline-flex;color:inherit;margin-right:2px}
+.row-main b .ic-inline svg{display:block}
+.secondary.gap{margin-top:8px}
+.for-other{text-align:right;margin:2px 2px 0;font-size:13px}
+</style></head><body><main><h1>网页端细化 · 第三批：加入排队</h1><p class='lead'>线上加入（在家）和扫码加入（在现场）都改成终端 1.1.4 的两页：选择玩家资料 › 确认。确认页的顺序与终端相同：玩家资料、机台（预选并写出依据）、两台机台之间的安排、本次游玩偏好，底部一句摘要和“完成并加入排队”。签到、创建玩家资料或玩家账户、绑定和补全资料一并画出。</p><section class='block'><h2>线上加入排队</h2><div class='phones'><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">加入排队</h3></div><div class="page-pad"><div class="player"><div class="pl-top"><span class="avatar" style="width:44px;height:44px;background:#5E5CE6;font-size:18px">M</span><div><b class="nm">Mika<span class="g" style="color:#D9578A">♀</span></b><span class="pl-sub">玩家编号 911123</span></div></div><div class=rows><div class="r"><span>默认游玩偏好</span><b>允许他人加入</b></div><div class="r"><span>上次加入</span><b>右侧·机台 B·3 天前</b></div></div></div><p class="for-other"><span class="text-link">为他人创建线上登记</span></p><div class="sec"><b>机台</b><span>已选择上次加入的机台</span></div><div class="group"><div class="lrow"><span class="radio"></span><div class="row-main"><b>左侧·机台 A</b><span>6 个等待位置·9 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 1 小时 5 分钟</b></div></div><div class="lrow on"><span class="radio on"></span><div class="row-main"><b>右侧·机台 B</b><span>3 个等待位置·6 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 35 分钟</b></div></div></div><div class="tick"><span class="box"></span><div><b>允许系统在当前机台和 左侧·机台 A 之间安排登记</b><span>开启后，这份登记将在符合条件时自动转至能够更早安排游玩的机台。</span></div><svg class="ic help-ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></div><div class="sec"><b>本次游玩偏好</b></div><div class="jnote"><p>本次将使用“允许他人加入”。</p><p>这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。</p></div><div class="sec"><b>签到</b></div><div class="st t-green left"><b class="st-title">须在 45 分钟内、轮到游玩之前完成签到</b><span>创建后，这份登记会显示为“线上登记·待签到”。请在创建线上登记后的 45 分钟内完成现场签到，超过时限仍未签到的登记会自动移除。<strong>即使未满 45 分钟，轮到进入游玩位置时仍未签到，这份登记第一次将轮空一次并移至队尾，第二次将自动移除。</strong>请到现场扫描终端首页的二维码完成签到。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span></div><div style="height:150px"></div></div></div><div class="fixed-foot"><p class="sum">“Mika”将加入 <b>右侧·机台 B</b>，新登记预计等待 <b>约 35 分钟</b>。</p><div class="primary">完成并加入排队</div></div></div><figcaption><b>已登录：确认</b><span>已登录时直接进入确认页，使用当前登录的玩家资料，所以不显示步骤；玩家资料下方可改为为他人创建线上登记。机台按上次加入预选，下方写出依据；底部一句摘要和“完成并加入排队”，与终端相同。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div style="transform:translateY(-620px)"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">加入排队</h3></div><div class="page-pad"><div class="player"><div class="pl-top"><span class="avatar" style="width:44px;height:44px;background:#5E5CE6;font-size:18px">M</span><div><b class="nm">Mika<span class="g" style="color:#D9578A">♀</span></b><span class="pl-sub">玩家编号 911123</span></div></div><div class=rows><div class="r"><span>默认游玩偏好</span><b>允许他人加入</b></div><div class="r"><span>上次加入</span><b>右侧·机台 B·3 天前</b></div></div></div><p class="for-other"><span class="text-link">为他人创建线上登记</span></p><div class="sec"><b>机台</b><span>已选择上次加入的机台</span></div><div class="group"><div class="lrow"><span class="radio"></span><div class="row-main"><b>左侧·机台 A</b><span>6 个等待位置·9 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 1 小时 5 分钟</b></div></div><div class="lrow on"><span class="radio on"></span><div class="row-main"><b>右侧·机台 B</b><span>3 个等待位置·6 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 35 分钟</b></div></div></div><div class="tick"><span class="box"></span><div><b>允许系统在当前机台和 左侧·机台 A 之间安排登记</b><span>开启后，这份登记将在符合条件时自动转至能够更早安排游玩的机台。</span></div><svg class="ic help-ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></div><div class="sec"><b>本次游玩偏好</b></div><div class="jnote"><p>本次将使用“允许他人加入”。</p><p>这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。</p></div><div class="sec"><b>签到</b></div><div class="st t-green left"><b class="st-title">须在 45 分钟内、轮到游玩之前完成签到</b><span>创建后，这份登记会显示为“线上登记·待签到”。请在创建线上登记后的 45 分钟内完成现场签到，超过时限仍未签到的登记会自动移除。<strong>即使未满 45 分钟，轮到进入游玩位置时仍未签到，这份登记第一次将轮空一次并移至队尾，第二次将自动移除。</strong>请到现场扫描终端首页的二维码完成签到。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span></div><div style="height:150px"></div></div></div></div><div class="fixed-foot"><p class="sum">“Mika”将加入 <b>右侧·机台 B</b>，新登记预计等待 <b>约 35 分钟</b>。</p><div class="primary">完成并加入排队</div></div></div><figcaption><b>已登录：确认（滚到底）</b><span>签到规则在提交前完整写一次，轮到时的规则加粗；完成页和“我的排队”只写一句。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">加入排队</h3><p class="steps"><span class="on">选择玩家资料</span><span class="sep">›</span><span>确认</span></p></div><div class="page-pad"><div class="card2"><b>登录玩家账户</b><p>登录后使用本人的玩家资料加入，到现场扫码即可签到。</p><div class="secondary">登录玩家账户</div></div><div class="sec"><b>使用 QQ 号查找玩家资料</b></div><label class="field-label">QQ 号</label><div class="input2 focus">22223333</div><p class="hint">没有找到资料时，请先在现场终端的玩家资料库中创建并绑定 QQ。</p><div class="jnote"><p>为他人创建线上登记时，请先取得本人同意。登记创建后，必须由本人到现场完成签到；创建者不能代替签到，也不能代替他人操作登记。</p></div></div><div class="fixed-foot"><div class="primary">查询玩家资料</div></div></div></div><figcaption><b>未登录：选择玩家资料</b><span>两种方式并列：登录后为本人加入，或用 QQ 号查找玩家资料（不愿注册账户的本人，或为他人创建）。机台改到确认页选择，与终端相同。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div style="transform:translateY(-560px)"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">加入排队</h3><p class="steps"><span>选择玩家资料</span><span class="sep">›</span><span class="on">确认</span></p></div><div class="page-pad"><div class="player"><div class="pl-top"><span class="avatar" style="width:44px;height:44px;background:#30B0C7;font-size:18px">第</span><div><b class="nm">第二位玩家</b><span class="pl-sub">玩家编号 799702</span></div></div><div class=rows><div class="r"><span>QQ</span><b>22223333</b></div><div class="r"><span>默认游玩偏好</span><b>单人游玩</b></div><div class="r"><span>上次加入</span><b>没有记录</b></div></div></div><div class="sec"><b>机台</b><span>没有上次加入的记录，已选择新登记预计等待最短的机台</span></div><div class="group"><div class="lrow"><span class="radio"></span><div class="row-main"><b>左侧·机台 A</b><span>6 个等待位置·9 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 1 小时 5 分钟</b></div></div><div class="lrow on"><span class="radio on"></span><div class="row-main"><b>右侧·机台 B</b><span>3 个等待位置·6 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 35 分钟</b></div></div></div><div class="tick"><span class="box"></span><div><b>允许系统在当前机台和 左侧·机台 A 之间安排登记</b><span>开启后，这份登记将在符合条件时自动转至能够更早安排游玩的机台。</span></div><svg class="ic help-ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></div><div class="sec"><b>本次游玩偏好</b></div><div class="jnote"><p>本次将使用“单人游玩”。</p><p>这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。</p></div><div class="group pad"><div class="tick"><span class="box"></span><div><b>前方的登记允许他人加入，却因这份登记单人游玩而独自占用一个等待位置时，允许后方的登记越过这份登记与前方的登记共同游玩。</b></div><svg class="ic help-ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></div></div><div class="sec"><b>签到</b></div><div class="st t-green left"><b class="st-title">须在 45 分钟内、轮到游玩之前完成签到</b><span>创建后，这份登记会显示为“线上登记·待签到”。请在创建线上登记后的 45 分钟内完成现场签到，超过时限仍未签到的登记会自动移除。<strong>即使未满 45 分钟，轮到进入游玩位置时仍未签到，这份登记第一次将轮空一次并移至队尾，第二次将自动移除。</strong>请到现场扫描终端首页的二维码，登录玩家账户后完成签到；还没有玩家账户时，请在现场终端点击本人的登记，先绑定玩家账户。完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span></div><div class="st t-warn left"><b class="st-title">请确认已取得本人同意</b><span>线上登记只代表排队意向，不代表本人已到场。请把机台和签到规则告知对方，并由对方本人到现场完成签到。</span></div><div style="height:150px"></div></div></div></div><div class="fixed-foot"><p class="sum">“第二位玩家”将加入 <b>右侧·机台 B</b>，新登记预计等待 <b>约 35 分钟</b>。</p><div class="primary">完成并加入排队</div></div></div><figcaption><b>未登录：确认（滚到下方）</b><span>用 QQ 号查到的资料显示 QQ；默认单人游玩时，越过的勾选框单独一组，与终端相同。最后是取得本人同意的提醒。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">加入排队</h3><p class="steps"><span>选择玩家资料</span><span class="sep">›</span><span class="on">确认</span></p></div><div class="page-pad"><div class="player"><div class="pl-top"><span class="avatar" style="width:44px;height:44px;background:#5E5CE6;font-size:18px">M</span><div><b class="nm">Mika<span class="g" style="color:#D9578A">♀</span></b><span class="pl-sub">玩家编号 911123</span></div></div></div><div class="sec"><b>机台</b><span>已改选</span></div><div class="group"><div class="lrow on"><span class="radio on"></span><div class="row-main"><b>左侧·机台 A</b><span>6 个等待位置·9 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 1 小时 5 分钟</b></div></div><div class="lrow"><span class="radio"></span><div class="row-main"><b>右侧·机台 B</b><span>3 个等待位置·6 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 35 分钟</b></div></div></div></div></div><div class="dim"></div><div class="dialog confirm"><h3 class="dialog-title">可能无法在闭店前游玩</h3><p class="left">加入 左侧·机台 A 后，约 1 小时 5 分钟后才能游玩，可能晚于 22:00。也可以取消并改选右侧·机台 B；按照当前队列估算，改选后更可能在闭店前游玩。现场进度仍可能变化，是否继续创建登记？</p><div class="primary">仍然继续</div><div class="dialog-close">取消</div></div></div><figcaption><b>可能无法在闭店前游玩</b><span>选中可能晚于闭店的机台时提醒；提交时所选机台还没有提醒过，先提醒，与终端相同。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回队列</span></div><div class="page-pad"><div class="done"><h3>线上登记已完成</h3><p>已加入等待顺序。</p></div><div class="st t-green left"><b class="st-title">线上登记仍待现场签到</b><span>右侧·机台 B·位置 B4<br><strong>须在 45 分钟内、轮到游玩之前完成签到。</strong>请到现场扫描终端首页的二维码完成签到。</span></div></div><div class="fixed-foot"><div class="primary">查看我的排队</div></div></div></div><figcaption><b>线上登记已完成</b><span>完成页只写签到时限一句；完整规则已在确认页写过。</span></figcaption></figure><figure class="phone-fig"><div class="phone"><div class="statusbar"></div><div class="screen"><header class="top2 "><div class="t2-row"><h2>演示机厅</h2><span class="avatar" style="width:36px;height:36px;background:#5E5CE6;font-size:15px">M</span></div><div class="t2-row t2-second"><p>2 台机台·当前共 15 份登记</p><div class="btn-group"><span class="g-main"><svg class="ic " width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>加入排队</span><span class="g-more"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg></span></div></div></header><div class="mc t-blue"><div class="mc-main"><div class="mc-left"><span class="mc-label">我的排队</span><b class="mc-name">Mika</b></div><div class="mc-right"><b>约 9 分钟后游玩</b><span>右侧·机台 B·位置 B1</span></div><svg class="ic mc-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div><section class="machine"><div class="m-head"><div><div class="m-title"><span class="remark">左侧</span>·<b>机台 A</b><svg class="ic m-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="m-count">6 个等待位置·9 份登记</div></div><div class="m-wait"><span>新登记预计等待</span><b>约 1 小时 5 分钟</b></div></div><div class="wrap"><div class="pos playing"><div class="pos-head"><span>游玩位置 A</span><span class="pos-right">已游玩 6 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>认真的月亮</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A1</span><span class="pos-right">约 6 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>Kai</b><span>单人游玩</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A2</span><span class="pos-right">约 18 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>发光的猫咪</b><span>单人游玩</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A3</span><span class="pos-right">约 30 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>悠闲的音符</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-plain"><div class="tile-text"><b>安静的团子</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A4</span><span class="pos-right">约 45 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>晚睡的音符</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-plain"><div class="tile-text"><b>悠闲的星星</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A5</span><span class="pos-right">约 57 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-moves"><div class="tile-text"><b>Rin</b><span>可能转至 B2</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A6</span><span class="pos-right">约 69 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-online"><div class="tile-text"><b>第二位玩家</b><span>线上登记·待签到</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div></div></section><section class="machine"><div class="m-head"><div><div class="m-title"><span class="remark">右侧</span>·<b>机台 B</b><svg class="ic m-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="m-count">3 个等待位置·6 份登记</div></div><div class="m-wait"><span>新登记预计等待</span><b>约 35 分钟</b></div></div><div class="wrap"><div class="pos playing"><div class="pos-head"><span>游玩位置 B</span><span class="pos-right">已游玩 3 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>晚睡的企鹅</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-plain"><div class="tile-text"><b>悠闲的汽水</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 B1</span><span class="pos-right">约 9 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-self"><div class="tile-text"><b>Mika</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-plain"><div class="tile-text"><b>幸运的汽水</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 B2</span><span class="pos-right">约 21 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>Yuki</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-preview"><div class="tile-text"><b>Rin</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 B3</span><span class="pos-right">约 33 分钟<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>幸运的橘子</b><span>单人游玩</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div></div></section></div><div class="dim"></div><div class="dialog confirm"><h3 class="dialog-title">已在排队</h3><p class="left">这名玩家已经有一份有效登记，不能重复加入。“Mika”当前在 右侧·机台 B 的位置 B1。</p><div class="primary">查看我的排队</div><div class="secondary gap">为他人创建线上登记</div><div class="dialog-close">取消</div></div></div><figcaption><b>已在排队时点“加入排队”</b><span>居中弹窗：查看自己的登记，或为他人创建线上登记。</span></figcaption></figure><figure class="phone-fig"><div class="phone"><div class="statusbar"></div><div class="screen"><header class="top2 "><div class="t2-row"><h2>演示机厅</h2><span class="avatar" style="width:36px;height:36px;background:#5E5CE6;font-size:15px">M</span></div><div class="t2-row t2-second"><p>2 台机台·当前共 15 份登记</p><div class="btn-group off"><span class="g-main"><svg class="ic " width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>加入排队</span><span class="g-more"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg></span></div></div></header><div class="nt t-warn"><div><b>队列数据已过期</b><span>更新于 今天 21:31:04。以下内容仅供辨认，时间估算已暂停显示。</span></div></div><section class="machine"><div class="m-head"><div><div class="m-title"><span class="remark">左侧</span>·<b>机台 A</b><svg class="ic m-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="m-count">6 个等待位置·9 份登记</div></div></div><div class="wrap"><div class="pos playing"><div class="pos-head"><span>游玩位置 A</span><span class="pos-right">状态待更新<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>认真的月亮</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A1</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>Kai</b><span>单人游玩</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A2</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>发光的猫咪</b><span>单人游玩</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A3</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>悠闲的音符</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-plain"><div class="tile-text"><b>安静的团子</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A4</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>晚睡的音符</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-plain"><div class="tile-text"><b>悠闲的星星</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A5</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-moves"><div class="tile-text"><b>Rin</b><span>可能转至 B2</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 A6</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-online"><div class="tile-text"><b>第二位玩家</b><span>线上登记·待签到</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div></div></section><section class="machine"><div class="m-head"><div><div class="m-title"><span class="remark">右侧</span>·<b>机台 B</b><svg class="ic m-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="m-count">3 个等待位置·6 份登记</div></div></div><div class="wrap"><div class="pos playing"><div class="pos-head"><span>游玩位置 B</span><span class="pos-right">状态待更新<svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>晚睡的企鹅</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-plain"><div class="tile-text"><b>悠闲的汽水</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 B1</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-self"><div class="tile-text"><b>Mika</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-plain"><div class="tile-text"><b>幸运的汽水</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 B2</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>Yuki</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="tile k-preview"><div class="tile-text"><b>Rin</b><span>允许他人加入</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div><div class="pos"><div class="pos-head"><span>位置 B3</span><span class="pos-right"><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span></div><div class="tiles"><div class="tile k-plain"><div class="tile-text"><b>幸运的橘子</b><span>单人游玩</span></div><svg class="ic chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div></div></section></div><div class="dim"></div><div class="dialog confirm"><h3 class="dialog-title">暂时不能线上加入排队</h3><p class="left">队列数据已过期，暂不能线上加入排队。</p><div class="dialog-close">关闭</div></div></div><figcaption><b>暂时不能线上加入</b><span>“加入排队”灰色仍可点，点后一句话说明原因（沿用现在“线上登记”卡片上的原因）。</span></figcaption></figure></div></section><section class='block'><h2>扫码加入排队</h2><div class='phones'><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">加入排队<span class="kind-chip">现场扫码</span></h3><p class="steps"><span class="on">选择玩家资料</span><span class="sep">›</span><span>确认</span></p></div><div class="page-pad"><div class="search"><span>Mi</span><span class="caret"></span><span style="flex:1"></span><svg class="ic close-x" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></div><p class="hint">输入昵称，或完整的 QQ 号、玩家编号，搜索本人的玩家资料。</p><div class="group"><div class="lrow prof"><span class="avatar" style="width:40px;height:40px;background:#5E5CE6;font-size:17px">M</span><div class="row-main"><b class="nm">Mika<span class="g" style="color:#D9578A">♀</span></b><span class="">允许他人加入·玩家编号 911123</span></div><svg class="ic entry-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lrow prof"><span class="avatar" style="width:40px;height:40px;background:#FF9500;font-size:17px">M</span><div class="row-main"><b class="nm">Mikan</b><span class="">每次询问·玩家编号 520337</span></div><svg class="ic entry-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lrow prof"><span class="avatar" style="width:40px;height:40px;background:#34C759;font-size:17px">M</span><div class="row-main"><b class="nm">Miki<span class="g" style="color:#2F7BD9">♂</span></b><span class="need">需要补全玩家资料</span></div><svg class="ic entry-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div><p class="group-label">也可以</p><div class="group"><div class="lrow"><div class="row-main"><b>创建玩家资料</b><span>还没有玩家资料时，在这里创建。</span></div><svg class="ic entry-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lrow"><div class="row-main"><b><span class="ic-inline"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20v-.8a5.2 5.2 0 0 1 5.2-5.2h2a5.2 5.2 0 0 1 5.2 5.2v.8M15.8 10.8l2.3 2.3 4.1-4.6"/></svg></span>登录并签到</b><span>已有线上登记的玩家，登录玩家账户后即可完成签到。</span></div><svg class="ic entry-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div></div></div></div></div><figcaption><b>扫首页二维码：选择玩家资料</b><span>与线上加入同一个标题和步骤，标题旁标“现场扫码”。搜索结果照终端的玩家资料卡：昵称在前、性别符号在后，第二行是默认游玩偏好，需要补全的写“需要补全玩家资料”（橙字）。创建玩家资料、登录并签到放在“也可以”下面；签到带签到图标。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div style="transform:translateY(-250px)"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">加入排队<span class="kind-chip">现场扫码</span></h3><p class="steps"><span>选择玩家资料</span><span class="sep">›</span><span class="on">确认</span></p></div><div class="page-pad"><div class="player"><div class="pl-top"><span class="avatar" style="width:44px;height:44px;background:#FF2D55;font-size:18px">R</span><div><b class="nm">Rin<span class="g" style="color:#D9578A">♀</span></b><span class="pl-sub">玩家编号 640218</span></div></div><div class=rows><div class="r"><span>默认游玩偏好</span><b>每次询问</b></div><div class="r"><span>上次加入</span><b>左侧·机台 A·昨天</b></div></div></div><div class="sec"><b>机台</b><span>已选择上次加入的机台</span></div><div class="group"><div class="lrow on"><span class="radio on"></span><div class="row-main"><b>左侧·机台 A</b><span>6 个等待位置·9 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 1 小时 5 分钟</b></div></div><div class="lrow"><span class="radio"></span><div class="row-main"><b>右侧·机台 B</b><span>3 个等待位置·6 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 35 分钟</b></div></div></div><div class="tick"><span class="box"></span><div><b>允许系统在当前机台和 右侧·机台 B 之间安排登记</b><span>开启后，这份登记将在符合条件时自动转至能够更早安排游玩的机台。</span></div><svg class="ic help-ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></div><div class="sec"><b>本次游玩偏好</b><span>这份资料设为每次询问</span></div><div class="group"><div class="lrow"><span class="radio"></span><div class="row-main"><b>单人游玩</b><span>这份登记将独自占用一个等待位置。</span></div></div><div class="lrow on"><span class="radio on"></span><div class="row-main"><b>允许他人加入<span class="badge">推荐</span></b><span>与其他允许他人加入的登记组成共同游玩，通常可以缩短等待时间；每轮最多两人。</span></div></div></div><div class="group pad"><div class="tick"><span class="box"></span><div><b>将本次选择保存为默认游玩偏好，以后不再询问。</b></div></div></div><div class="jnote"><p>这份登记在现场扫码创建，提交成功后无需签到。</p></div><div style="height:150px"></div></div></div></div><div class="fixed-foot"><p class="sum">“Rin”将加入 <b>左侧·机台 A</b>，新登记预计等待 <b>约 1 小时 5 分钟</b>。</p><div class="primary">完成并加入排队</div></div></div><figcaption><b>扫首页二维码：确认（每次询问的资料）</b><span>选择本次游玩偏好时用单选圆点的列表，“推荐”只标在允许他人加入，与终端相同；下方可保存为默认。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">加入排队<span class="kind-chip">现场扫码</span></h3><p class="steps"><span>选择玩家资料</span><span class="sep">›</span><span class="on">确认</span></p></div><div class="page-pad"><div class="player"><div class="pl-top"><span class="avatar" style="width:44px;height:44px;background:#FF9500;font-size:18px">K</span><div><b class="nm">Kai<span class="g" style="color:#2F7BD9">♂</span></b><span class="pl-sub">玩家编号 318806</span></div></div><div class=rows><div class="r"><span>默认游玩偏好</span><b>单人游玩</b></div><div class="r"><span>上次加入</span><b>左侧·机台 A·今天</b></div></div></div><div class="sec"><b>机台</b><span>已选择二维码所属的机台</span></div><div class="group"><div class="lrow"><div class="row-main"><b>左侧·机台 A</b><span>6 个等待位置·9 份登记</span></div><div class="row-wait"><span>新登记预计等待</span><b>约 1 小时 5 分钟</b></div></div></div><div class="sec"><b>本次游玩偏好</b></div><div class="jnote"><p>本次将使用“单人游玩”。</p><p>这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。</p></div><div class="group pad"><div class="tick"><span class="box"></span><div><b>前方的登记允许他人加入，却因这份登记单人游玩而独自占用一个等待位置时，允许后方的登记越过这份登记与前方的登记共同游玩。</b></div><svg class="ic help-ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></div></div><div class="jnote"><p>这份登记在现场扫码创建，提交成功后无需签到。</p></div><div style="height:150px"></div></div></div><div class="fixed-foot"><p class="sum">“Kai”将加入 <b>左侧·机台 A</b>，新登记预计等待 <b>约 1 小时 5 分钟</b>。</p><div class="primary">完成并加入排队</div></div></div><figcaption><b>扫机台二维码：确认</b><span>机台由二维码决定，只显示这一台，不能改选（与现在相同）。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回队列</span></div><div class="page-pad"><div class="done"><h3>正在等待现场终端确认</h3><p>请保持页面打开。现场终端会再次检查机台状态、玩家资料和重复登记，完成后会显示最终结果。</p><div class="spinner"></div></div></div></div></div><figcaption><b>提交以后</b><span>等待现场终端确认，与现在相同；不能重复提交。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回队列</span></div><div class="page-pad"><div class="done"><h3>已加入排队</h3><p>这份登记在现场扫码创建，无需签到。</p></div><div class="st t-blue"><b>约 35 分钟后游玩</b><span>右侧·机台 B·位置 B4</span></div></div><div class="fixed-foot"><div class="primary">查看排队状态</div></div></div></div><figcaption><b>已加入排队</b><span>这台设备记住这份资料和这份登记，“我的排队”随即出现（未登录时即为标记）。</span></figcaption></figure></div></section><section class='block'><h2>现场签到</h2><div class='phones'><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">现场签到</h3></div><div class="page-pad"><p class="page-intro">登录后，为本人待签到的线上登记完成签到。</p><label class="field-label">登录 QQ</label><div class="qq-row"><b>12345678</b><span class="text-link">更换 QQ</span></div><label class="field-label">账户密码</label><div class="input2 focus">••••••••</div><p class="hint link">忘记密码？</p></div><div class="fixed-foot"><div class="primary"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20v-.8a5.2 5.2 0 0 1 5.2-5.2h2a5.2 5.2 0 0 1 5.2 5.2v.8M15.8 10.8l2.3 2.3 4.1-4.6"/></svg>登录并签到</div></div></div></div><figcaption><b>登录并签到（第二步）</b><span>与玩家账户的登录相同：先输入 QQ，再输入密码（现在这里是一页同时填写）。已登录时扫码直接签到，没有这一页。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回队列</span></div><div class="page-pad"><div class="done"><h3>现场签到已完成</h3><p>这份线上登记已完成现场签到。</p></div><div class="st t-blue"><b>约 12 分钟后游玩</b><span>左侧·机台 A·位置 A3</span></div></div><div class="fixed-foot"><div class="primary">查看我的排队</div></div></div></div><figcaption><b>现场签到已完成</b><span>签到后显示预计时间和位置。</span></figcaption></figure></div></section><section class='block'><h2>创建、绑定和补全</h2><div class='phones'><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回选择玩家资料</span></div><div class="jhead"><h3 class="page-title">创建玩家资料</h3></div><div class="page-pad"><p class="page-intro">所有设置会保存到现场玩家资料库。</p><label class="field-label">玩家昵称</label><div class="input2 focus"><span class="ph">输入现场容易辨认的昵称</span></div><label class="field-label">性别</label><div class="seg"><span class="">男</span><span class="">女</span><span class="on">不愿透露</span></div><label class="field-label">QQ 号</label><div class="input2"><span class="ph">5 至 12 位数字</span></div><p class="hint">QQ 用于现场联系、Bot 识别和排队通知。</p><label class="field-label">默认游玩偏好</label><div class="seg"><span class="">单人游玩</span><span class="">允许他人加入</span><span class="on">每次询问</span></div><label class="field-label">QQ 显示范围</label><div class="seg"><span class="on">仅终端显示</span><span class="">允许网页端显示</span></div><label class="field-label">排队通知</label><div class="group"><div class="lrow"><div class="row-main"><b>接收排队通知</b><span>关闭后，不会向这名玩家发送下列通知。</span></div><span class="switch on"><i></i></span></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>轮到游玩</b><span>即将轮到、进入游玩位置和撤回至等待顺序。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>线上登记签到</b><span>签到时限将到，以及未签到时轮空和自动移除。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>登记变动</b><span>未到场、移除、转至其他机台、延后的结果，以及现场对这份登记的其他更改。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>机台和登记排队</b><span>所在机台停止、恢复使用，以及登记排队关闭。</span></div></div></div></div><p class="hint">排队通知显示在移动端上；QQ Bot 恢复后，也会以私信发送。</p><div style="height:150px"></div></div></div><div class="fixed-foot"><div class="primary">继续核对</div></div></div><figcaption><b>扫码时创建玩家资料</b><span>性别、默认游玩偏好、QQ 显示范围改用分段选择，一行放下（现在是竖排的整行按钮）。四类排队通知用勾选框，与玩家账户里相同。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div style="transform:translateY(-420px)"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">创建玩家账户</h3></div><div class="page-pad"><p class="page-intro">玩家账户包含玩家资料和登录密码。创建后，玩家资料会保存到当前机厅的玩家资料库；之后可以使用 QQ 和密码登录账户，自行修改资料。</p><label class="field-label">玩家昵称</label><div class="input2 focus"><span class="ph">输入现场容易辨认的昵称</span></div><label class="field-label">性别</label><div class="seg"><span class="">男</span><span class="">女</span><span class="on">不愿透露</span></div><label class="field-label">QQ 号</label><div class="input2"><span class="ph">5 至 12 位数字</span></div><p class="hint">QQ 用于登录玩家账户、现场联系和排队通知。</p><label class="field-label">默认游玩偏好</label><div class="seg"><span class="">单人游玩</span><span class="">允许他人加入</span><span class="on">每次询问</span></div><label class="field-label">账户密码</label><div class="input2"><span class="ph">至少 8 个字符</span></div><p class="hint">请设置本人能够记住的密码；忘记密码时，需要联系管理员重置。</p><label class="field-label">再次输入密码</label><div class="input2"><span class="ph">再次输入账户密码</span></div><p class="hint">创建玩家账户后，QQ 号会显示在网页端的登记详情中，现场终端默认不能编辑这份玩家资料；之后可以登录账户更改这两项设置。</p><label class="field-label">排队通知</label><div class="group"><div class="lrow"><div class="row-main"><b>接收排队通知</b><span>关闭后，不会向这名玩家发送下列通知。</span></div><span class="switch on"><i></i></span></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>轮到游玩</b><span>即将轮到、进入游玩位置和撤回至等待顺序。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>线上登记签到</b><span>签到时限将到，以及未签到时轮空和自动移除。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>登记变动</b><span>未到场、移除、转至其他机台、延后的结果，以及现场对这份登记的其他更改。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>机台和登记排队</b><span>所在机台停止、恢复使用，以及登记排队关闭。</span></div></div></div></div><p class="hint">排队通知显示在移动端上；QQ Bot 恢复后，也会以私信发送。</p><div style="height:150px"></div></div></div></div><div class="fixed-foot"><div class="primary">确认创建并绑定</div></div></div><figcaption><b>终端玩家资料库的“创建玩家资料”二维码（滚到密码）</b><span>与扫码时的创建页是同一张表，只多账户密码两项，QQ 显示范围按账户的默认值写成一句说明。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回</span></div><div class="jhead"><h3 class="page-title">绑定玩家账户</h3></div><div class="page-pad"><div class="player"><div class="pl-top"><span class="avatar" style="width:44px;height:44px;background:#30B0C7;font-size:18px">第</span><div><b class="nm">第二位玩家</b><span class="pl-sub">玩家编号 799702</span></div></div><div class=rows><div class="r"><span>绑定 QQ</span><b>22223333</b></div></div></div><p class="page-intro">请核对这是本人的现场玩家资料。设置密码后，这份资料将绑定玩家账户；之后使用 QQ 和密码登录。</p><label class="field-label">设置密码</label><div class="input2 focus"><span class="ph">至少 8 个字符</span></div><label class="field-label">再次输入密码</label><div class="input2"><span class="ph">再次输入密码</span></div></div><div class="fixed-foot"><div class="primary">确认绑定</div></div></div></div><figcaption><b>绑定玩家账户</b><span>扫描终端上本人登记的“绑定玩家账户”二维码后打开；现在是叠在队列上的弹窗，改为整页。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回选择玩家资料</span></div><div class="jhead"><h3 class="page-title">补全资料</h3></div><div class="page-pad"><p class="page-intro">确认 QQ 显示范围和排队通知设置后，才能继续使用这份资料。</p><div class="player"><div class="pl-top"><span class="avatar" style="width:44px;height:44px;background:#34C759;font-size:18px">M</span><div><b class="nm">Miki<span class="g" style="color:#2F7BD9">♂</span></b><span class="pl-sub">玩家编号 204577</span></div></div><div class=rows><div class="r"><span>QQ</span><b>10086520</b></div></div><p class="pc-note">原有 QQ 会继续保留，无需重新填写。</p></div><label class="field-label">QQ 显示范围</label><div class="seg"><span class="on">仅终端显示</span><span class="">允许网页端显示</span></div><label class="field-label">排队通知</label><div class="group"><div class="lrow"><div class="row-main"><b>接收排队通知</b><span>关闭后，不会向这名玩家发送下列通知。</span></div><span class="switch on"><i></i></span></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>轮到游玩</b><span>即将轮到、进入游玩位置和撤回至等待顺序。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>线上登记签到</b><span>签到时限将到，以及未签到时轮空和自动移除。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>登记变动</b><span>未到场、移除、转至其他机台、延后的结果，以及现场对这份登记的其他更改。</span></div></div></div><div class="lrow"><div class="tick"><span class="box on"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><div><b>机台和登记排队</b><span>所在机台停止、恢复使用，以及登记排队关闭。</span></div></div></div></div><p class="hint">排队通知显示在移动端上；QQ Bot 恢复后，也会以私信发送。</p><div style="height:150px"></div></div></div><div class="fixed-foot"><div class="primary">继续核对</div></div></div><figcaption><b>补全资料</b><span>选中“需要补全资料”的资料时先补全，再进入确认。</span></figcaption></figure><figure class="phone-fig"><div class="phone white"><div class="statusbar"></div><div class="screen"><div class="nav"><span class="back"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>返回队列</span></div><div class="page-pad"><div class="state-card"><h4>无法继续加入排队</h4><p>这张二维码已经更换，请扫描终端上正在显示的二维码。</p><div class="secondary">返回队列</div></div></div></div></div><figcaption><b>二维码已更换</b><span>扫描了旧照片里的二维码等情况；原因沿用服务端的句子。</span></figcaption></figure></div></section><section class='block'><h2>与现在不同的地方</h2><ul class='rules'><li><b>先选资料、后选机台</b>：线上加入的第一步不再选机台；确认页按“上次加入 › 新登记预计等待最短”预选，与终端和扫码登记相同。</li><li><b>未登录时不再以“为他人创建线上登记”开头</b>：第一步并列“登录玩家账户”和“使用 QQ 号查找玩家资料”；为他人创建的说明放在查找下方，确认页最后提醒取得本人同意。</li><li><b>本次游玩偏好照终端</b>：只有“每次询问”的资料才在这里选择，用单选圆点的列表，“推荐”只标在允许他人加入；其他资料写“本次将使用……”。</li><li><b>签到规则只在确认页完整写一次</b>；完成页和“我的排队”只写时限一句。</li><li><b>没有画出、照此处理的情况</b>：已登录时扫码，跳过第一步，直接用本人的资料进入确认；未登录但这台设备记得上次使用的资料时，扫码直接进入确认，“← 返回”回到第一步；“每次询问”的资料在线上加入时同样显示单选列表；停止使用或不能接收新登记的机台在列表中变灰，右侧写“不能选择”，点了说明原因；只能容纳一人游玩的机台写“……仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。”（终端原句）。</li><li><b>三处登录合一</b>：现场签到也先输入 QQ、再输入密码，与玩家账户相同。</li><li><b>创建玩家资料和创建玩家账户用同一张表</b>：分段选择代替竖排按钮；账户只多密码两项。绑定玩家账户改为整页。</li><li><b>新写的句子</b>：“登录后使用本人的玩家资料加入，到现场扫码即可签到。”“使用 QQ 号查找玩家资料”“为他人创建线上登记时，请先取得本人同意。……”（由现在的提示改写）、“这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。”（终端原句的“登记菜单”改为“我的排队”）、“已选择二维码所属的机台”“还没有玩家资料时，在这里创建。”“暂时不能线上加入排队”“无法继续加入排队”。</li></ul></section></main></body></html>
