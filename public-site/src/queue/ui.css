@@ -343,9 +343,9 @@ html.dark .q-app, html.dark .q-tokens {
 .q-consent .q-tick-text b { font-size: 13px; }
 .q-switch { flex: none; position: relative; width: 50px; height: 30px; border-radius: 15px; background: #e9e9eb; transition: background .18s; }
 html.dark .q-app .q-switch { background: #39393d; }
-.q-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: left .18s; }
+.q-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .18s; }
 .q-switch.is-on { background: #34c759; }
-.q-switch.is-on::after { left: 22px; }
+.q-switch.is-on::after { transform: translateX(20px); }
 .q-switch.is-off { opacity: .5; }
 
 /* ---------------------------------------------------------------- own registration */
@@ -460,3 +460,35 @@ html.dark .q-app .q-switch { background: #39393d; }
 .q-gender { margin-left: 4px; font-size: 14px; }
 .q-search input::-webkit-search-cancel-button, .q-search input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
 .q-qq-row .q-text-btn { min-height: 44px; padding: 0 14px; color: var(--q-blue); font-size: 14px; font-weight: 600; }
+
+/* --- Motion: only transform and opacity, a third of a second or less, none with 减弱动态效果.
+   Page changes are pictures the browser moves (pageRoute.js, html[data-page-move]): on a phone
+   the new page comes over from the right going forward and the old one leaves to the right going
+   back; a replaced page, and every change on a wide screen ("fade"), cross-fades. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .2s; }
+html[data-page-move="forward"]::view-transition-old(root), html[data-page-move="forward"]::view-transition-new(root),
+html[data-page-move="back"]::view-transition-old(root), html[data-page-move="back"]::view-transition-new(root) {
+  animation-duration: .3s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); mix-blend-mode: normal;
+}
+html[data-page-move="forward"]::view-transition-old(root) { animation-name: q-page-under; }
+html[data-page-move="forward"]::view-transition-new(root) { animation-name: q-page-in; }
+html[data-page-move="back"]::view-transition-old(root) { z-index: 1; animation-name: q-page-out; }
+html[data-page-move="back"]::view-transition-new(root) { animation-name: q-page-up; }
+@keyframes q-page-in { from { transform: translateX(100%); } }
+@keyframes q-page-under { to { transform: translateX(-30%); } }
+@keyframes q-page-out { to { transform: translateX(100%); } }
+@keyframes q-page-up { from { transform: translateX(-30%); } }
+/* Dialogs, the 更多 menu and the floating 我的排队 come in; they leave at once. */
+.q-dim { animation: q-fade-in .18s ease-out; }
+.q-menu { animation: q-menu-in .16s cubic-bezier(.2, .8, .2, 1); transform-origin: top right; }
+.q-dim > .q-dialog { animation: q-dialog-in .24s cubic-bezier(.2, .8, .2, 1); }
+.q-float { animation: q-float-in .24s cubic-bezier(.2, .8, .2, 1); }
+@keyframes q-fade-in { from { opacity: 0; } }
+@keyframes q-dialog-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+@keyframes q-float-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes q-menu-in { from { opacity: 0; transform: scale(.94); } }
+@media (prefers-reduced-motion: reduce) {
+  .q-dim, .q-dim > .q-dialog, .q-menu, .q-float { animation: none; }
+  .q-switch::after { transition: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+}
