@@ -52,6 +52,7 @@
 | [type-radius-review-2026-11.md](reviews/type-radius-review-2026-11.md) | 字号与圆角对照 |
 | [review-2026-11-27.md](reviews/review-2026-11-27.md) | 1.0.0 发布前的整体审查 |
 | [website-review-2026-11.md](reviews/website-review-2026-11.md)、[web-terminal-alignment-2026-11.md](reviews/web-terminal-alignment-2026-11.md) | 网页端审查、网页端与终端的功能对照 |
+| [web-current-2026-12.html](reviews/web-current-2026-12.html) | 网页端现状（1.1.5）：各页截图和问题，重画前的盘点 |
 | [terminal-performance-2026-11.md](reviews/terminal-performance-2026-11.md) | 现场终端卡顿排查 |
 
 ## 2026-11-30 仓库整理：新旧路径对照
