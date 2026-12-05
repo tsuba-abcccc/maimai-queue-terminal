@@ -58,6 +58,7 @@ export function createEmptyMachine(definition) {
     playing: [],
     waitingPositions: [],
     registrationCount: 0,
+    newRegistrationWaitMinutes: null,
     pairedMachineId: null,
     pairedWaitingSource: null
   }
@@ -283,6 +284,11 @@ export function normalizeMachine(definition, source) {
     registrationCount: playing.length + waitingPositions.reduce(
       (total, position) => total + position.registrations.length,
       0
+    ),
+    // 新登记预计等待 beside the machine's name, as on the terminal's home page (1.2.0 redraw);
+    // null where the terminal sent none (older terminals, or no estimate yet).
+    newRegistrationWaitMinutes: toNonNegativeInteger(
+      source.new_registration_estimated_wait_minutes ?? source.newRegistrationEstimatedWaitMinutes
     ),
     pairedMachineId: normalizePairedMachineId(
       source.paired_machine_id ?? source.pairedMachineId
@@ -836,6 +842,18 @@ export function queuePlayingLabel(machine, terminalOnline, nowMillis) {
   if (!startedAt) return base
   const minutes = Math.max(0, Math.floor((nowMillis - startedAt.getTime()) / 60000))
   return minutes === 0 ? `${base}·刚刚` : `${base}·已游玩 ${minutes} 分钟`
+}
+
+// The right side of the playing position's heading, as the terminal writes it (刚刚开始,
+// 已游玩 N 分钟); the heading itself stays 游玩位置 A (1.2.0 redraw). Empty with nobody playing.
+export function queuePlayingStatus(machine, terminalOnline, nowMillis) {
+  if (!machine.playing.length) return ''
+  if (!terminalOnline) return '状态待更新'
+  if (!machine.operational) return '已暂停'
+  const startedAt = parseDate(machine.playingStartedAt)
+  if (!startedAt) return ''
+  const minutes = Math.max(0, Math.floor((nowMillis - startedAt.getTime()) / 60000))
+  return minutes === 0 ? '刚刚开始' : `已游玩 ${minutes} 分钟`
 }
 
 export function queuePlayingOvertime(machine, terminalOnline, nowMillis) {

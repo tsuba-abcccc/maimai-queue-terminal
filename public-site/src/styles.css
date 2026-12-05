@@ -25,14 +25,17 @@ button:focus-visible, input:focus-visible { outline: 2px solid #007aff; outline-
 .standalone-queue-site {
   width: 100%;
   min-height: 100vh;
-  padding: 1px 16px 0;
   background: #f5f5f7;
 }
+
+/* The queue pages of 1.2.0 (.q-app, queue/ui.css) fill the width themselves; the scan and
+   profile pages keep their margins. */
+.standalone-queue-site > :not(.q-app) { margin: 1px 16px 0; }
 
 html.dark .standalone-queue-site { background: #000; }
 
 @media (max-width: 600px) {
-  .standalone-queue-site { padding-right: 10px; padding-left: 10px; }
+  .standalone-queue-site > :not(.q-app) { margin-right: 10px; margin-left: 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

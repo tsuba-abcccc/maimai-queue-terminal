@@ -1,10 +1,13 @@
 <script setup>
 import {
+  ArrowLeft,
   ChevronRight,
   CircleCheck,
+  EllipsisVertical,
   Info,
   MapPin,
   Pencil,
+  Plus,
   RefreshCw,
   TriangleAlert,
   UserPlus,
@@ -28,6 +31,13 @@ import PostponeChoiceCards from './PostponeChoiceCards.vue'
 import PreferenceOptions from './PreferenceOptions.vue'
 import RegistrationRenameForm from './RegistrationRenameForm.vue'
 import SoloPassTickBox from './SoloPassTickBox.vue'
+import QueueMachineCard from './QueueMachineCard.vue'
+import QueueLogPage from './QueueLogPage.vue'
+import QueueVenuePage from './QueueVenuePage.vue'
+import QueueInstallPage from './QueueInstallPage.vue'
+import { leavePage, openPage, pageRoute, replacePage } from './pageRoute.js'
+import { installOffered, siteUpdateWaiting } from './pwa.js'
+import './ui.css'
 import {
   PAIRED_QUEUE_LEAD_MINUTES,
   PAIRED_QUEUE_PILL,
@@ -178,6 +188,7 @@ import {
   queuePairedPreviewPosition,
   queuePlayingLabel,
   queuePlayingOvertime,
+  queuePlayingStatus,
   queuePositionEstimateText,
   queuePositionEstimateUnavailableText,
   queuePositionEstimateUncertain,
@@ -1051,7 +1062,7 @@ async function loadQueue(silent = false) {
     applyServerData(await response.json())
     if (playerAccount.value) await refreshLoggedInPlayerQueue()
     await refreshMarkedSelfLogs()
-    if (activeView.value === 'logs') await loadCurrentLogs(true)
+    if (pageRoute.name === 'log') await loadCurrentLogs(true)
   } catch {
     loadError.value = true
   } finally {
@@ -2581,6 +2592,10 @@ function normalizeOnlineProfile(source) {
     passingExplanationShown: source.passing_introduced === true,
     // The player's last answer to the passing tick box; the box starts from it.
     lastAllowsPassing: source.last_allows_passing === true,
+    // The machine this profile joined last, by its letter, and when; the confirm page selects it
+    // again, as the terminal does.
+    lastJoinedMachineId: source.last_joined_machine_id || null,
+    lastJoinedAt: Number(source.last_joined_at) || null,
     setupComplete: Number(source.setup_version ?? source.setupVersion ?? 0) >= 1
   }
 }
@@ -2628,6 +2643,7 @@ function resetOnlineJoin(audience = 'OTHER') {
   onlineJoinConfirming.value = false
   onlineJoinPendingRequest = null
   onlineJoinPollFailures = 0
+  onlineJoinMachineCaption.value = ''
 }
 
 function invalidateOnlineJoinConfirmation(message) {
@@ -2707,7 +2723,10 @@ function confirmOnlineJoinClosingWarning() {
     return
   }
   const machine = onlineJoinMachineOptions.value.find((candidate) => candidate.id === warning.machineId)
-  if (machine?.available) applyOnlineJoinMachine(machine)
+  if (machine?.available) {
+    applyOnlineJoinMachine(machine)
+    onlineJoinMachineCaption.value = '已改选'
+  }
 }
 
 function applyOnlineJoinMachine(machine) {
@@ -2736,10 +2755,6 @@ async function queryOnlineProfile() {
   const qqNumber = normalizeQqNumber(onlineJoinQq.value)
   if (!qqNumber) {
     onlineJoinError.value = '请输入 5 至 12 位数字的 QQ 号。'
-    return
-  }
-  if (!selectedOnlineJoinMachine.value?.available) {
-    onlineJoinError.value = '请选择当前可以接收新登记的机台。'
     return
   }
   onlineJoinLoading.value = true
@@ -2771,16 +2786,16 @@ async function queryOnlineProfile() {
       : []
     onlineJoinMachines.value = remoteMachines
     onlineJoinGroups.value = normalizeOnlineGroups(data, remoteMachines)
-    if (!onlineJoinMachines.value.some((machine) => machine.id === onlineJoinMachineId.value)) {
-      onlineJoinMachineId.value = firstAvailableOnlineMachineId()
-    }
     onlineJoinExistingRegistration.value = data.existing_registration ??
       data.existingRegistration ?? null
-    onlineJoinPreference.value = selectedOnlineJoinMachine.value?.capacity === 1
-      ? 'SOLO'
-      : profile.defaultPreference === 'ASK_EVERY_TIME'
+    // The profile comes first, the machine after (join-flow-redesign-2026-12): the confirm page
+    // selects one by the terminal's rule, and the preference follows it.
+    preselectOnlineJoinMachine(profile)
+    if (!selectedOnlineJoinMachine.value) {
+      onlineJoinPreference.value = profile.defaultPreference === 'ASK_EVERY_TIME'
         ? null
         : profile.defaultPreference
+    }
     onlineJoinStep.value = onlineJoinExistingRegistration.value ? 'EXISTING' : 'CONFIRM'
   } catch (error) {
     if (onlineJoinAudience.value === 'SELF' && onlineJoinStep.value === 'SELF_LOADING') {
@@ -2922,9 +2937,20 @@ function openExistingOnlineRegistration(registration = null) {
   closeOnlineJoin()
   if (!location) {
     loadQueue(true)
+    replacePage('')
     return
   }
   showMachineGroup(location.machine)
+  // The player's own registration is 我的排队; anybody else's opens over the queue.
+  if (
+    isMarkedRegistration(location.registration) &&
+    markedSelfLocation.value?.registration.registrationId === location.registration.registrationId
+  ) {
+    replacePage('mine')
+    syncOwnDetail()
+    return
+  }
+  replacePage('')
   openRegistration(
     location.machine,
     location.registration,
@@ -3181,14 +3207,826 @@ function resendOnlineJoin() {
   deliverOnlineJoin(pending.requestId, pending.payload, true)
 }
 
+// ================================================================ 1.2.0 pages
+// The website drawn again after the terminal (docs/plans/web-redesign-2026-12.md, mockups
+// docs/mockups/web-*-2026-12.html): the queue is the home page; the own registration and its
+// operations, 加入排队, the player account, the operation log and 机厅与系统 are full pages
+// (pageRoute.js); read-only details and last confirmations stay dialogs.
+const PAGE_NAMES = ['home', 'mine', 'join', 'account', 'log', 'venue', 'install']
+const knownPage = computed(() => PAGE_NAMES.includes(pageRoute.name))
+// Every page but the queue has the white background of the terminal's pages.
+const pageIsWhite = computed(() => knownPage.value && pageRoute.name !== 'home')
+const moreMenuOpen = ref(false)
+const moreMenuPosition = ref({ top: '64px', right: '14px' })
+const myCardElement = ref(null)
+const myCardVisible = ref(true)
+const joinUnavailableVisible = ref(false)
+const alreadyQueuedVisible = ref(false)
+// The machine whose details opened 加入排队; the confirm page selects it first.
+const onlineJoinPresetMachineId = ref('')
+// Why the confirm page selected its machine, as the terminal writes it under 机台.
+const onlineJoinMachineCaption = ref('')
+// A newer version of the website is waiting (the service worker, pwa.js).
+const siteUpdateAvailable = siteUpdateWaiting
+let myCardObserver = null
+
+const accountInitial = computed(() => (
+  Array.from(String(playerAccount.value?.profile?.nickname || '').trim())[0] || '玩'
+))
+
+// The terminal's top bar sentence: 2 台机台·当前共 15 份登记.
+const topCountLine = computed(() => (
+  `${machines.value.length} 台机台·当前共 ${totalRegistrationCount.value} 份登记`
+))
+
+const latestFeedback = computed(() => operationFeedback.value[0] || null)
+
+function feedbackTone(item) {
+  if (item.kind === 'success') return 'success'
+  if (item.kind === 'pending') return 'blue'
+  return 'warn'
+}
+
+function groupSummary(group) {
+  const count = group.machines.reduce((sum, machine) => sum + machine.registrationCount, 0)
+  return `机台 ${group.machines.map((machine) => machine.id).join('、')}·${count} 份登记`
+}
+
+// The configured name splits into the remark, shown in grey, and the machine: 左侧·机台 A.
+function machineRemark(machine) {
+  const index = machine.name.lastIndexOf('·')
+  return index > 0 ? machine.name.slice(0, index) : ''
+}
+
+function machineShortName(machine) {
+  const index = machine.name.lastIndexOf('·')
+  return index > 0 ? machine.name.slice(index + 1) : machine.name
+}
+
+// The colour of a registration tile, as the terminal's registration blocks: green for an online
+// registration not checked in, orange for 暂缓/轮空/暂时离开, deep yellow for a no-show record,
+// blue lines for one that may move or let others pass.
+function tileKind(registration, machine) {
+  const tone = registrationTone(registration)
+  if (tone === 'online') return 'online'
+  if (tone === 'absence') return 'absence'
+  if (tone === 'warning') return 'noshow'
+  if (registrationIsAnnounced(registration, machine) || registrationPassingText(registration, machine)) return 'moves'
+  return 'plain'
+}
+
+function machineNewWaitText(machine) {
+  if (snapshotStale.value || !terminalOnline.value || !machine.operational || !machine.synced) return ''
+  if (businessHoursClosingGrace.value || machine.newRegistrationWaitMinutes === null) return ''
+  return newRegistrationWaitText(machine.newRegistrationWaitMinutes)
+}
+
+function machineCountLine(machine) {
+  if (machine.synced && !machine.operational) {
+    const waiting = machine.waitingPositions.filter((position) => position.registrations.length).length
+    const head = machine.registrationCount > 0
+      ? `${waiting} 个等待位置·${machine.registrationCount} 份登记`
+      : '当前没有登记'
+    return formatMiddleDots(`${head}·停止原因：${stopReasonLabel(machine.stopReason, machine.stopReasonDetail)}`)
+  }
+  return machineSummary(machine)
+}
+
+// What QueueMachineCard reads of the page; the wording stays here.
+const machineCardText = {
+  playingStatus: (machine) => queuePlayingStatus(machine, terminalOnline.value, currentTime.value),
+  playingOvertime: (machine) => playingOvertime(machine),
+  positionLabel: (machine, position, index) => positionLabel(machine, position, index),
+  // Times are not shown while the queue is out of date (the notice above says so).
+  positionRight: (machine, position) => (
+    snapshotStale.value || !terminalOnline.value || !position.registrations.length
+      ? ''
+      : positionEstimateText(position.estimatedWaitMinutes, position.registrations, machine, position.estimatedWaitUncertain)
+  ),
+  registrationLabel: (registration, machine) => registrationLabel(registration, machine),
+  tileKind,
+  isSelf: (registration) => isMarkedRegistration(registration),
+  isNew: () => false,
+  previewState: (preview) => pairedPreviewTileState(preview),
+  countLine: machineCountLine,
+  newWaitText: machineNewWaitText,
+  closingGrace: () => businessHoursClosingGrace.value,
+  closingSoon: () => businessHoursClosingSoon.value && !businessHoursClosingGrace.value
+}
+
+function toggleMoreMenu(event) {
+  if (moreMenuOpen.value) {
+    moreMenuOpen.value = false
+    return
+  }
+  const rect = event.currentTarget.getBoundingClientRect()
+  moreMenuPosition.value = {
+    top: `${Math.round(rect.bottom + 6)}px`,
+    right: `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`
+  }
+  moreMenuOpen.value = true
+}
+
+// ---------------------------------------------------------------- 我的排队
+// Where the own registration is, in the card's words: 右侧·机台 B·位置 B1.
+function selfPlaceText(location) {
+  return compactMiddleDots(location.label).replace('·固定组合', '')
+}
+
+// The wait of the own registration, as its details count it.
+function selfWaitText(location) {
+  if (location.kind === 'PLAYING') return ''
+  const positionUpper = location.estimateUpper ?? null
+  const estimate = registrationWaitEstimate(location.registration, location.estimate, location.estimateUncertain, positionUpper)
+  return positionEstimateText(estimate.minutes, location.registrations, location.machine, estimate.uncertain)
+}
+
+// The colours of the card and the status block (web-frame-2026-12.html): blue as usual, green
+// for an online registration not checked in, orange for 暂缓/轮空/暂时离开, deep yellow for a
+// stopped machine, white when not in the queue or waiting for an update.
+function selfTone(location) {
+  if (!terminalOnline.value || !location) return 'gray'
+  if (!location.machine.operational) return 'warn'
+  const registration = location.registration
+  if (registration.onlineRegistrationPendingCheckIn) return 'green'
+  if (registration.temporarilyAway || registration.skipsOneTurn || registration.deferredOnce) return 'orange'
+  return 'blue'
+}
+
+// The state of the own registration: its title, the wait where the title is not the wait,
+// and the place. Only 游玩中, 暂时离开 and a stopped machine show no time, as on the terminal.
+function selfSummary(location) {
+  const registration = location.registration
+  const tone = selfTone(location)
+  const place = selfPlaceText(location)
+  const machinePlace = `${location.machine.name}·${place}`
+  if (!terminalOnline.value) {
+    return { tone, title: '队列状态等待更新', wait: '', place: machinePlace, placeShort: place }
+  }
+  if (!location.machine.operational) {
+    return { tone, title: `${location.machine.name} 已停止使用`, wait: '', place: place, placeShort: place }
+  }
+  const wait = selfWaitText(location)
+  if (registration.temporarilyAway) {
+    const skipped = registration.temporaryAwaySkippedTurns
+    return {
+      tone,
+      title: '当前处于暂时离开状态',
+      wait: '',
+      place: skipped > 0 ? `${machinePlace}·已轮空 ${skipped} 次` : machinePlace,
+      placeShort: place
+    }
+  }
+  if (location.kind === 'PLAYING') {
+    return { tone, title: '现在轮到本人游玩', wait: '', place: machinePlace, placeShort: place }
+  }
+  const special = registration.onlineRegistrationPendingCheckIn
+    ? '线上登记仍待现场签到'
+    : registration.skipsOneTurn
+      ? '将轮空一次'
+      : registration.deferredOnce ? '将暂缓一次' : ''
+  return special
+    ? { tone, title: special, wait, place: machinePlace, placeShort: place }
+    : { tone, title: wait, wait: '', place: machinePlace, placeShort: place }
+}
+
+const MARKED_SELF_FOOT = '标记仅保存在此浏览器中。'
+const MARKED_SELF_SESSION_FOOT = '标记仅在本次浏览期间保留。'
+// How long the outcome of a registration that left the queue stays on the card of a signed-in
+// player; afterwards the card is gone, as for a player who never joined.
+const SELF_OUTCOME_SHOWN_MS = 30 * 60 * 1000
+
+const myCard = computed(() => {
+  if (!hasSnapshot.value) return null
+  const location = markedSelfLocation.value
+  const marked = !accountSessionActive.value && Boolean(markedSelf.value)
+  const markedFoot = selfStorageAvailable.value ? MARKED_SELF_FOOT : MARKED_SELF_SESSION_FOOT
+  if (location) {
+    const summary = selfSummary(location)
+    const registration = location.registration
+    const lines = [summary.wait, summary.place].filter(Boolean)
+    let footStrong = ''
+    let foot = marked ? markedFoot : ''
+    if (!terminalOnline.value) {
+      foot = markedSelfStatusDetail()
+    } else if (!location.machine.operational) {
+      foot = `停止原因：${stopReasonLabel(location.machine.stopReason, location.machine.stopReasonDetail)}。登记顺序仍然保留。`
+    } else if (registration.onlineRegistrationPendingCheckIn) {
+      footStrong = `须在 ${onlineCheckIn.value.minutes} 分钟内、轮到游玩之前完成签到。`
+      foot = onlineCheckInHow(onlineCheckIn.value, accountSessionActive.value)
+    }
+    return {
+      tone: summary.tone,
+      name: registration.displayId,
+      title: summary.title,
+      lines,
+      place: summary.placeShort,
+      footStrong,
+      foot,
+      action: marked ? '取消标记' : '',
+      opens: true
+    }
+  }
+  // Not in the queue: a marked registration says what became of it; a signed-in player sees a
+  // card only while something has just happened to the registration.
+  if (markedSelfAmbiguous.value) {
+    return {
+      tone: 'gray',
+      name: accountSessionActive.value ? playerAccount.value?.profile?.nickname || '玩家账户' : markedSelf.value?.displayId || '',
+      title: markedSelfStatusTitle(),
+      lines: [],
+      foot: markedSelfStatusDetail(),
+      action: marked ? '取消标记' : '',
+      opens: false
+    }
+  }
+  if (accountSessionActive.value) {
+    const event = markedSelfLastEvent.value
+    const at = parseDate(event?.occurredAt)
+    if (!event || !at || currentTime.value - at.getTime() > SELF_OUTCOME_SHOWN_MS) return null
+    return {
+      tone: 'gray',
+      name: playerAccount.value?.profile?.nickname || '',
+      title: eventOutcomeTitle(event),
+      lines: [],
+      foot: event.detail,
+      action: '',
+      opens: false
+    }
+  }
+  if (!markedSelf.value) return null
+  return {
+    tone: 'gray',
+    name: markedSelf.value.displayId,
+    title: markedSelfStatusTitle(),
+    lines: [],
+    foot: markedSelf.value.queueId !== queueId.value
+      ? '使用相同昵称加入当前队列后，位置和预计时间会自动恢复更新。'
+      : '使用相同昵称再次加入排队后，位置和预计时间会自动恢复更新。',
+    action: '取消标记',
+    opens: false
+  }
+})
+
+// The card turns into the bar at the bottom once it has scrolled out of sight.
+watch(myCardElement, (element) => {
+  if (myCardObserver) myCardObserver.disconnect()
+  myCardObserver = null
+  myCardVisible.value = true
+  if (!element || typeof IntersectionObserver === 'undefined') return
+  myCardObserver = new IntersectionObserver(([entry]) => {
+    myCardVisible.value = entry.isIntersecting || entry.boundingClientRect.top > 0
+  })
+  myCardObserver.observe(element)
+})
+
+function openOwnRegistrationDetail(location, preserveAction = false) {
+  openRegistration(
+    location.machine,
+    location.registration,
+    selfPlaceText(location),
+    location.kind === 'PLAYING' ? null : location.estimate,
+    location.kind !== 'PLAYING' && location.estimateUncertain,
+    location.registrations,
+    location.commonPlayPreview,
+    location.kind === 'PLAYING',
+    preserveAction
+  )
+}
+
+// The page 我的排队 shows the own registration as selectedDetail, so that the operations of the
+// details (requestDetailAction and the rest) work on it unchanged; 查看日志 turns it into the
+// registration's log, as the details did.
+function syncOwnDetail() {
+  if (pageRoute.name !== 'mine') return
+  const location = markedSelfLocation.value
+  if (!location) return
+  const detail = selectedDetail.value
+  const same = detail?.registration?.registrationId === location.registration.registrationId
+  if (pageRoute.segments[1] === 'log') {
+    if (same && detail.kind === 'registrationLog') return
+    openOwnRegistrationDetail(location)
+    openRegistrationLog()
+    return
+  }
+  if (same && detail.kind === 'registration') return
+  openOwnRegistrationDetail(location, Boolean(pageRoute.segments[1]))
+}
+
+function openOwnRegistration() {
+  const location = markedSelfLocation.value
+  if (!location) return
+  moreMenuOpen.value = false
+  showMachineGroup(location.machine)
+  if (pageRoute.name === 'mine') {
+    replacePage('mine')
+    syncOwnDetail()
+    return
+  }
+  openPage('mine')
+}
+
+// A tile of the own registration opens 我的排队; any other opens its details over the queue.
+function openTile({ machine, registration, position = null, index = 0, playing = false }) {
+  if (
+    registration.registrationId && isMarkedRegistration(registration) &&
+    markedSelfLocation.value?.registration.registrationId === registration.registrationId
+  ) {
+    openOwnRegistration()
+    return
+  }
+  if (playing) {
+    openRegistration(machine, registration, `游玩位置 ${machine.id}`, null, false, machine.playing, null, true)
+    return
+  }
+  openRegistration(
+    machine,
+    registration,
+    `位置 ${machine.id}${index + 1}`,
+    position.estimatedWaitMinutes,
+    position.estimatedWaitUncertain,
+    position.registrations,
+    position.commonPlayPreview
+  )
+}
+
+// 标记为自己 in the details of a registration: the registration becomes 我的排队 at once.
+function markAndOpenOwn(registration) {
+  requestMarkAsSelf(registration)
+  if (!pendingSelfRegistration.value) openOwnRegistration()
+}
+
+const ownDetail = computed(() => {
+  const detail = selectedDetail.value
+  if (pageRoute.name !== 'mine' || !detail) return null
+  if (!['registration', 'registrationLog'].includes(detail.kind)) return null
+  return isMarkedRegistration(detail.registration) ? detail : null
+})
+
+// The details over the queue never show the own registration: its tile opens 我的排队.
+const isOwnDetail = computed(() => {
+  const detail = selectedDetail.value
+  return Boolean(detail && ['registration', 'registrationLog'].includes(detail.kind) &&
+    isMarkedRegistration(detail.registration))
+})
+
+const ownAccountRegistration = computed(() => (
+  ownDetail.value && accountSessionActive.value
+    ? accountQueueRegistrationFor(ownDetail.value.registration)
+    : null
+))
+
+// The status block of 我的排队 (web-operations-2026-12.html): the title, then the time and the
+// place in one line, then what the terminal says of the state, with the bold part set apart.
+const ownStatus = computed(() => {
+  const location = markedSelfLocation.value
+  if (!ownDetail.value || !location) return { tone: 'gray', title: '', line: '', parts: null }
+  const summary = selfSummary(location)
+  const registration = location.registration
+  const special = !terminalOnline.value || !location.machine.operational ||
+    registration.onlineRegistrationPendingCheckIn || registration.temporarilyAway ||
+    registration.skipsOneTurn || registration.deferredOnce
+  // “当前没有共同游玩的登记” only where the registration lets others join.
+  const partner = special || (registration.preference === 'SOLO' && !location.registrations.some((other) => (
+    other.registrationId !== registration.registrationId
+  ))) ? '' : markedSelfPartnerText.value
+  const line = [summary.wait, summary.place, partner].filter(Boolean).join('·')
+  const parts = special
+    ? markedSelfStatusParts()
+    : accountPairedQueueStatusParts(ownAccountRegistration.value)
+  return {
+    tone: summary.tone,
+    title: summary.title,
+    line: formatMiddleDots(line),
+    parts: parts && (parts.before || parts.highlighted || parts.after) ? parts : null
+  }
+})
+
+// The round buttons of 我的排队, in the order of the terminal's registration menu.
+const ownOperations = computed(() => {
+  const registration = ownAccountRegistration.value
+  if (!registration) return []
+  const reason = (mode) => Boolean(detailActionUnavailableReason(registration, mode))
+  const operations = []
+  if (!registration.online_registration_pending_check_in) {
+    if (registration.machine_capacity > 1 || accountPairedMachineName(registration)) {
+      // The current preference in grey under the name, so that the button says what it changes
+      // (maintainer, 2026-12-05: “更改游玩偏好 单人游玩”); the same on the terminal and the app.
+      operations.push({
+        key: 'preference',
+        icon: 'change-preference',
+        label: '更改游玩偏好',
+        sub: preferenceLabel(ownDetail.value.registration),
+        off: reason('preference'),
+        run: openOwnPreference
+      })
+    }
+    if (registration.position !== 'PLAYING') {
+      const others = detailOtherMachines(registration)
+      operations.push({
+        key: 'transfer',
+        icon: 'transfer',
+        label: '转至',
+        second: others.length === 1 ? others[0].name : '其他机台',
+        off: Boolean(detailTransferUnavailableReason(registration)),
+        run: openOwnTransfer
+      })
+    }
+    const cancel = registration.deferred_once
+      ? ['cancel_defer', '取消暂缓一次']
+      : registration.skips_one_turn
+        ? ['cancel_skip_one_turn', '取消轮空一次']
+        : registration.temporarily_away ? ['cancel_temporary_leave', '取消暂时离开'] : null
+    if (cancel) {
+      operations.push({
+        key: cancel[0],
+        icon: 'postpone',
+        label: cancel[1],
+        off: reason(cancel[0]),
+        run: () => {
+          cancelDetailPostponement(cancel[0])
+          afterOwnSubmit()
+        }
+      })
+    } else if (registration.position !== 'PLAYING') {
+      operations.push({ key: 'postpone', icon: 'postpone', label: '延后游玩', off: reason('postpone'), run: openOwnPostpone })
+    }
+  }
+  operations.push({
+    key: 'leave',
+    icon: 'leave-queue',
+    label: '退出排队',
+    danger: true,
+    off: reason('leave'),
+    run: () => requestDetailAction('leave')
+  })
+  return operations
+})
+
+// Why the buttons are grey, under them, as the terminal says it (现场终端暂时离线……).
+const ownOperationsReason = computed(() => {
+  const registration = ownAccountRegistration.value
+  if (!registration || detailActionError.value) return ''
+  if (registration.machine_operational === false) return STOPPED_MACHINE_ACTION_NOTICE
+  return detailActionUnavailableReason(registration, 'leave')
+})
+
+// The progress line while a command on the own registration runs.
+const ownRunNotice = computed(() => {
+  const run = queueCommandRun.value
+  const registrationId = ownDetail.value?.registration.registrationId
+  return run && registrationId && run.registrationId === registrationId ? detailActionNoticeText.value : ''
+})
+
+const ownPostponeCards = computed(() => {
+  const registration = ownAccountRegistration.value
+  if (!registration) return []
+  return postponeChoiceCards(
+    playerAccountQueueState.value?.queue?.queue_rules,
+    (mode) => detailActionUnavailableReason(registration, mode)
+  )
+})
+
+function openOwnPreference() {
+  const registration = ownAccountRegistration.value
+  if (!registration) return
+  openDetailPreferenceAction(registration)
+  if (detailActionMode.value === 'preference') openPage('mine/preference')
+}
+
+function openOwnTransfer() {
+  const registration = ownAccountRegistration.value
+  if (!registration) return
+  requestDetailTransfer(registration)
+  // With one other machine the confirmation opens at once over 我的排队.
+  if (detailActionMode.value === 'transfer' && !detailActionTargetMachineId.value) openPage('mine/transfer')
+}
+
+function openOwnPostpone() {
+  requestDetailAction('postpone')
+  if (detailActionMode.value === 'postpone') openPage('mine/postpone')
+}
+
+function openOwnRename() {
+  requestDetailAction('rename')
+  if (detailActionMode.value === 'rename') openPage('mine/rename')
+}
+
+function openFriendPair() {
+  const registration = ownAccountRegistration.value
+  if (!registration) return
+  const entry = detailFriendPairEntry(registration)
+  if (entry.reason) {
+    detailActionError.value = entry.reason
+    return
+  }
+  requestDetailFriendPair(registration)
+  if (detailActionMode.value === 'friend_pair') openPage('mine/friend')
+}
+
+function chooseOwnTransferTarget(row) {
+  if (row.reason) {
+    detailActionError.value = row.reason
+    return
+  }
+  detailActionError.value = ''
+  chooseDetailTransferTarget(row)
+}
+
+function confirmOwnPreferenceChange() {
+  const registration = ownAccountRegistration.value
+  if (!registration || detailPreferenceChangeIsEmpty(registration)) return
+  confirmDetailPreferenceChange(registration)
+  afterOwnSubmit()
+}
+
+// Once a command has been sent the operation is done here: back to 我的排队, where the progress
+// line and then the result banner tell how it went. A refused one stays, saying why.
+function afterOwnSubmit() {
+  if (!detailActionSubmitting.value) return
+  detailActionMode.value = null
+  detailActionTargetMachineId.value = ''
+  if (pageRoute.name === 'mine' && pageRoute.segments[1]) leavePage('mine')
+}
+
+// The last confirmation of an operation, a dialog over its page as on the terminal.
+const ownConfirmation = computed(() => {
+  const registration = ownAccountRegistration.value
+  const mode = detailActionMode.value
+  if (!registration || !mode) return null
+  if (mode === 'leave' || POSTPONE_CONFIRMATION_MODES.includes(mode)) {
+    const prompt = detailActionPrompt(registration, mode)
+    if (!prompt) return null
+    return {
+      title: prompt.title,
+      icon: mode === 'leave' ? 'leave-queue' : null,
+      lines: [prompt.detail],
+      limit: prompt.limitNotice || '',
+      note: prompt.note || '',
+      confirm: prompt.confirm,
+      danger: mode === 'leave',
+      run: () => {
+        submitDetailQueueAction(registration, prompt.operation, prompt.extra || {})
+        afterOwnSubmit()
+      }
+    }
+  }
+  if (mode === 'transfer' && detailActionTargetMachineId.value) {
+    const prompt = detailTransferPrompt(registration)
+    if (!prompt) return null
+    return {
+      title: prompt.title,
+      icon: 'transfer',
+      lines: prompt.details.slice(0, 1),
+      warning: prompt.warning,
+      afterLines: prompt.details.slice(1),
+      reason: detailTransferTargetReason(registration),
+      confirm: prompt.confirm || '确认转至其他机台',
+      run: () => {
+        submitDetailTransfer(registration)
+        afterOwnSubmit()
+      }
+    }
+  }
+  if (mode === 'release_pair') {
+    const prompt = detailReleasePairPrompt(registration)
+    return {
+      title: prompt.title,
+      icon: 'dissolve-pair',
+      lines: [prompt.detail],
+      confirm: prompt.confirm,
+      run: () => {
+        submitDetailPreferenceChange(registration)
+        afterOwnSubmit()
+      }
+    }
+  }
+  return null
+})
+
+function cancelOwnConfirmation() {
+  const mode = detailActionMode.value
+  detailActionError.value = ''
+  if (POSTPONE_CONFIRMATION_MODES.includes(mode)) detailActionMode.value = 'postpone'
+  else if (mode === 'release_pair') detailActionMode.value = 'preference'
+  else if (mode === 'transfer' && pageRoute.segments[1] === 'transfer') detailActionTargetMachineId.value = ''
+  else {
+    detailActionMode.value = null
+    detailActionTargetMachineId.value = ''
+  }
+}
+
+// The mode each page of an operation belongs to; a page reached without it (the browser's
+// forward button, a link) goes back to 我的排队.
+const OWN_PAGE_MODES = {
+  preference: ['preference', 'release_pair'],
+  transfer: ['transfer'],
+  postpone: ['postpone', ...POSTPONE_CONFIRMATION_MODES],
+  rename: ['rename'],
+  friend: ['friend_pair'],
+  log: [null]
+}
+
+watch(() => pageRoute.path, (path, previousPath = '') => {
+  moreMenuOpen.value = false
+  const [name, sub = ''] = pageRoute.segments
+  const [previousName, previousSub = ''] = String(previousPath).split('/')
+  onlineJoinVisible.value = name === 'join'
+  if (name !== 'join') onlineJoinClosingWarning.value = null
+  playerAccountDialogVisible.value = name === 'account'
+  if (name === 'mine') {
+    if (previousName === 'mine' && previousSub !== sub && !sub) {
+      // Back from an operation: nothing of it stays open.
+      detailActionMode.value = null
+      detailActionTargetMachineId.value = ''
+      detailActionError.value = ''
+    }
+    syncOwnDetail()
+    if (sub && OWN_PAGE_MODES[sub] && !OWN_PAGE_MODES[sub].includes(detailActionMode.value) && sub !== 'log') {
+      replacePage('mine')
+    }
+    return
+  }
+  if (previousName === 'mine' && isOwnDetail.value) closeDetail()
+  if (name === 'log' && previousName !== 'log') loadCurrentLogs(true)
+  if (name === 'venue' && previousName !== 'venue') loadClientVersions()
+})
+
+watch(markedSelfLocation, () => {
+  if (pageRoute.name === 'mine') syncOwnDetail()
+})
+
+// ---------------------------------------------------------------- 加入排队
+function startJoin(machine = null) {
+  moreMenuOpen.value = false
+  if (!onlineRegistrationAvailable.value) {
+    closeDetail()
+    joinUnavailableVisible.value = true
+    return
+  }
+  // A signed-in player already in the queue is told so first, as the terminal does.
+  if (accountSessionActive.value && markedSelfLocation.value) {
+    closeDetail()
+    alreadyQueuedVisible.value = true
+    return
+  }
+  onlineJoinPresetMachineId.value = machine?.id || ''
+  closeDetail()
+  openPage('join')
+  openOnlineJoin()
+}
+
+const alreadyQueuedText = computed(() => {
+  const location = markedSelfLocation.value
+  if (!location) return ''
+  return `这名玩家已经有一份有效登记，不能重复加入。“${location.registration.displayId}”当前在 ${location.machine.name} 的${selfPlaceText(location)}。`
+})
+
+function alreadyQueuedForOther() {
+  alreadyQueuedVisible.value = false
+  onlineJoinPresetMachineId.value = ''
+  openPage('join')
+  beginOtherOnlineJoin()
+}
+
+function alreadyQueuedOpenOwn() {
+  alreadyQueuedVisible.value = false
+  openOwnRegistration()
+}
+
+const joinPageTitle = '加入排队'
+
+function leaveJoin() {
+  closeOnlineJoin()
+  leavePage('')
+}
+
+// The machine the confirm page selects: the one whose details opened 加入排队, else the one the
+// profile joined last, else the shortest new wait; never one that cannot take a registration
+// or may end after closing time (as the terminal's preselectJoinMachine).
+function preselectOnlineJoinMachine(profile) {
+  const options = onlineJoinMachineOptions.value
+  const candidates = options.filter((machine) => machine.available && !onlineJoinLikelyAfterClosing(machine))
+  const preset = options.find((machine) => (
+    machine.id === onlineJoinPresetMachineId.value && machine.available
+  )) || null
+  const last = profile?.lastJoinedMachineId
+    ? candidates.find((machine) => machine.id === profile.lastJoinedMachineId) || null
+    : null
+  const shortest = [...candidates].sort((first, second) => (
+    (first.estimatedWaitMinutes ?? Number.MAX_SAFE_INTEGER) - (second.estimatedWaitMinutes ?? Number.MAX_SAFE_INTEGER)
+  ))[0] || null
+  const chosen = preset || last || shortest
+  onlineJoinMachineId.value = chosen ? chosen.id : ''
+  onlineJoinMachineCaption.value = !chosen
+    ? ''
+    : preset
+      ? '已选择从机台详情进入的机台'
+      : last
+        ? '已选择上次加入的机台'
+        : profile && !profile.lastJoinedMachineId
+          ? '没有上次加入的记录，已选择新登记预计等待最短的机台'
+          : '已选择新登记预计等待最短的机台'
+  if (chosen) applyOnlineJoinMachine(chosen)
+}
+
+function chooseOnlineJoinMachine(machine) {
+  if (machine.id === onlineJoinMachineId.value) return
+  selectOnlineJoinMachine(machine)
+  if (onlineJoinMachineId.value === machine.id) onlineJoinMachineCaption.value = '已改选'
+}
+
+// 上次加入 on the player card: the machine and the day, as the terminal's profile card.
+const onlineJoinLastJoinedText = computed(() => {
+  const profile = onlineJoinProfile.value
+  if (!profile?.lastJoinedMachineId) return '没有记录'
+  const machine = onlineJoinMachineOptions.value.find((candidate) => candidate.id === profile.lastJoinedMachineId)
+  const name = machine?.name || `机台 ${profile.lastJoinedMachineId}`
+  const at = profile.lastJoinedAt ? new Date(profile.lastJoinedAt) : null
+  if (!at || Number.isNaN(at.getTime())) return name
+  const today = new Date(currentTime.value)
+  const days = Math.round((
+    new Date(today.getFullYear(), today.getMonth(), today.getDate()) -
+    new Date(at.getFullYear(), at.getMonth(), at.getDate())
+  ) / 86400000)
+  const day = days <= 0 ? '今天' : days === 1 ? '昨天' : `${days} 天前`
+  return `${name}·${day}`
+})
+
+// Why 完成并加入排队 is grey, in the summary line above it.
+const onlineJoinBlockedReason = computed(() => {
+  if (onlineJoinStep.value !== 'CONFIRM') return ''
+  if (!selectedOnlineJoinMachine.value?.available) return '请选择当前可以接收新登记的机台。'
+  if (onlineJoinNeedsPreference.value && !['SOLO', 'OPEN_TO_JOIN'].includes(onlineJoinPreference.value)) {
+    return '请选择本次游玩偏好。'
+  }
+  return ''
+})
+
+// Where the new registration stands, on 线上登记已完成.
+const onlineJoinResultPlace = computed(() => {
+  const registrationId = onlineJoinResultRegistrationId.value
+  if (!registrationId) return ''
+  const location = registrationLocations.value.find(({ registration }) => registration.registrationId === registrationId)
+  return location ? `${location.machine.name}·${selfPlaceText(location)}` : ''
+})
+
+function finishOnlineJoin() {
+  const registrationId = onlineJoinResultRegistrationId.value
+  if (onlineJoinAudience.value === 'SELF' && registrationId) {
+    openExistingOnlineRegistration({ registration_id: registrationId })
+    return
+  }
+  closeOnlineJoin()
+  replacePage('')
+}
+
+// ---------------------------------------------------------------- 更多
+// 今日闭店 in 机厅与系统: the closing time of the business hours in force, as 22:00.
+const venueClosesAtText = computed(() => {
+  if (!businessHours.value.enabled) return ''
+  const closesAt = parseDate(businessHours.value.closesAt)
+  if (!closesAt) return ''
+  return `${String(closesAt.getHours()).padStart(2, '0')}:${String(closesAt.getMinutes()).padStart(2, '0')}`
+})
+
+// 最后上报 of the terminal: when the queue on this page was taken.
+const terminalLastReportText = computed(() => {
+  const at = parseDate(capturedAt.value)
+  if (!at) return ''
+  return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+})
+
+const logPageText = {
+  fullTimeText: (value) => fullTimeText(value),
+  machineLabel: (event) => logMachineLabel(event),
+  eventTypeLabel: (type) => eventTypeLabel(type),
+  sourceLabel: (source) => operationSourceLabel(source),
+  isSelf: (event) => eventIsMarkedSelf(event)
+}
+
+onBeforeUnmount(() => {
+  if (myCardObserver) myCardObserver.disconnect()
+})
+
+function closeAccountPage() {
+  closePlayerAccount()
+  leavePage('')
+}
+
+// Escape closes what lies on top: a menu or a dialog. Pages are left with 返回 or the browser.
 function handleKeydown(event) {
   if (event.key !== 'Escape') return
-  if (playerAccountDialogVisible.value) return
-  if (onlineJoinClosingWarning.value) onlineJoinClosingWarning.value = null
-  else if (onlineJoinVisible.value) closeOnlineJoin()
-  else if (versionDialogVisible.value) closeVersionDialog()
+  if (moreMenuOpen.value) moreMenuOpen.value = false
+  else if (alreadyQueuedVisible.value) alreadyQueuedVisible.value = false
+  else if (joinUnavailableVisible.value) joinUnavailableVisible.value = false
+  else if (onlineJoinClosingWarning.value) onlineJoinClosingWarning.value = null
   else if (pendingSelfRegistration.value) pendingSelfRegistration.value = null
-  else closeDetail()
+  else if (pageRoute.name === 'mine' && ownConfirmation.value) cancelOwnConfirmation()
+  else if (pageRoute.name === 'home' && selectedDetail.value) {
+    if (selectedDetail.value.kind === 'registrationLog') closeRegistrationLog()
+    else closeDetail()
+  }
 }
 
 onMounted(async () => {
@@ -3198,11 +4036,12 @@ onMounted(async () => {
   onSiteMachine.value = onSiteCode.value ? query.get('machine') || '' : ''
   mobileProfileCreationToken.value = query.get('player_profile_creation') || ''
   playerAccountBindingToken.value = query.get('account_binding') || ''
-  playerAccountDialogVisible.value = Boolean(playerAccountBindingToken.value)
   if (playerAccountBindingToken.value) {
     const url = new URL(window.location.href)
     url.searchParams.delete('account_binding')
+    url.hash = '#/account'
     window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+    replacePage('account')
   }
   if (mobileRegistrationToken.value || onSiteCode.value || mobileProfileCreationToken.value) {
     await nextTick()
@@ -3211,6 +4050,18 @@ onMounted(async () => {
   restoreMarkedSelf()
   await loadQueue()
   await refreshLoggedInPlayerSession()
+  // A page opened directly (a bookmark, a reload) starts as its entry would.
+  if (pageRoute.name === 'join') {
+    if (onlineRegistrationAvailable.value) openOnlineJoin()
+    else replacePage('')
+  } else if (pageRoute.name === 'log') {
+    loadCurrentLogs(true)
+  } else if (pageRoute.name === 'venue') {
+    loadClientVersions()
+  } else if (pageRoute.name === 'mine' && pageRoute.segments[1] && pageRoute.segments[1] !== 'log') {
+    replacePage('mine')
+  }
+  syncOwnDetail()
   refreshTimer = window.setInterval(() => loadQueue(true), REFRESH_INTERVAL)
   clockTimer = window.setInterval(() => { currentTime.value = Date.now() }, 30000)
   window.addEventListener('keydown', handleKeydown)
@@ -3230,397 +4081,531 @@ onBeforeUnmount(() => {
   <MobileRegistrationFlow v-if="mobileRegistrationToken || onSiteCode" :token="mobileRegistrationToken"
     :on-site-code="onSiteCode" :on-site-machine="onSiteMachine" />
   <MobileProfileCreationFlow v-else-if="mobileProfileCreationToken" :token="mobileProfileCreationToken" />
-  <main v-else class="queue-panel">
-    <header class="queue-header">
-      <div class="queue-heading">
-        <span v-if="venueHeading" class="queue-venue">
-          {{ venueHeading.name }}
-        </span>
-        <h1>排队登记</h1>
-        <p>
-          <span>{{ machineCountSummary }}</span>
-          <template v-if="hasSnapshot">
-            <span class="queue-heading-separator" aria-hidden="true"></span>
-            <strong>当前共 {{ totalRegistrationCount }} 份登记</strong>
-          </template>
-        </p>
-      </div>
+  <div v-else class="q-app" :class="{ 'q-white': pageIsWhite }">
+    <div class="q-shell">
 
-      <div class="queue-toolbar">
-        <div class="queue-view-tabs" aria-label="页面内容">
-          <button :class="{ active: activeView === 'queue' }" type="button" @click="switchView('queue')">
-            排队状态
-          </button>
-          <button :class="{ active: activeView === 'logs' }" type="button" @click="switchView('logs')">
-            <!-- The icon of 查看日志, a page of records; a clock would read as 延后 (maintainer, 2026-11-28). -->
-            <OperationIcon name="log" :size="15" />
-            操作日志
-          </button>
-        </div>
-        <div class="queue-system" :class="{ 'is-stale': snapshotStale }">
-          <time :datetime="capturedAt || undefined">{{ capturedTimeText }}</time>
-          <div class="queue-system-status">
-            <template v-if="availability">
-              <span class="queue-system-divider" aria-hidden="true"></span>
-              <span class="queue-availability" :class="`is-${availability.tone}`">
-                <span aria-hidden="true"></span>
-                {{ availability.label }}
+      <!-- ============================================================ 首页 -->
+      <template v-if="pageRoute.name === 'home' || !knownPage">
+        <header class="q-top">
+          <div class="q-top-row">
+            <h1>{{ venueHeading?.name || '排队登记' }}</h1>
+            <button v-if="accountSessionActive" class="q-account-btn" type="button" aria-label="打开玩家账户"
+              @click="openPage('account')">
+              <span class="q-avatar" :style="{ width: '36px', height: '36px', fontSize: '16px' }">
+                <img v-if="playerAccount?.profile?.avatar_url" :src="playerAccount.profile.avatar_url" alt="" />
+                <template v-else>{{ accountInitial }}</template>
               </span>
-            </template>
+            </button>
+            <button v-else class="q-login-btn" type="button" @click="openPage('account')">登录</button>
           </div>
-          <div class="queue-system-actions">
-            <button
-              class="queue-version-button"
-              type="button"
-              aria-label="打开玩家账户"
-              title="玩家账户"
-              @click="openPlayerAccount"
-            >
-              <UserRound :size="18" aria-hidden="true" />
-            </button>
-            <button
-              class="queue-version-button"
-              type="button"
-              aria-label="查看机厅与系统信息"
-              title="机厅与系统"
-              @click="openVersionDialog"
-            >
-              <Info :size="18" aria-hidden="true" />
-            </button>
-            <button
-              class="queue-refresh"
-              type="button"
-              :disabled="refreshing"
-              aria-label="刷新排队状态"
-              title="刷新排队状态"
-              @click="activeView === 'logs' ? loadCurrentLogs(true) : loadQueue()"
-            >
-              <RefreshCw :size="18" :class="{ spinning: refreshing || logsLoading }" aria-hidden="true" />
-            </button>
+          <div class="q-top-row q-top-second">
+            <p>{{ topCountLine }}</p>
+            <div class="q-btn-group">
+              <button class="q-g-main" :class="{ 'is-off': !onlineRegistrationAvailable }" type="button" @click="startJoin()">
+                <Plus :size="17" aria-hidden="true" />加入排队
+              </button>
+              <button class="q-g-more" type="button" aria-label="更多" @click="toggleMoreMenu">
+                <EllipsisVertical :size="18" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div v-if="siteUpdateAvailable" class="q-notice t-blue">
+          <div><b>网页端已更新</b><span>重新载入后使用新版本。</span></div>
+          <button class="q-act" type="button" @click="reloadPage">重新载入</button>
+        </div>
+        <div v-if="hasSnapshot && testData" class="q-notice t-warn">
+          <div><b>{{ TEST_NOTICE_TITLE }}</b><span>{{ TEST_NOTICE_TEXT }}</span></div>
+        </div>
+        <div v-if="hasSnapshot && (snapshotStale || loadError)" class="q-notice t-warn">
+          <div>
+            <b>{{ loadError ? '连接已中断' : '队列数据已过期' }}</b>
+            <span>{{ capturedTimeText }}。以下内容仅供辨认，时间估算已暂停显示{{ loadError ? '；恢复连接后会自动刷新' : '' }}。</span>
           </div>
         </div>
-      </div>
-    </header>
-
-    <section v-if="hasSnapshot && testData" class="queue-test-notice" aria-live="polite">
-      <TriangleAlert :size="17" aria-hidden="true" />
-      <div>
-        <strong>{{ TEST_NOTICE_TITLE }}</strong>
-        <span>{{ TEST_NOTICE_TEXT }}</span>
-      </div>
-    </section>
-
-    <section v-if="hasSnapshot && snapshotStale" class="queue-stale-notice" aria-live="polite">
-      <TriangleAlert :size="17" aria-hidden="true" />
-      <div>
-        <strong>队列数据已过期</strong>
-        <span>{{ capturedTimeText }}。以下内容仅供辨认，时间估算已暂停显示。</span>
-      </div>
-    </section>
-
-    <section v-if="activeSelfIdentity" class="queue-self" :class="[`is-${markedSelfTone()}`, { 'is-clickable': markedSelfLocation }]"
-      :role="markedSelfLocation ? 'button' : undefined" :tabindex="markedSelfLocation ? 0 : undefined"
-      aria-live="polite" @click="openActiveSelfDetail"
-      @keydown.enter.self.prevent="openActiveSelfDetail" @keydown.space.self.prevent="openActiveSelfDetail">
-      <div class="queue-self-icon" aria-hidden="true">
-        <UserRoundCheck :size="22" />
-      </div>
-      <div class="queue-self-main">
-        <span class="queue-self-eyebrow">我的排队</span>
-        <h2>{{ activeSelfIdentity.displayId }}</h2>
-        <strong class="queue-self-status-badge">{{ markedSelfStatusTitle() }}</strong>
-        <p v-if="markedSelfStatusDetail()">{{ markedSelfStatusParts().before }}<strong v-if="markedSelfStatusParts().highlighted">{{ markedSelfStatusParts().highlighted }}</strong>{{ markedSelfStatusParts().after }}</p>
-        <div v-if="markedSelfLocation" class="queue-self-facts">
-          <span><MapPin :size="13" aria-hidden="true" />{{ markedSelfLocation.label }}</span>
-          <span v-if="markedSelfLocation.registration.noShowCount > 0">
-            <TriangleAlert :size="13" aria-hidden="true" />
-            {{ noShowResultLabel(markedSelfLocation.registration) }}
-          </span>
-          <span v-if="markedSelfLocation.registrations.length > 1">
-            <Users :size="13" aria-hidden="true" />共同游玩
-          </span>
-          <span v-if="!accountSessionActive && !selfStorageAvailable" class="is-warning">
-            仅在本次浏览期间保留
-          </span>
-        </div>
-      </div>
-      <button v-if="!accountSessionActive" class="queue-self-clear" type="button" @click.stop="clearMarkedSelf">取消标记</button>
-      <span v-else class="queue-self-account-badge">已登录</span>
-    </section>
-
-    <section v-if="operationFeedback.length" class="queue-feedback" aria-live="polite">
-      <header>
-        <strong>最近操作</strong>
-        <button type="button" @click="clearOperationFeedback">清除</button>
-      </header>
-      <article v-for="feedback in operationFeedback" :key="feedback.id" :class="`is-${feedback.kind}`">
-        <div>
-          <strong>{{ feedback.title }}</strong>
-          <p>{{ feedback.detail }}</p>
-          <button v-if="feedback.retry" type="button" @click="retrySafeRefresh">刷新最新状态</button>
-        </div>
-        <button class="queue-feedback-dismiss" type="button" aria-label="关闭操作结果" title="关闭" @click="dismissOperationFeedback(feedback.id)">
-          <X :size="15" aria-hidden="true" />
-        </button>
-      </article>
-    </section>
-
-    <section v-if="hasSnapshot && activeView === 'queue'" class="queue-online-entry"
-      :class="{ 'is-disabled': !onlineRegistrationAvailable }">
-      <span class="queue-online-entry-icon" aria-hidden="true"><UserPlus :size="20" /></span>
-      <div>
-        <strong>线上登记</strong>
-        <span>{{ onlineRegistrationSummary }}</span>
-      </div>
-      <button type="button" :disabled="!onlineRegistrationAvailable" @click="openOnlineJoin">
-        加入排队
-      </button>
-    </section>
-
-    <section v-if="!hasSnapshot" class="queue-unavailable" aria-live="polite">
-      <span class="queue-unavailable-icon" aria-hidden="true"><WifiOff :size="22" /></span>
-      <div>
-        <h2>{{ loading ? '正在读取现场队列' : '排队终端暂未接入' }}</h2>
-        <p>{{ loading ? '正在等待终端返回最新登记状态。' : '现场终端与服务端同步后，这里会显示各机台的实时队列。' }}</p>
-      </div>
-    </section>
-
-    <template v-else-if="activeView === 'queue'">
-      <section
-        v-if="outsideBusinessHours || registrationOpen === false"
-        class="queue-natural-notice"
-        :class="{ 'is-outside': outsideBusinessHours }"
-      >
-        <TriangleAlert v-if="outsideBusinessHours" :size="19" aria-hidden="true" />
-        <CircleCheck v-else :size="19" aria-hidden="true" />
-        <div>
-          <strong>{{ outsideBusinessHours ? '不在营业时间' : '当前未使用登记排队' }}</strong>
-          <span v-if="outsideBusinessHours">
-            {{ businessHoursClosingGrace
+        <div v-if="hasSnapshot && (outsideBusinessHours || registrationOpen === false)" class="q-notice"
+          :class="outsideBusinessHours && !(registrationOpen && !businessHoursClosingGrace) ? 't-warn' : 't-gray'">
+          <div>
+            <b>{{ outsideBusinessHours ? '不在营业时间' : '当前未使用登记排队' }}</b>
+            <span v-if="outsideBusinessHours">{{ businessHoursClosingGrace
               ? '今日营业时间已结束，现场正在完成现有队列；收尾期间不再接收新的排队登记。'
               : registrationOpen
                 ? '现场已在营业时间外手动开启登记排队。'
-                : '登记排队已经关闭；现场手动开启后，可以继续使用登记排队。' }}
-          </span>
-          <span v-else>请按照现场顺序排队，并留意其他玩家的安排。</span>
+                : '登记排队已经关闭；现场手动开启后，可以继续使用登记排队。' }}</span>
+            <span v-else>请按照现场顺序排队，并留意其他玩家的安排。</span>
+          </div>
         </div>
-      </section>
+        <div v-if="latestFeedback" class="q-result" :class="`t-${feedbackTone(latestFeedback)}`" aria-live="polite">
+          <div>
+            <b>{{ latestFeedback.title }}</b>
+            <p>{{ latestFeedback.detail }}</p>
+            <button v-if="latestFeedback.retry" class="q-act" type="button" @click="retrySafeRefresh">刷新最新状态</button>
+          </div>
+          <button class="q-close" type="button" aria-label="关闭操作结果" @click="dismissOperationFeedback(latestFeedback.id)">
+            <X :size="16" aria-hidden="true" />
+          </button>
+        </div>
 
-      <nav v-if="configuredMachineGroups.length > 1" class="queue-machine-groups"
-        :class="{ 'is-pair': configuredMachineGroups.length === 2 }" aria-label="机台分组">
-        <button v-for="group in configuredMachineGroups" :key="group.id" type="button"
-          :class="{ active: activeMachineGroup?.id === group.id }"
-          :aria-pressed="activeMachineGroup?.id === group.id" :title="group.name"
-          @click="selectMachineGroup(group.id)">
-          <span>{{ group.name }}</span>
-          <small>{{ group.machines.map((machine) => machine.id).join('、') }}</small>
+        <button v-if="myCard" ref="myCardElement" class="q-my" :class="`t-${myCard.tone}`" type="button"
+          :aria-label="`我的排队：${myCard.name}`" @click="myCard.opens ? openOwnRegistration() : null">
+          <span class="q-my-main">
+            <span class="q-my-left">
+              <span class="q-my-label">我的排队</span>
+              <span class="q-my-name">{{ myCard.name }}</span>
+              <span v-if="!myCard.lines.length" class="q-my-outcome">{{ myCard.title }}</span>
+            </span>
+            <span v-if="myCard.lines.length" class="q-my-right">
+              <b>{{ myCard.title }}</b>
+              <span v-for="line in myCard.lines" :key="line">{{ line }}</span>
+            </span>
+            <ChevronRight v-if="myCard.opens" class="q-chev" :size="18" aria-hidden="true" />
+          </span>
+          <span v-if="myCard.foot || myCard.action" class="q-my-foot">
+            <span><strong v-if="myCard.footStrong">{{ myCard.footStrong }}</strong>{{ myCard.foot }}</span>
+            <span v-if="myCard.action" class="q-act" role="button" tabindex="0"
+              @click.stop="clearMarkedSelf" @keydown.enter.stop.prevent="clearMarkedSelf">{{ myCard.action }}</span>
+          </span>
         </button>
-      </nav>
 
-      <div class="queue-machine-list" :class="{ 'is-single': visibleMachines.length === 1 }" :aria-busy="loading">
-        <section v-for="machine in visibleMachines" :key="machine.stableId" class="queue-machine">
-          <header class="queue-machine-header">
-            <button type="button" :aria-label="`查看 ${machine.name} 详情`" @click="openMachineDetails(machine)">
-              <span>
-                <strong class="queue-machine-title">{{ machine.name }}</strong>
-                <span class="queue-machine-summary">{{ machineSummary(machine) }}</span>
-              </span>
-              <ChevronRight :size="18" aria-hidden="true" />
+        <section v-if="!hasSnapshot" class="q-state" aria-live="polite">
+          <h2>{{ loading ? '正在读取现场队列' : loadError ? '无法连接服务端' : '现场终端尚未接入' }}</h2>
+          <p>{{ loading ? '正在等待终端返回最新登记状态。'
+            : loadError ? '当前没有网络连接，或服务端暂时无法访问。恢复后会自动刷新。'
+              : '现场终端与服务端同步后，这里会显示各机台的实时队列。' }}</p>
+          <button v-if="loadError && !loading" class="q-secondary" type="button" @click="loadQueue()">重试</button>
+        </section>
+        <template v-else>
+          <nav v-if="configuredMachineGroups.length > 1" class="q-groups" aria-label="机台分组">
+            <button v-for="group in configuredMachineGroups" :key="group.id" type="button"
+              :class="{ 'is-on': activeMachineGroup?.id === group.id }" :aria-pressed="activeMachineGroup?.id === group.id"
+              @click="selectMachineGroup(group.id)">
+              <b>{{ group.name }}</b>
+              <span>{{ groupSummary(group) }}</span>
             </button>
-            <span v-if="!machine.operational" class="queue-machine-state">已停止</span>
-          </header>
+          </nav>
+          <div class="q-machines" :aria-busy="loading">
+            <QueueMachineCard v-for="machine in visibleMachines" :key="machine.stableId" :machine="machine" :text="machineCardText"
+              @machine="openMachineDetails" @position="openPosition" @registration="openTile" @preview="openPairedPreview" />
+          </div>
+        </template>
 
-          <div v-if="!machine.synced" class="queue-machine-message">
-            <p>尚未同步这台机台</p>
-            <span>现场终端尚未上传这台机台的状态。</span>
+        <button v-if="myCard && myCard.opens && !myCardVisible" class="q-float" :class="`t-${myCard.tone}`" type="button"
+          @click="openOwnRegistration()">
+          <span><span class="q-my-label">我的排队</span><b>{{ myCard.name }}{{ myCard.place ? `·${myCard.place}` : '' }}</b></span>
+          <span class="q-float-right"><b>{{ myCard.title }}</b><ChevronRight :size="18" aria-hidden="true" /></span>
+        </button>
+
+        <template v-if="moreMenuOpen">
+          <div class="q-menu-dim" @click="moreMenuOpen = false"></div>
+          <div class="q-menu" :style="moreMenuPosition" role="menu">
+            <button type="button" role="menuitem" @click="moreMenuOpen = false; openPage('log')">
+              <span class="q-menu-icon"><OperationIcon name="log" :size="18" />操作日志</span>
+            </button>
+            <button type="button" role="menuitem" @click="moreMenuOpen = false; openPage('venue')">机厅与系统</button>
+            <button v-if="installOffered" type="button" role="menuitem" @click="moreMenuOpen = false; openPage('install')">
+              添加到主屏幕<small>从主屏幕打开，断网时也能打开页面。</small>
+            </button>
+          </div>
+        </template>
+      </template>
+
+      <!-- ============================================================ 自己的登记 -->
+      <template v-else-if="pageRoute.name === 'mine'">
+        <div class="q-nav">
+          <button class="q-back" type="button" @click="leavePage(pageRoute.segments[1] ? 'mine' : '')">
+            <ArrowLeft :size="18" aria-hidden="true" />返回
+          </button>
+        </div>
+        <div v-if="latestFeedback" class="q-result" :class="`t-${feedbackTone(latestFeedback)}`" aria-live="polite">
+          <div>
+            <b>{{ latestFeedback.title }}</b>
+            <p>{{ latestFeedback.detail }}</p>
+            <button v-if="latestFeedback.retry" class="q-act" type="button" @click="retrySafeRefresh">刷新最新状态</button>
+          </div>
+          <button class="q-close" type="button" aria-label="关闭操作结果" @click="dismissOperationFeedback(latestFeedback.id)">
+            <X :size="16" aria-hidden="true" />
+          </button>
+        </div>
+
+        <section v-if="!ownDetail" class="q-state">
+          <h2>当前队列中没有本人的登记</h2>
+          <p>{{ markedSelfStatusDetail() || '登记可能已经结束或被移除。' }}</p>
+          <button class="q-secondary" type="button" @click="replacePage('')">返回队列</button>
+        </section>
+
+        <!-- 自己的登记 -->
+        <div v-else-if="!pageRoute.segments[1]" class="q-page">
+          <div class="q-reg-top">
+            <span class="q-avatar" :style="{ width: '56px', height: '56px', fontSize: '22px' }">
+              <img v-if="accountSessionActive && playerAccount?.profile?.avatar_url" :src="playerAccount.profile.avatar_url" alt="" />
+              <template v-else>{{ Array.from(ownDetail.registration.displayId)[0] }}</template>
+            </span>
+            <button v-if="ownAccountRegistration && detailRenameOffered(ownDetail)" class="q-pencil" type="button"
+              :aria-label="REGISTRATION_RENAME_ENTRY_LABEL" @click="openOwnRename">
+              <Pencil :size="18" aria-hidden="true" />
+            </button>
+            <h2>{{ ownDetail.registration.displayId }}</h2>
+            <div class="q-chips">
+              <span class="q-chip">{{ registrationTypeLabel(ownDetail.registration) }}</span>
+              <span v-if="ownDetail.registration.alsoQueuesAtPairedMachine && !ownDetail.registration.skipsPairedMachineThisRound && ownDetail.machine.pairedMachineId"
+                class="q-chip is-blue">{{ PAIRED_QUEUE_PILL }}</span>
+              <span v-if="ownDetail.registration.noShowCount > 0" class="q-chip is-warn">未到场 {{ ownDetail.registration.noShowCount }} 次</span>
+            </div>
+          </div>
+          <p v-if="testData" class="q-hint">{{ TEST_NOTICE_LINE }}</p>
+          <div class="q-status" :class="`t-${ownStatus.tone}`">
+            <b>{{ ownStatus.title }}</b>
+            <span>{{ ownStatus.line }}</span>
+            <span v-if="ownStatus.parts" class="q-status-text">{{ ownStatus.parts.before }}<strong v-if="ownStatus.parts.highlighted">{{ ownStatus.parts.highlighted }}</strong>{{ ownStatus.parts.after }}
+            </span>
+          </div>
+          <p v-if="detailSoloPassParts(ownDetail)" class="q-hint">{{ detailSoloPassParts(ownDetail).before }}{{ detailSoloPassParts(ownDetail).highlighted }}{{ detailSoloPassParts(ownDetail).after }}</p>
+          <div class="q-rows">
+            <div class="q-r"><span>本次游玩偏好</span><b>{{ preferenceLabel(ownDetail.registration) }}</b></div>
+            <div class="q-r"><span>创建时间</span><b>{{ registrationTimeText(ownDetail.registration.createdAt, '尚无记录') }}</b></div>
+            <div v-if="!ownDetail.isPlaying" class="q-r"><span>上次游玩</span><b>{{ registrationTimeText(ownDetail.registration.lastPlayedAt, '尚未游玩') }}</b></div>
+          </div>
+          <p v-if="positionEstimateUncertain(ownDetail.estimatedWaitMinutes, ownDetail.locationRegistrations, ownDetail.machine, ownDetail.estimateUncertain)" class="q-hint">
+            {{ uncertainEstimateNote('这份登记', ownDetail.estimateUpper) }}
+          </p>
+          <p v-if="earlierThanAheadNote(ownDetail)" class="q-hint">{{ earlierThanAheadNote(ownDetail) }}</p>
+          <div v-if="ownDetail.registration.registrationId" class="q-log-link">
+            <button type="button" @click="openPage('mine/log')"><OperationIcon name="log" :size="16" />{{ REGISTRATION_LOG_ACTION }}</button>
           </div>
 
-          <template v-else>
-            <div v-if="!machine.operational" class="queue-machine-message is-stopped">
-              <p>机台已停止使用</p>
-              <span>
-                停止原因：{{ stopReasonLabel(machine.stopReason, machine.stopReasonDetail) }}。{{ machine.registrationCount > 0
-                  ? `现有 ${machine.registrationCount} 份登记、游玩位置和等待顺序均已保留。`
-                  : '当前没有排队登记。' }}
-              </span>
+          <template v-if="accountSessionActive && ownAccountRegistration">
+            <div class="q-ops">
+              <button v-for="op in ownOperations" :key="op.key" class="q-op" :class="{ 'is-danger': op.danger, 'is-off': op.off }"
+                type="button" :disabled="detailActionSubmitting" @click="op.run()">
+                <span class="q-op-circle"><OperationIcon :name="op.icon" :size="26" /></span>
+                <span class="q-op-name">{{ op.label }}<template v-if="op.second"><br><span class="q-nw">{{ op.second }}</span></template></span>
+                <span v-if="op.sub" class="q-op-sub">{{ op.sub }}</span>
+              </button>
             </div>
-
-            <div class="queue-position-list">
-              <article
-                class="queue-position is-playing"
-                :class="{ 'is-actionable': machine.playing.length }"
-                :role="machine.playing.length ? 'button' : undefined"
-                :tabindex="machine.playing.length ? 0 : undefined"
-                @click="openPosition(machine)"
-                @keydown.enter.self.prevent="openPosition(machine)"
-                @keydown.space.self.prevent="openPosition(machine)"
-              >
-                <header>
-                  <span>{{ playingLabel(machine) }}</span>
-                  <ChevronRight v-if="machine.playing.length" :size="18" aria-hidden="true" />
-                </header>
-                <div
-                  v-if="!machine.playing.length && !businessHoursClosingGrace && !(businessHoursClosingSoon && machine.operational)"
-                  class="queue-position-empty"
-                >暂无登记</div>
-                <div v-else class="queue-registration-grid">
-                  <div v-if="businessHoursClosingGrace" class="queue-overtime is-closing">
-                     <strong>今日营业时间已结束</strong>
-                     <span>不再接收新登记。现有队列处理完毕后将关闭，最迟保留 20 分钟。</span>
-                   </div>
-                  <div v-else-if="businessHoursClosingSoon && machine.operational" class="queue-overtime is-closing-soon">
-                    <strong>将在 30 分钟内闭店</strong>
-                    <span>{{ playingOvertime(machine)
-                      ? '本轮已超过 20 分钟，请留意后续队列安排。'
-                      : '请留意后续队列安排。' }}</span>
-                  </div>
-                  <div v-else-if="playingOvertime(machine)" class="queue-overtime">
-                    <strong>本轮已超过 20 分钟</strong>
-                    <span>请确认机台是否仍在正常游玩。</span>
-                  </div>
-                  <button
-                    v-for="(registration, index) in machine.playing"
-                    :key="registration.registrationId || `playing-${machine.id}-${index}`"
-                    class="queue-registration"
-                    :class="[`is-${registrationTone(registration)}`, { 'is-self': isMarkedRegistration(registration) }]"
-                    :style="{ '--tile-width': registrationTileWidth(registration.displayId, registrationLabel(registration)) }"
-                    type="button"
-                    @click.stop="openRegistration(machine, registration, `游玩位置 ${machine.id}`, null, false, machine.playing, null, true)"
-                  >
-                    <strong>{{ registration.displayId }}</strong>
-                    <span>{{ registrationLabel(registration) }}</span>
-                    <UserRoundCheck v-if="isMarkedRegistration(registration)" :size="14" aria-label="我的登记" />
-                    <ChevronRight v-else :size="15" aria-hidden="true" />
-                  </button>
-                </div>
-              </article>
-
-              <!-- A position that holds only previews of the other machine opens nothing; its
-                previews open their own explanation (website review W9). -->
-              <article
-                v-for="(position, index) in machine.waitingPositions"
-                :key="position.positionId || `${machine.id}-${index}`"
-                class="queue-position"
-                :class="{ 'is-actionable': position.registrations.length }"
-                :role="position.registrations.length ? 'button' : undefined"
-                :tabindex="position.registrations.length ? 0 : undefined"
-                @click="openPosition(machine, position)"
-                @keydown.enter.self.prevent="openPosition(machine, position)"
-                @keydown.space.self.prevent="openPosition(machine, position)"
-              >
-                <header>
-                  <div class="queue-position-heading">
-                    <span>{{ positionLabel(machine, position, index) }}</span>
-                    <small>{{ positionEstimateText(position.estimatedWaitMinutes, position.registrations, machine, position.estimatedWaitUncertain) }}</small>
-                  </div>
-                  <ChevronRight v-if="position.registrations.length" :size="18" aria-hidden="true" />
-                </header>
-                <div class="queue-registration-grid">
-                  <button
-                    v-for="(registration, registrationIndex) in position.registrations"
-                    :key="registration.registrationId || `${machine.id}-${index}-${registrationIndex}`"
-                    class="queue-registration"
-                    :class="[`is-${registrationTone(registration)}`, { 'is-self': isMarkedRegistration(registration), 'is-announced': registrationIsAnnounced(registration, machine), 'is-passing': registrationPassingText(registration, machine) }]"
-                    :style="{ '--tile-width': registrationTileWidth(registration.displayId, registrationLabel(registration, machine)) }"
-                    type="button"
-                    @click.stop="openRegistration(machine, registration, `位置 ${machine.id}${index + 1}`, position.estimatedWaitMinutes, position.estimatedWaitUncertain, position.registrations, position.commonPlayPreview)"
-                  >
-                    <strong>{{ registration.displayId }}</strong>
-                    <span>{{ registrationLabel(registration, machine) }}</span>
-                    <UserRoundCheck v-if="isMarkedRegistration(registration)" :size="14" aria-label="我的登记" />
-                    <ChevronRight v-else :size="15" aria-hidden="true" />
-                  </button>
-                  <button
-                    v-for="preview in position.pairedPreviews || []"
-                    :key="`paired-${preview.registrationId}`"
-                    class="queue-registration is-preview is-paired-preview"
-                    :style="{ '--tile-width': registrationTileWidth(preview.displayId, pairedPreviewTileState(preview)) }"
-                    type="button"
-                    @click.stop="openPairedPreview(machine, preview)"
-                  >
-                    <strong>{{ preview.displayId }}</strong>
-                    <span>{{ pairedPreviewTileState(preview) }}</span>
-                    <ChevronRight :size="15" aria-hidden="true" />
-                  </button>
-                  <div v-if="position.commonPlayPreview" class="queue-registration is-preview"
-                    :style="{ '--tile-width': registrationTileWidth(position.commonPlayPreview.displayId, '共同游玩预览', TILE_WITHOUT_ARROW_HORIZONTAL_SPACE) }">
-                    <strong>{{ position.commonPlayPreview.displayId }}</strong>
-                    <span>共同游玩预览</span>
-                  </div>
-                </div>
-              </article>
+            <p v-if="ownOperationsReason" class="q-ops-reason">{{ ownOperationsReason }}</p>
+            <p v-if="detailActionError && !detailActionMode" class="q-ops-reason" role="alert">{{ detailActionError }}</p>
+            <p v-if="ownRunNotice" class="q-ops-reason" role="status">{{ ownRunNotice }}</p>
+          </template>
+          <template v-else-if="!accountSessionActive">
+            <div class="q-card">
+              <p>登录玩家账户后，可以在这里更改游玩偏好、转至、延后游玩或退出排队。</p>
+              <button class="q-secondary" type="button" @click="openPage('account')">登录玩家账户</button>
+            </div>
+            <div class="q-page-foot">
+              <button class="q-text-btn" type="button" @click="clearMarkedSelf(); replacePage('')">取消标记为自己</button>
+              <p class="q-hint">标记使用的昵称、QQ 号和登记信息仅保存在此浏览器中。</p>
             </div>
           </template>
-        </section>
-      </div>
-    </template>
+        </div>
 
-    <section v-else class="queue-logs" aria-live="polite">
-      <header class="queue-logs-header">
-        <div>
-          <h2>操作日志</h2>
-          <p><span>仅显示与公开排队状态有关的变动，</span><span>不包含联系方式或玩家资料。</span></p>
-        </div>
-      </header>
-      <div class="queue-log-filter-groups">
-        <div class="queue-log-filters" aria-label="按范围筛选操作日志">
-          <button v-for="filter in logMachineFilters" :key="filter.value" type="button"
-            :class="{ active: logFilter === filter.value }" @click="logFilter = filter.value">
-            {{ filter.label }}
-          </button>
-        </div>
-        <div class="queue-log-filters" aria-label="按操作来源筛选操作日志">
-          <button v-for="source in logSourceDefinitions" :key="source.value" type="button"
-            :class="{ active: logSourceFilter === source.value }"
-            @click="logSourceFilter = source.value">
-            {{ source.label }}
-          </button>
-        </div>
-      </div>
-
-      <div v-if="logsLoading" class="queue-logs-empty">
-        <RefreshCw class="spinning" :size="20" aria-hidden="true" />
-        <span>正在读取操作日志</span>
-      </div>
-      <div v-else-if="logsError" class="queue-logs-empty is-error">
-        <TriangleAlert :size="20" aria-hidden="true" />
-        <strong>暂时无法读取操作日志</strong>
-        <span>队列状态仍可正常查看。请稍后重新读取操作日志。</span>
-        <button type="button" @click="loadCurrentLogs(true)">重新读取</button>
-      </div>
-      <div v-else-if="filteredLogs.length === 0" class="queue-logs-empty">
-        <OperationIcon name="log" :size="20" />
-        <strong>{{ currentLogs.length ? '这个筛选范围内没有操作日志' : '还没有可显示的操作日志' }}</strong>
-        <span>现场终端同步后发生的队列变动会显示在这里。</span>
-      </div>
-      <ol v-else class="queue-log-list">
-        <li v-for="event in filteredLogs" :key="event.eventId"
-          :class="{ 'is-self': eventIsMarkedSelf(event) }">
-          <div class="queue-log-time">
-            <time :datetime="event.occurredAt || undefined">{{ fullTimeText(event.occurredAt) }}</time>
-            <span>{{ logMachineLabel(event) }}</span>
+        <!-- 日志 -->
+        <div v-else-if="pageRoute.segments[1] === 'log'" class="q-page">
+          <h1 class="q-page-title"><span class="q-title-icon"><OperationIcon name="log" :size="22" /></span>{{ ownDetail.registration.displayId }}</h1>
+          <p class="q-intro">{{ REGISTRATION_LOG_INTRO }}</p>
+          <p v-if="registrationLogsLoading && !registrationLogs.length" class="q-hint">正在读取日志</p>
+          <div v-else-if="registrationLogsError && !registrationLogs.length" class="q-card">
+            <h4>暂时无法读取日志</h4>
+            <button class="q-secondary" type="button" @click="loadRegistrationLogs(true)">重新读取</button>
           </div>
-          <div class="queue-log-body">
-            <div class="queue-log-title">
-              <strong>{{ event.title }}</strong>
-              <span>{{ eventTypeLabel(event.type) }}</span>
-              <span>{{ operationSourceLabel(event.operationSource) }}</span>
-              <em v-if="eventIsMarkedSelf(event)">与我有关</em>
+          <p v-else-if="!registrationLogs.length" class="q-hint">这份登记还没有日志</p>
+          <div v-else class="q-log">
+            <div v-for="event in registrationLogs" :key="event.eventId" class="q-le">
+              <p class="q-le-meta">{{ fullTimeText(event.occurredAt) }}·{{ logMachineLabel(event) }}</p>
+              <p class="q-le-title"><b>{{ event.title }}</b></p>
+              <p class="q-le-tags"><span class="q-chip">{{ eventTypeLabel(event.type) }}</span><span class="q-chip">{{ operationSourceLabel(event.operationSource) }}</span></p>
+              <p class="q-le-detail">{{ event.detail }}</p>
             </div>
-            <p>{{ event.detail }}</p>
           </div>
-        </li>
-      </ol>
-      <button v-if="currentLogsNextCursor && !logsError" class="queue-load-more" type="button"
-        :disabled="logsLoadingMore" @click="loadCurrentLogs(false)">
-        {{ logsLoadingMore ? '正在读取' : '查看更早的操作日志' }}
-      </button>
-    </section>
+          <button v-if="registrationLogsCursor && registrationLogs.length" class="q-secondary" style="margin-top: 14px" type="button"
+            :disabled="registrationLogsLoading" @click="loadRegistrationLogs(false)">
+            {{ registrationLogsLoading ? '正在读取' : '查看更早的日志' }}
+          </button>
+        </div>
 
-    <Teleport to="body">
-      <PlayerAccountDialog
-        v-if="playerAccountDialogVisible"
+        <!-- 更改游玩偏好 -->
+        <div v-else-if="pageRoute.segments[1] === 'preference' && ownAccountRegistration" class="q-page">
+          <h1 class="q-page-title"><span class="q-title-icon"><OperationIcon name="change-preference" :size="22" /></span>{{ preferenceChooserText(ownAccountRegistration).title }}</h1>
+          <p class="q-intro">{{ preferenceChooserText(ownAccountRegistration).intro }}</p>
+          <p v-if="preferenceChooserText(ownAccountRegistration).fixedPairNote" class="q-hint">{{ preferenceChooserText(ownAccountRegistration).fixedPairNote }}</p>
+          <SoloPassTickBox v-if="detailPairPassingOffered(ownAccountRegistration) && !detailActionPreference"
+            v-model="detailActionPairPassing" fixed-pair :disabled="detailActionSubmitting"
+            :explanation-shown="playerAccount?.profile?.passing_introduced === true"
+            :explanation-key="playerAccount?.profile?.profile_id || ''" />
+          <PreferenceOptions v-if="ownAccountRegistration.machine_capacity > 1" v-model="detailActionPreference"
+            v-model:passing="detailActionPassing" :passing-available="detailPassingOffered(ownAccountRegistration)"
+            :disabled="detailActionSubmitting"
+            :passing-explanation-shown="playerAccount?.profile?.passing_introduced === true"
+            :passing-explanation-key="playerAccount?.profile?.profile_id || ''" />
+          <p v-else class="q-hint">{{ preferenceChooserText(ownAccountRegistration).singleMachineNote }}</p>
+          <PairedQueueTickBox v-if="accountPairedMachineName(ownAccountRegistration)"
+            v-model="detailActionPairedQueue" :disabled="detailActionSubmitting"
+            :paired-machine-name="accountPairedMachineName(ownAccountRegistration)"
+            :fixed-pair="ownAccountRegistration.fixed_pair === true"
+            :takes-effect-after-a-round="!ownAccountRegistration.also_queues_at_paired_machine && ownAccountRegistration.position !== 'PLAYING'"
+            :explanation-shown="playerAccount?.profile?.paired_machine_queueing_introduced === true"
+            :explanation-key="playerAccount?.profile?.profile_id || ''" />
+          <template v-if="detailFriendPairOffered(ownAccountRegistration)">
+            <p class="q-group-label">{{ FRIEND_PAIR_SECTION_LABEL }}</p>
+            <div class="q-list">
+              <button class="q-li" :class="{ 'is-off': detailFriendPairEntry(ownAccountRegistration).reason }" type="button"
+                :disabled="detailActionSubmitting" @click="openFriendPair">
+                <span class="q-icon-tile"><Users :size="22" aria-hidden="true" /></span>
+                <span class="q-li-main">
+                  <b>{{ detailFriendPairEntry(ownAccountRegistration).title }}</b>
+                  <span>{{ detailFriendPairEntry(ownAccountRegistration).description }}</span>
+                </span>
+                <ChevronRight v-if="!detailFriendPairEntry(ownAccountRegistration).reason" class="q-chev" :size="16" aria-hidden="true" />
+              </button>
+            </div>
+          </template>
+          <p v-if="detailActionError" class="q-hint is-warn" role="alert">{{ detailActionError }}</p>
+          <div class="q-fixed"><div>
+            <button class="q-primary" :class="{ 'is-off': detailPreferenceChangeIsEmpty(ownAccountRegistration) }" type="button"
+              :disabled="detailActionSubmitting" @click="confirmOwnPreferenceChange">
+              <OperationIcon name="change-preference" :size="18" />确认更改游玩偏好
+            </button>
+          </div></div>
+        </div>
+
+        <!-- 选择要转至的机台 -->
+        <div v-else-if="pageRoute.segments[1] === 'transfer' && ownAccountRegistration" class="q-page">
+          <h1 class="q-page-title"><span class="q-title-icon"><OperationIcon name="transfer" :size="22" /></span>{{ TRANSFER_CHOOSER_TITLE }}</h1>
+          <div class="q-list">
+            <button v-for="row in detailTransferRows(ownAccountRegistration)" :key="row.id" class="q-li"
+              :class="{ 'is-off': row.reason }" type="button" :disabled="detailActionSubmitting" @click="chooseOwnTransferTarget(row)">
+              <span class="q-li-main"><b>{{ row.name }}</b><span>{{ row.description }}</span></span>
+              <span v-if="!row.reason" class="q-li-right"><span>{{ TRANSFER_WAIT_LABEL }}</span><b>{{ row.wait }}</b></span>
+              <ChevronRight v-if="!row.reason" class="q-chev" :size="16" aria-hidden="true" />
+            </button>
+          </div>
+          <p v-if="ownAccountRegistration.fixed_pair && playerAccountQueueState.queue.machines.some((machine) => machine.id !== ownAccountRegistration.machine_id && machine.available && machine.capacity === 1)" class="q-hint">{{ TRANSFER_FIXED_PAIR_NOTE }}</p>
+          <p v-if="detailActionError" class="q-hint is-warn" role="alert">{{ detailActionError }}</p>
+        </div>
+
+        <!-- 延后游玩 -->
+        <div v-else-if="pageRoute.segments[1] === 'postpone' && ownAccountRegistration" class="q-page">
+          <h1 class="q-page-title"><span class="q-title-icon"><OperationIcon name="postpone" :size="22" /></span>{{ postponeChooserHeading(ownAccountRegistration).title }}</h1>
+          <p class="q-intro">{{ postponeChooserHeading(ownAccountRegistration).intro }}</p>
+          <button v-for="card in ownPostponeCards" :key="card.mode" class="q-postpone-card" :class="{ 'is-off': card.reason }" type="button"
+            :disabled="detailActionSubmitting" @click="card.reason ? (detailActionError = card.reason) : requestDetailAction(card.mode)">
+            <span class="q-pc-head"><b>{{ card.title }}</b><ChevronRight class="q-chev" :size="16" aria-hidden="true" /></span>
+            <p class="q-pc-sum">{{ card.reason || card.summary }}</p>
+            <dl><template v-for="[label, text] in card.facts" :key="label"><dt>{{ label }}</dt><dd>{{ text }}</dd></template></dl>
+          </button>
+          <p v-if="detailActionError && !detailActionMode" class="q-hint is-warn" role="alert">{{ detailActionError }}</p>
+        </div>
+
+        <!-- 修改登记昵称 -->
+        <div v-else-if="pageRoute.segments[1] === 'rename' && ownAccountRegistration" class="q-page">
+          <RegistrationRenameForm :registration="ownAccountRegistration" :page-registrations="queuePageRegistrations"
+            :disabled="detailActionSubmitting" @cancel="leavePage('mine')"
+            @save="(displayId) => submitDetailRename(ownAccountRegistration, displayId)" />
+          <p v-if="detailActionError" class="q-hint is-warn" role="alert">{{ detailActionError }}</p>
+        </div>
+
+        <!-- 与朋友共同游玩 -->
+        <div v-else-if="pageRoute.segments[1] === 'friend' && ownAccountRegistration" class="q-page">
+          <FriendPairFlow :rows="friendPairCandidateRows(ownAccountRegistration, queuePageRegistrations)"
+            :disabled="detailActionSubmitting"
+            :passing-offered="detailNewPairPassingOffered(ownAccountRegistration)"
+            :passing-explanation-shown="playerAccount?.profile?.passing_introduced === true"
+            :passing-explanation-key="playerAccount?.profile?.profile_id || ''"
+            @back="leavePage('mine/preference')"
+            @confirm="(choice) => submitDetailFriendPair(ownAccountRegistration, choice)" />
+          <p v-if="detailActionError" class="q-hint is-warn" role="alert">{{ detailActionError }}</p>
+        </div>
+
+        <section v-else class="q-state">
+          <h2>这项操作当前不可用</h2>
+          <p>{{ accountSessionActive ? '请返回自己的登记后重试。' : '登录玩家账户后，才能操作这份登记。' }}</p>
+          <button class="q-secondary" type="button" @click="replacePage('mine')">返回自己的登记</button>
+        </section>
+      </template>
+
+      <!-- ============================================================ 加入排队（线上） -->
+      <template v-else-if="pageRoute.name === 'join'">
+        <div class="q-nav">
+          <button class="q-back" type="button" @click="leaveJoin">
+            <ArrowLeft :size="18" aria-hidden="true" />返回
+          </button>
+        </div>
+        <div class="q-page">
+          <h1 class="q-page-title">{{ joinPageTitle }}</h1>
+          <p v-if="['LOOKUP', 'CONFIRM'].includes(onlineJoinStep) && onlineJoinAudience === 'OTHER'" class="q-steps">
+            <span :class="{ 'is-on': onlineJoinStep === 'LOOKUP' }">选择玩家资料</span><span class="q-sep">›</span><span :class="{ 'is-on': onlineJoinStep === 'CONFIRM' }">确认</span>
+          </p>
+          <p v-if="testData" class="q-hint">{{ TEST_NOTICE_LINE }}</p>
+
+          <template v-if="onlineJoinStep === 'SELF_LOADING'">
+            <div class="q-spinner"></div>
+            <p class="q-intro" style="text-align: center; margin-top: 12px">将使用当前登录的玩家资料，不会显示完整玩家资料库。</p>
+          </template>
+
+          <template v-else-if="onlineJoinStep === 'SELF_ERROR'">
+            <div class="q-status t-warn"><b class="q-status-title">暂时无法确认本人资料</b><span>{{ onlineJoinError }}</span></div>
+            <div class="q-button-stack">
+              <button class="q-primary" type="button" :disabled="onlineJoinLoading" @click="retryOwnOnlineJoin">重新读取本人资料</button>
+              <button class="q-secondary" type="button" @click="beginOtherOnlineJoin">为他人创建线上登记</button>
+            </div>
+          </template>
+
+          <form v-else-if="onlineJoinStep === 'LOOKUP'" @submit.prevent="queryOnlineProfile">
+            <div v-if="!accountSessionActive" class="q-card">
+              <h4>登录玩家账户</h4>
+              <p>登录后使用本人的玩家资料加入，到现场扫码即可签到。</p>
+              <button class="q-secondary" type="button" @click="openPage('account')">登录玩家账户</button>
+            </div>
+            <div class="q-section"><b>使用 QQ 号查找玩家资料</b></div>
+            <label class="q-label" for="q-online-qq">QQ 号</label>
+            <input id="q-online-qq" class="q-input" :value="onlineJoinQq" inputmode="numeric" autocomplete="off" maxlength="12"
+              placeholder="输入玩家资料绑定的 QQ 号" @input="handleOnlineJoinQqInput" />
+            <p class="q-hint">没有找到资料时，请先在现场终端的玩家资料库中创建并绑定 QQ。</p>
+            <div class="q-note"><p>为他人创建线上登记时，{{ onlineCheckInForOtherText(onlineCheckIn) }}</p></div>
+            <p v-if="onlineJoinError" class="q-hint is-warn" role="alert">{{ onlineJoinError }}</p>
+            <div class="q-fixed"><div>
+              <button class="q-primary" type="submit" :disabled="onlineJoinLoading">{{ onlineJoinLoading ? '正在查询' : '查询玩家资料' }}</button>
+            </div></div>
+          </form>
+
+          <template v-else-if="onlineJoinStep === 'CONFIRM'">
+            <div class="q-card" style="padding-bottom: 4px">
+              <div class="q-li" style="padding: 0 0 8px; min-height: 0">
+                <span class="q-avatar" :style="{ width: '44px', height: '44px', fontSize: '18px' }">{{ Array.from(onlineJoinProfile.nickname)[0] }}</span>
+                <span class="q-li-main">
+                  <b>{{ onlineJoinProfile.nickname }}<span v-if="playerGenderText(onlineJoinProfile.gender)" :style="{ color: onlineJoinProfile.gender === 'MALE' ? 'var(--q-male)' : 'var(--q-female)', fontSize: '14px' }">{{ playerGenderText(onlineJoinProfile.gender) }}</span></b>
+                  <span v-if="onlineJoinProfile.publicPlayerId">玩家编号 {{ onlineJoinProfile.publicPlayerId }}</span>
+                </span>
+              </div>
+              <div class="q-rows">
+                <div v-if="onlineJoinAudience === 'OTHER'" class="q-r"><span>QQ</span><b>{{ onlineJoinProfile.qqNumber }}</b></div>
+                <div class="q-r"><span>默认游玩偏好</span><b>{{ profilePreferenceText(onlineJoinProfile.defaultPreference) }}</b></div>
+                <div class="q-r" style="border-bottom: 0"><span>上次加入</span><b>{{ onlineJoinLastJoinedText }}</b></div>
+              </div>
+            </div>
+            <p v-if="onlineJoinAudience === 'SELF'" style="text-align: right; margin: 2px 2px 0">
+              <button class="q-link" type="button" @click="beginOtherOnlineJoin">为他人创建线上登记</button>
+            </p>
+
+            <div class="q-section"><b>机台</b><span v-if="onlineJoinMachineCaption">{{ onlineJoinMachineCaption }}</span></div>
+            <div class="q-list">
+              <button v-for="machine in onlineJoinMachineOptions" :key="machine.stableId || machine.id" class="q-li"
+                :class="{ 'is-on': onlineJoinMachineId === machine.id, 'is-off': !machine.available }" type="button"
+                :disabled="onlineJoinLoading" @click="machine.available ? chooseOnlineJoinMachine(machine) : (onlineJoinError = machine.row.description)">
+                <span v-if="machine.available" class="q-radio" :class="{ 'is-on': onlineJoinMachineId === machine.id }"></span>
+                <span class="q-li-main"><b>{{ machine.name }}</b><span>{{ machine.row.description }}</span></span>
+                <span v-if="machine.available && machine.row.wait" class="q-li-right">
+                  <span>{{ NEW_REGISTRATION_WAIT_LABEL }}</span>
+                  <b :class="{ 'is-soon': machine.row.wait === '很快可以游玩' }">{{ machine.row.wait }}</b>
+                </span>
+                <span v-else-if="!machine.available" class="q-li-right"><b>不能选择</b></span>
+              </button>
+            </div>
+            <PairedQueueTickBox v-if="onlineJoinPairedMachine" v-model="onlineJoinPairedTick"
+              :disabled="onlineJoinLoading" :paired-machine-name="onlineJoinPairedMachine.name"
+              :explanation-shown="onlineJoinProfile?.pairedQueueExplanationShown === true"
+              :explanation-key="onlineJoinProfile?.profileId || ''" />
+
+            <div class="q-section"><b>本次游玩偏好</b><span v-if="onlineJoinNeedsPreference && !onlineJoinSinglePlayerMachine">这份资料设为每次询问</span></div>
+            <div v-if="onlineJoinSinglePlayerMachine" class="q-note">
+              <p>{{ selectedOnlineJoinMachine.name }} 仅能容纳一人游玩，本次将使用“单人游玩”。玩家资料中的默认游玩偏好不会改变。</p>
+            </div>
+            <template v-else-if="onlineJoinNeedsPreference">
+              <PreferenceOptions :model-value="onlineJoinPreference" @update:model-value="selectOnlineJoinPreference"
+                v-model:passing="onlineJoinPassing" :passing-available="onlineJoinPassingAvailable" recommended
+                :disabled="onlineJoinLoading"
+                :passing-explanation-shown="onlineJoinProfile?.passingExplanationShown === true"
+                :passing-explanation-key="onlineJoinProfile?.profileId || ''" />
+            </template>
+            <template v-else>
+              <div class="q-note">
+                <p>本次将使用“{{ profilePreferenceText(onlineJoinProfile.defaultPreference) }}”。</p>
+                <p>这是玩家资料中的默认游玩偏好；加入排队以后，可以在“我的排队”中更改游玩偏好。</p>
+              </div>
+              <SoloPassTickBox v-if="onlineJoinSoloByDefault && onlineJoinPassingAvailable" v-model="onlineJoinPassing"
+                :disabled="onlineJoinLoading"
+                :explanation-shown="onlineJoinProfile?.passingExplanationShown === true"
+                :explanation-key="onlineJoinProfile?.profileId || ''" />
+            </template>
+
+            <div class="q-section"><b>签到</b></div>
+            <div class="q-status t-green">
+              <b class="q-status-title">{{ onlineCheckInNoticeTitle(onlineCheckIn) }}</b>
+              <span>创建后，这份登记会显示为“线上登记·待签到”。请在创建线上登记后的 {{ onlineCheckIn.minutes }} 分钟内完成现场签到，超过时限仍未签到的登记会自动移除。<strong>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</strong>{{ onlineCheckInHow(onlineCheckIn, onlineJoinAudience === 'SELF') }}完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
+              <span v-if="!onlineJoinProfile.setupComplete"><br>这份玩家资料尚未补全排队通知设置和 QQ 显示范围。线上登记可以先创建；到场后须先在终端补全资料，才能签到。</span>
+            </div>
+            <div v-if="onlineJoinAudience === 'OTHER'" class="q-status t-warn">
+              <b class="q-status-title">请确认已取得本人同意</b>
+              <span>线上登记只代表排队意向，不代表本人已到场。请把机台和签到规则告知对方，并由对方本人到现场完成签到。</span>
+            </div>
+            <div class="q-fixed"><div>
+              <p v-if="onlineJoinError || onlineJoinBlockedReason" class="q-sum is-warn">{{ onlineJoinError || onlineJoinBlockedReason }}</p>
+              <p v-else-if="selectedOnlineJoinMachine" class="q-sum">“{{ onlineJoinProfile.nickname }}”将加入 <b>{{ selectedOnlineJoinMachine.name }}</b>，新登记预计等待 <b>{{ onlineJoinWaitSummary || '暂时无法估算' }}</b>。</p>
+              <button class="q-primary" :class="{ 'is-off': !onlineJoinCanSubmit }" type="button"
+                :disabled="onlineJoinLoading" @click="onlineJoinCanSubmit ? submitOnlineJoin() : (onlineJoinError = onlineJoinBlockedReason)">
+                {{ onlineJoinLoading ? '正在提交' : '完成并加入排队' }}
+              </button>
+            </div></div>
+          </template>
+
+          <template v-else-if="onlineJoinStep === 'EXISTING'">
+            <div class="q-status t-blue">
+              <b class="q-status-title">这名玩家已经有一份有效登记，不能重复加入。</b>
+              <span>当前在{{ existingOnlineRegistrationText() }}。<template v-if="onlineJoinExistingRegistration.online_registration_pending_check_in">{{ onlineCheckInExistingText(onlineCheckIn) }}<strong>{{ onlineCheckInTurnNotice(onlineCheckIn, onlineJoinExistingRegistration.temporary_away_skipped_turns || 0) }}</strong></template></span>
+            </div>
+            <div class="q-button-stack">
+              <button class="q-primary" type="button" @click="openExistingOnlineRegistration(onlineJoinExistingRegistration)">
+                {{ onlineJoinAudience === 'OTHER' ? '查看这份登记' : '查看我的排队' }}
+              </button>
+              <button v-if="onlineJoinAudience === 'SELF'" class="q-secondary" type="button" @click="beginOtherOnlineJoin">为他人创建线上登记</button>
+            </div>
+          </template>
+
+          <template v-else-if="onlineJoinStep === 'PENDING'">
+            <div class="q-state" style="margin: 16px 0 0">
+              <h2>{{ onlineJoinTerminalApplied ? '终端已保存，正在同步队列' : onlineJoinConfirming ? CONFIRMING_RESULT_TITLE : '正在等待现场终端确认' }}</h2>
+              <p>{{ onlineJoinTerminalApplied ? '终端已确认创建，正在刷新最新队列位置。'
+                : onlineJoinConfirming ? CONFIRMING_REGISTRATION_DETAIL
+                  : '请保持页面打开。终端处理完成后，这里会显示最终结果；重复点击不会创建多份登记。' }}</p>
+              <div class="q-spinner" style="margin-top: 0"></div>
+            </div>
+          </template>
+
+          <template v-else-if="onlineJoinStep === 'UNKNOWN'">
+            <div class="q-status t-warn"><b class="q-status-title">暂时无法确认登记是否已经提交</b><span>重新提交不会创建重复的登记。</span></div>
+            <div class="q-button-stack">
+              <button class="q-primary" type="button" :disabled="onlineJoinLoading" @click="resendOnlineJoin">重新提交</button>
+            </div>
+          </template>
+
+          <template v-else-if="onlineJoinStep === 'REJECTED'">
+            <div class="q-status t-warn"><b class="q-status-title">这次线上登记没有执行</b><span>{{ onlineJoinResultDetail }}</span></div>
+            <div class="q-button-stack">
+              <button class="q-primary" type="button" @click="retryRejectedOnlineJoin">{{ onlineJoinAudience === 'SELF' ? '重新读取本人资料' : '重新查询' }}</button>
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="q-state" style="margin: 16px 0 12px; box-shadow: none">
+              <h2>{{ onlineJoinPostApplyEvent ? eventOutcomeTitle(onlineJoinPostApplyEvent) : '线上登记已完成' }}</h2>
+              <p>{{ onlineJoinPostApplyEvent?.detail || '已加入等待顺序。' }}</p>
+            </div>
+            <div v-if="!onlineJoinPostApplyEvent" class="q-status t-green">
+              <b class="q-status-title">线上登记仍待现场签到</b>
+              <span v-if="onlineJoinResultPlace">{{ onlineJoinResultPlace }}</span>
+              <span><strong>须在 {{ onlineCheckIn.minutes }} 分钟内、轮到游玩之前完成签到。</strong>{{ onlineCheckInHow(onlineCheckIn, onlineJoinAudience === 'SELF') }}</span>
+            </div>
+            <div class="q-fixed"><div>
+              <button class="q-primary" type="button" @click="finishOnlineJoin">{{ onlineJoinAudience === 'SELF' ? '查看我的排队' : '返回队列' }}</button>
+            </div></div>
+          </template>
+        </div>
+      </template>
+
+      <!-- ============================================================ 其他页面 -->
+      <PlayerAccountDialog v-else-if="pageRoute.name === 'account'"
         :binding-token="playerAccountBindingToken"
+        :section="pageRoute.segments[1] || ''"
         :focus-registration-id="playerAccountFocusRegistrationId"
         :capabilities="capabilities"
         :testing="testData"
@@ -3628,1491 +4613,227 @@ onBeforeUnmount(() => {
         :queue-page-places="queuePagePlaces"
         :waiting-position-counts="waitingPositionCounts"
         :queue-page-registrations="queuePageRegistrations"
-        @close="closePlayerAccount"
+        @close="closeAccountPage"
         @bound="handlePlayerAccountBound"
         @session="handlePlayerAccountSession"
         @queue-state="handlePlayerAccountQueueState"
       />
-      <Transition name="queue-dialog">
-        <div v-if="versionDialogVisible" class="queue-detail-backdrop" @click.self="closeVersionDialog">
-          <section class="queue-detail-dialog queue-version-dialog" role="dialog" aria-modal="true"
-            aria-label="机厅与系统信息">
-            <header class="queue-detail-header">
-              <div>
-                <h2>机厅与系统</h2>
-                <p>当前机厅、现场终端和版本信息</p>
-              </div>
-              <button type="button" aria-label="关闭机厅与系统信息" title="关闭" @click="closeVersionDialog">
-                <X :size="20" aria-hidden="true" />
-              </button>
-            </header>
+      <QueueLogPage v-else-if="pageRoute.name === 'log'"
+        :logs="filteredLogs" :loading="logsLoading" :loading-more="logsLoadingMore" :error="logsError"
+        :has-more="Boolean(currentLogsNextCursor)" :machine-filters="logMachineFilters" :source-filters="logSourceDefinitions"
+        :machine-filter="logFilter" :source-filter="logSourceFilter" :all-logs-count="currentLogs.length"
+        :text="logPageText"
+        @back="leavePage('')" @machine-filter="(value) => (logFilter = value)" @source-filter="(value) => (logSourceFilter = value)"
+        @reload="loadCurrentLogs(true)" @more="loadCurrentLogs(false)" />
+      <QueueVenuePage v-else-if="pageRoute.name === 'venue'"
+        :venue="venueHeading" :terminal-status="terminalStatusLabel" :last-report="terminalLastReportText" :machine-count="machines.length"
+        :closes-at="venueClosesAtText"
+        :caption="clientVersionCaption" :rows="clientVersionRows" :loading="clientVersionsLoading" :error="clientVersionsError"
+        :has-versions="Boolean(clientVersions)" :mobile-download-url="mobileDownloadUrl"
+        @back="leavePage('')" @reload-page="reloadPage" @reload="loadClientVersions" />
+      <QueueInstallPage v-else-if="pageRoute.name === 'install'" @back="leavePage('')" />
+    </div>
 
-            <section class="queue-system-details" aria-labelledby="queue-system-venue-title">
-              <h3 id="queue-system-venue-title">当前机厅</h3>
-              <dl>
-                <div><dt>机厅名称</dt><dd>{{ venueHeading?.name || '尚未提供' }}</dd></div>
-                <div><dt>机厅 ID</dt><dd>{{ venueHeading?.code || '尚未分配' }}</dd></div>
-                <div><dt>现场终端</dt><dd>{{ terminal?.name || '尚未上报' }}</dd></div>
-                <div><dt>终端状态</dt><dd>{{ terminalStatusLabel }}</dd></div>
-              </dl>
-            </section>
+    <!-- ============================================================ 弹窗 -->
+    <!-- Read-only details over the queue, as the terminal's dialogs. -->
+    <div v-if="selectedDetail && pageRoute.name === 'home' && !isOwnDetail" class="q-dim" @click.self="closeDetail">
+      <section class="q-dialog" role="dialog" aria-modal="true" :aria-label="selectedDetail.title">
+        <!-- 另一机台的预览 -->
+        <template v-if="selectedDetail.kind === 'pairedPreview' && selectedPairedPreview">
+          <div class="q-reg-top is-left"><h2>{{ selectedDetail.title }}</h2><p class="q-sub">{{ selectedPairedPreview.intro }}</p></div>
+          <div v-if="selectedPairedPreview.homePosition && selectedPairedPreview.destinationPosition" class="q-pv">
+            <div class="q-pv-box"><span>{{ PAIRED_QUEUE_PREVIEW_HOME_LABEL }}</span><b>{{ selectedPairedPreview.homePosition }}</b>
+              <small v-for="line in selectedPairedPreview.homeLines" :key="line">{{ line }}</small></div>
+            <div class="q-pv-box is-on"><span>{{ PAIRED_QUEUE_PREVIEW_DESTINATION_LABEL }}</span><b>{{ selectedPairedPreview.destinationPosition }}</b>
+              <small v-for="line in selectedPairedPreview.destinationLines" :key="line">{{ line }}</small></div>
+          </div>
+          <p class="q-group-label">{{ PAIRED_QUEUE_PREVIEW_MOVE_SECTION }}</p>
+          <p class="q-pv-move">{{ selectedPairedPreview.moveSentence }}</p>
+          <template v-if="selectedPairedPreview.progress !== null">
+            <div class="q-pv-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+              :aria-valuenow="Math.round(selectedPairedPreview.progress * 100)"><i :style="{ width: `${selectedPairedPreview.progress * 100}%` }"></i></div>
+            <div class="q-pv-ends"><span>{{ selectedPairedPreview.startLabel }}</span><span v-if="selectedPairedPreview.endLabel">{{ selectedPairedPreview.endLabel }}</span></div>
+          </template>
+          <p class="q-hint">{{ selectedPairedPreview.footnote }}</p>
+          <button v-if="selectedPairedPreview.location" class="q-secondary is-gap" style="margin-top: 12px" type="button"
+            @click="openPairedPreviewRegistration">{{ PAIRED_QUEUE_PREVIEW_OPEN_REGISTRATION }}</button>
+        </template>
 
-            <h3 class="queue-version-section-title">版本信息</h3>
-            <p v-if="clientVersionCaption" class="queue-version-caption">{{ clientVersionCaption }}</p>
-            <div v-if="clientVersionsLoading && !clientVersions" class="queue-version-loading" aria-live="polite">
-              <RefreshCw :size="20" class="spinning" aria-hidden="true" />
-              <span>正在读取版本信息</span>
+        <!-- 他人的登记的日志 -->
+        <template v-else-if="selectedDetail.kind === 'registrationLog'">
+          <h2 class="q-dialog-title"><OperationIcon name="log" :size="22" />{{ selectedDetail.title }}</h2>
+          <p>{{ REGISTRATION_LOG_INTRO }}</p>
+          <p v-if="registrationLogsLoading && !registrationLogs.length">正在读取日志</p>
+          <p v-else-if="registrationLogsError && !registrationLogs.length">暂时无法读取日志</p>
+          <p v-else-if="!registrationLogs.length">这份登记还没有日志</p>
+          <div v-else class="q-log">
+            <div v-for="event in registrationLogs" :key="event.eventId" class="q-le">
+              <p class="q-le-meta">{{ fullTimeText(event.occurredAt) }}·{{ logMachineLabel(event) }}</p>
+              <p class="q-le-title"><b>{{ event.title }}</b></p>
+              <p class="q-le-tags"><span class="q-chip">{{ eventTypeLabel(event.type) }}</span><span class="q-chip">{{ operationSourceLabel(event.operationSource) }}</span></p>
+              <p class="q-le-detail">{{ event.detail }}</p>
             </div>
-            <template v-else>
-              <p v-if="clientVersionsError" class="queue-version-error" role="status">
-                {{ clientVersions ? '更新失败，以下为上次读取的结果。' : '暂时无法读取版本信息，请稍后重试。' }}
-              </p>
-              <div class="queue-version-list">
-                <section v-for="row in clientVersionRows" :key="row.key">
-                  <header>
-                    <strong>{{ row.name }}</strong>
-                    <span :class="`is-${row.tone}`">{{ row.statusLabel }}</span>
-                  </header>
-                  <dl v-if="row.lines.length">
-                    <div v-for="[label, value] in row.lines" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
-                  </dl>
-                  <p v-if="row.notice" class="queue-version-notice">{{ row.notice }}</p>
-                  <button v-if="row.refresh" class="queue-detail-secondary" type="button" @click="reloadPage">刷新页面</button>
-                  <a v-if="row.key === 'mobile' && mobileDownloadUrl" class="queue-detail-secondary queue-mobile-download" :href="mobileDownloadUrl" download>下载安卓移动端</a>
-                </section>
-              </div>
-              <button v-if="clientVersionsError" class="queue-detail-secondary" type="button"
-                :disabled="clientVersionsLoading" @click="loadClientVersions">
-                <RefreshCw :size="17" :class="{ spinning: clientVersionsLoading }" aria-hidden="true" />
-                重新获取
-              </button>
-            </template>
-          </section>
+          </div>
+          <button v-if="registrationLogsCursor && registrationLogs.length" class="q-secondary is-gap" type="button"
+            :disabled="registrationLogsLoading" @click="loadRegistrationLogs(false)">{{ registrationLogsLoading ? '正在读取' : '查看更早的日志' }}</button>
+          <div class="q-dialog-close"><button class="q-text-btn" type="button" @click="closeRegistrationLog">返回</button></div>
+        </template>
+
+        <!-- 机台 -->
+        <template v-else-if="selectedDetail.kind === 'machine'">
+          <div class="q-reg-top is-left">
+            <h2><span v-if="machineRemark(selectedDetail.machine)" style="color: var(--q-muted); font-weight: 400">{{ machineRemark(selectedDetail.machine) }}</span><template v-if="machineRemark(selectedDetail.machine)">·</template>{{ machineShortName(selectedDetail.machine) }}</h2>
+            <p class="q-sub">机台 {{ selectedDetail.machine.id }}·{{ machineGroupName(selectedDetail.machine) }}</p>
+            <div class="q-chips">
+              <span class="q-chip">{{ machineGameTypeLabel(selectedDetail.machine.configuration) }}</span>
+              <span class="q-chip" :class="{ 'is-absence': !selectedDetail.machine.operational }">{{ selectedDetail.machine.operational ? '正常使用' : '已停止使用' }}</span>
+            </div>
+          </div>
+          <div class="q-rows">
+            <div v-if="selectedDetail.machine.operational && machineCardText.newWaitText(selectedDetail.machine)" class="q-r"><span>新登记预计等待</span><b>{{ machineCardText.newWaitText(selectedDetail.machine) }}</b></div>
+            <div v-if="!selectedDetail.machine.operational" class="q-r"><span>停止原因</span><b>{{ stopReasonLabel(selectedDetail.machine.stopReason, selectedDetail.machine.stopReasonDetail) }}</b></div>
+            <div class="q-r"><span>游玩容量</span><b>{{ selectedDetail.machine.configuration.capacity }} 人</b></div>
+            <div class="q-r"><span>计划游玩时间</span><b>{{ machineRoundTimeLabel(selectedDetail.machine.configuration) }}</b></div>
+            <div class="q-r"><span>机台编号</span><b>{{ selectedDetail.machine.id }}</b></div>
+            <div class="q-r"><span>机台备注</span><b>{{ selectedDetail.machine.configuration.remark || '未填写' }}</b></div>
+            <div v-if="machineServerLabel(selectedDetail.machine.configuration)" class="q-r"><span>服务器</span><b>{{ machineServerLabel(selectedDetail.machine.configuration) }}</b></div>
+            <div v-if="selectedDetail.machine.configuration.gameVersionVisible && selectedDetail.machine.configuration.gameVersion" class="q-r"><span>游戏版本</span><b>{{ selectedDetail.machine.configuration.gameVersion }}</b></div>
+          </div>
+          <button v-if="selectedDetail.machine.operational" class="q-primary" style="margin-top: 14px" :class="{ 'is-off': !onlineRegistrationAvailable }"
+            type="button" @click="startJoin(selectedDetail.machine)">
+            <Plus :size="18" aria-hidden="true" />加入排队
+          </button>
+        </template>
+
+        <!-- 位置 -->
+        <template v-else-if="selectedDetail.kind === 'position'">
+          <div class="q-reg-top is-left">
+            <h2>{{ selectedDetail.title }}</h2>
+            <p class="q-sub">{{ selectedDetail.isPlaying ? selectedDetail.playingText : positionEstimateText(selectedDetail.estimate, selectedDetail.registrations, selectedDetail.machine, selectedDetail.estimateUncertain) }}</p>
+            <div class="q-chips">
+              <span class="q-chip">{{ selectedDetail.registrations.length }} 个登记</span>
+              <span v-if="selectedDetail.registrations.some((registration) => registration.temporarilyAway)" class="q-chip is-absence">包含暂时离开</span>
+              <span v-if="selectedDetail.registrations.some((registration) => registration.skipsOneTurn)" class="q-chip is-absence">包含将轮空一次</span>
+              <span v-if="selectedDetail.registrations.some((registration) => registration.deferredOnce)" class="q-chip is-absence">包含将暂缓一次</span>
+              <span v-if="selectedDetail.registrations.some((registration) => registration.noShowCount > 0)" class="q-chip is-warn">包含未到场记录</span>
+              <span v-if="selectedDetail.registrations.some((registration) => registration.onlineRegistrationPendingCheckIn)" class="q-chip is-online">包含待签到登记</span>
+              <span v-if="selectedDetail.commonPlayPreview" class="q-chip">预计与“{{ selectedDetail.commonPlayPreview.displayId }}”共同游玩</span>
+            </div>
+          </div>
+          <div class="q-list">
+            <button v-for="registration in selectedDetail.registrations" :key="registration.registrationId || registration.displayId"
+              class="q-li" type="button" @click="openRegistrationFromPosition(registration)">
+              <span class="q-li-main"><b>{{ registration.displayId }}</b><span>{{ registrationLabel(registration, selectedDetail.machine) }}</span></span>
+              <ChevronRight class="q-chev" :size="16" aria-hidden="true" />
+            </button>
+          </div>
+          <p v-if="!selectedDetail.isPlaying && positionEstimateUncertain(selectedDetail.estimate, selectedDetail.registrations, selectedDetail.machine, selectedDetail.estimateUncertain)" class="q-hint">
+            {{ uncertainEstimateNote('这个位置', selectedDetail.estimateUpper) }}
+          </p>
+          <p v-if="earlierThanAheadNote(selectedDetail)" class="q-hint">{{ earlierThanAheadNote(selectedDetail) }}</p>
+          <p v-if="positionOnlineMissingNote(selectedDetail)" class="q-hint">{{ positionOnlineMissingNote(selectedDetail) }}</p>
+        </template>
+
+        <!-- 他人的登记 -->
+        <template v-else-if="selectedDetail.kind === 'registration'">
+          <div class="q-reg-top is-left">
+            <h2>{{ selectedDetail.title }}</h2>
+            <div class="q-chips">
+              <span class="q-chip">{{ registrationTypeLabel(selectedDetail.registration) }}</span>
+              <span v-if="selectedDetail.registration.onlineRegistrationPendingCheckIn" class="q-chip is-online">{{ onlineCheckInStateText(selectedDetail.registration.temporaryAwaySkippedTurns) }}</span>
+              <span v-else-if="selectedDetail.registration.onlineRegistrationCheckedIn" class="q-chip is-online">{{ ONLINE_REGISTRATION_CHECKED_IN_FACT }}</span>
+              <span v-if="absenceLabel(selectedDetail.registration)" class="q-chip is-absence">{{ absenceLabel(selectedDetail.registration) }}</span>
+              <span v-if="selectedDetail.registration.noShowCount > 0" class="q-chip is-warn">未到场 {{ selectedDetail.registration.noShowCount }} 次</span>
+            </div>
+          </div>
+          <p v-if="testData" class="q-hint">{{ TEST_NOTICE_LINE }}</p>
+          <div class="q-status" :class="selectedDetail.isPlaying ? 't-blue' : 't-blue'">
+            <b>{{ selectedDetail.isPlaying ? '正在游玩' : positionEstimateText(selectedDetail.estimatedWaitMinutes, selectedDetail.locationRegistrations, selectedDetail.machine, selectedDetail.estimateUncertain) }}</b>
+            <span>{{ selectedDetail.machine.name }}·{{ selectedDetail.locationLabel }}<template v-if="registrationPartnerText(selectedDetail)">·{{ registrationPartnerText(selectedDetail) }}</template></span>
+          </div>
+          <p v-if="detailArrangementSentence(selectedDetail)" class="q-hint">{{ detailArrangementSentence(selectedDetail) }}</p>
+          <div class="q-rows">
+            <div class="q-r"><span>本次游玩偏好</span><b>{{ preferenceLabel(selectedDetail.registration) }}</b></div>
+            <div v-if="selectedDetail.registration.qqNumber" class="q-r"><span>QQ</span><b>{{ selectedDetail.registration.qqNumber }}</b></div>
+            <div class="q-r"><span>创建时间</span><b>{{ registrationTimeText(selectedDetail.registration.createdAt, '尚无记录') }}</b></div>
+            <div v-if="!selectedDetail.isPlaying" class="q-r"><span>上次游玩</span><b>{{ registrationTimeText(selectedDetail.registration.lastPlayedAt, '尚未游玩') }}</b></div>
+          </div>
+          <div v-if="selectedDetail.registration.registrationId" class="q-log-link">
+            <button type="button" @click="openRegistrationLog"><OperationIcon name="log" :size="16" />{{ REGISTRATION_LOG_ACTION }}</button>
+          </div>
+          <p v-if="positionEstimateUncertain(selectedDetail.estimatedWaitMinutes, selectedDetail.locationRegistrations, selectedDetail.machine, selectedDetail.estimateUncertain)" class="q-hint">
+            {{ uncertainEstimateNote('这份登记', selectedDetail.estimateUpper) }}
+          </p>
+          <p v-if="earlierThanAheadNote(selectedDetail)" class="q-hint">{{ earlierThanAheadNote(selectedDetail) }}</p>
+          <p v-if="registrationOnlineMissingNote(selectedDetail)" class="q-hint">{{ registrationOnlineMissingNote(selectedDetail) }}</p>
+          <template v-if="!accountSessionActive && selectedDetail.registration.registrationId">
+            <button class="q-secondary" style="margin-top: 12px" type="button" @click="markAndOpenOwn(selectedDetail.registration)">标记为自己</button>
+            <p class="q-hint" style="text-align: center">标记使用的昵称、QQ 号和登记信息仅保存在此浏览器中。</p>
+          </template>
+        </template>
+        <div v-if="selectedDetail.kind !== 'registrationLog'" class="q-dialog-close">
+          <button class="q-text-btn" type="button" @click="closeDetail">关闭</button>
         </div>
-      </Transition>
+      </section>
+    </div>
 
-      <Transition name="queue-dialog">
-        <div v-if="onlineJoinVisible" class="queue-detail-backdrop" @click.self="closeOnlineJoin">
-          <section class="queue-detail-dialog queue-online-dialog" role="dialog" aria-modal="true"
-            aria-label="加入排队">
-            <header class="queue-detail-header">
-              <div>
-                <h2>{{ onlineJoinStep === 'LOOKUP' ? '加入排队'
-                  : onlineJoinStep === 'SELF_LOADING' ? '正在读取本人资料'
-                    : onlineJoinStep === 'SELF_ERROR' ? '无法读取本人资料'
-                  : onlineJoinStep === 'CONFIRM' ? '确认加入排队'
-                    : onlineJoinStep === 'EXISTING' ? '已在排队'
-                      : onlineJoinStep === 'PENDING' ? '正在提交登记'
-                        : onlineJoinStep === 'REJECTED' ? '登记没有执行'
-                          : onlineJoinStep === 'UNKNOWN' ? '暂时无法确认提交结果'
-                            : '线上登记已完成' }}</h2>
-                <p v-if="onlineJoinStep === 'LOOKUP'">使用已在现场终端创建的玩家资料</p>
-                <p v-else-if="onlineJoinStep === 'SELF_LOADING'">正在使用当前登录的玩家资料</p>
-                <p v-else-if="onlineJoinStep === 'SELF_ERROR'">当前登录资料暂时无法用于线上登记</p>
-                <p v-else-if="onlineJoinStep === 'CONFIRM'">{{ onlineJoinConfirmSubtitle }}</p>
-                <p v-else-if="onlineJoinStep === 'PENDING' && !onlineJoinConfirming">正在等待现场终端处理</p>
-              </div>
-              <button type="button" aria-label="关闭加入排队" title="关闭" @click="closeOnlineJoin">
-                <X :size="20" aria-hidden="true" />
-              </button>
-            </header>
-            <p v-if="testData" class="queue-test-line">{{ TEST_NOTICE_LINE }}</p>
+    <!-- Last confirmations of the own registration's operations. -->
+    <div v-if="pageRoute.name === 'mine' && ownAccountRegistration && ownConfirmation" class="q-dim" @click.self="cancelOwnConfirmation">
+      <section class="q-dialog" role="alertdialog" aria-modal="true" :aria-label="ownConfirmation.title">
+        <h2 class="q-dialog-title"><OperationIcon v-if="ownConfirmation.icon" :name="ownConfirmation.icon" :size="22" />{{ ownConfirmation.title }}</h2>
+        <p v-for="line in ownConfirmation.lines" :key="line">{{ line }}</p>
+        <p v-if="ownConfirmation.limit" class="is-small" style="color: var(--q-absence)">{{ ownConfirmation.limit }}</p>
+        <div v-if="ownConfirmation.warning" class="q-warn-box">{{ ownConfirmation.warning }}</div>
+        <p v-for="line in ownConfirmation.afterLines || []" :key="`after-${line}`">{{ line }}</p>
+        <p v-if="ownConfirmation.note" class="is-small">{{ ownConfirmation.note }}</p>
+        <p v-if="ownConfirmation.reason" class="is-small" style="color: var(--q-warn)">{{ ownConfirmation.reason }}</p>
+        <p v-if="detailActionError" class="is-small" style="color: var(--q-warn)" role="alert">{{ detailActionError }}</p>
+        <button :class="ownConfirmation.danger ? 'q-danger' : ['q-primary', { 'is-off': ownConfirmation.reason }]" type="button"
+          :disabled="detailActionSubmitting" @click="ownConfirmation.reason ? null : ownConfirmation.run()">
+          <OperationIcon v-if="ownConfirmation.icon" :name="ownConfirmation.icon" :size="18" />{{ ownConfirmation.confirm }}
+        </button>
+        <div class="q-dialog-close"><button class="q-text-btn" type="button" @click="cancelOwnConfirmation">取消</button></div>
+      </section>
+    </div>
 
-            <section v-if="onlineJoinStep === 'SELF_LOADING'" class="queue-online-result" aria-live="polite">
-              <span class="queue-online-result-icon">
-                <RefreshCw :size="23" class="spinning" />
-              </span>
-              <strong>正在确认玩家资料</strong>
-              <p>将使用当前登录的玩家资料，不会显示完整玩家资料库。</p>
-            </section>
+    <!-- 可能无法在闭店前游玩 -->
+    <div v-if="pageRoute.name === 'join' && onlineJoinClosingWarning" class="q-dim" @click.self="onlineJoinClosingWarning = null">
+      <section class="q-dialog" role="alertdialog" aria-modal="true" :aria-label="CLOSING_WARNING_TITLE">
+        <h2 class="q-dialog-title">{{ CLOSING_WARNING_TITLE }}</h2>
+        <p>{{ onlineJoinClosingWarningText }}</p>
+        <button class="q-primary" type="button" @click="confirmOnlineJoinClosingWarning">{{ CLOSING_WARNING_CONFIRM }}</button>
+        <div class="q-dialog-close"><button class="q-text-btn" type="button" @click="onlineJoinClosingWarning = null">取消</button></div>
+      </section>
+    </div>
 
-            <section v-else-if="onlineJoinStep === 'SELF_ERROR'" class="queue-online-result is-rejected" aria-live="assertive">
-              <span class="queue-online-result-icon is-rejected">
-                <TriangleAlert :size="23" />
-              </span>
-              <strong>暂时无法确认本人资料</strong>
-              <p>{{ onlineJoinError }}</p>
-              <button class="queue-online-primary" type="button" :disabled="onlineJoinLoading" @click="retryOwnOnlineJoin">
-                重新读取本人资料
-              </button>
-              <button class="queue-online-secondary" type="button" @click="beginOtherOnlineJoin">
-                为他人创建线上登记
-              </button>
-            </section>
+    <!-- 暂时不能线上加入排队 -->
+    <div v-if="joinUnavailableVisible" class="q-dim" @click.self="joinUnavailableVisible = false">
+      <section class="q-dialog" role="alertdialog" aria-modal="true" aria-label="暂时不能线上加入排队">
+        <h2 class="q-dialog-title">暂时不能线上加入排队</h2>
+        <p>{{ onlineRegistrationSummary }}。</p>
+        <div class="q-dialog-close"><button class="q-text-btn" type="button" @click="joinUnavailableVisible = false">关闭</button></div>
+      </section>
+    </div>
 
-            <form v-else-if="onlineJoinStep === 'LOOKUP'" class="queue-online-form" @submit.prevent="queryOnlineProfile">
-              <div class="queue-online-other-notice">
-                <TriangleAlert :size="18" aria-hidden="true" />
-                <p>
-                  <strong>为他人创建线上登记</strong>
-                  <span>{{ onlineCheckInForOtherText(onlineCheckIn) }}</span>
-                </p>
-              </div>
-              <label class="queue-online-field">
-                <span>QQ 号</span>
-                <input :value="onlineJoinQq" inputmode="numeric" autocomplete="off" maxlength="12"
-                  placeholder="输入玩家资料绑定的 QQ 号" @input="handleOnlineJoinQqInput" />
-              </label>
-              <fieldset class="queue-online-options">
-                <legend>选择机台</legend>
-                <div class="queue-online-machine-groups">
-                  <section v-for="group in onlineJoinMachineGroups" :key="group.id">
-                    <h3 v-if="onlineJoinMachineGroups.length > 1">{{ group.name }}</h3>
-                    <div class="queue-online-machine-options is-rows">
-                      <button v-for="machine in group.machines" :key="machine.stableId || machine.id" type="button"
-                        :class="{ active: onlineJoinMachineId === machine.id }" :disabled="!machine.available"
-                        @click="selectOnlineJoinMachine(machine)">
-                        <span class="queue-online-machine-main">
-                          <strong>{{ machine.name }}</strong>
-                          <span>{{ machine.row.description }}</span>
-                        </span>
-                        <span v-if="machine.row.badge" class="queue-online-machine-badge">{{ machine.row.badge }}</span>
-                        <span v-else-if="machine.row.wait" class="queue-online-machine-wait">
-                          <small>{{ NEW_REGISTRATION_WAIT_LABEL }}</small>
-                          <strong>{{ machine.row.wait }}</strong>
-                        </span>
-                      </button>
-                    </div>
-                  </section>
-                </div>
-              </fieldset>
-              <p v-if="onlineJoinError" class="queue-online-error" role="alert">{{ onlineJoinError }}</p>
-              <button class="queue-online-primary" type="submit" :disabled="onlineJoinLoading">
-                {{ onlineJoinLoading ? '正在查询' : '查询玩家资料' }}
-              </button>
-              <p class="queue-online-hint">没有找到资料时，请先在现场终端的玩家资料库中创建并绑定 QQ。</p>
-            </form>
+    <!-- 已在排队 -->
+    <div v-if="alreadyQueuedVisible" class="q-dim" @click.self="alreadyQueuedVisible = false">
+      <section class="q-dialog" role="alertdialog" aria-modal="true" aria-label="已在排队">
+        <h2 class="q-dialog-title">已在排队</h2>
+        <p>{{ alreadyQueuedText }}</p>
+        <button class="q-primary" type="button" @click="alreadyQueuedOpenOwn">查看我的排队</button>
+        <button class="q-secondary is-gap" type="button" @click="alreadyQueuedForOther">为他人创建线上登记</button>
+        <div class="q-dialog-close"><button class="q-text-btn" type="button" @click="alreadyQueuedVisible = false">取消</button></div>
+      </section>
+    </div>
 
-            <div v-else-if="onlineJoinStep === 'CONFIRM'" class="queue-online-form">
-              <dl class="queue-online-profile">
-                <div>
-                  <dt>玩家昵称</dt>
-                  <dd>{{ onlineJoinProfile.nickname }}</dd>
-                </div>
-                <div v-if="onlineJoinProfile.publicPlayerId">
-                  <dt>玩家编号</dt>
-                  <dd>{{ onlineJoinProfile.publicPlayerId }}</dd>
-                </div>
-                <div>
-                  <dt>性别</dt>
-                  <dd class="queue-online-gender" :class="`is-${onlineJoinProfile.gender.toLowerCase()}`">
-                    <span aria-hidden="true">{{ playerGenderText(onlineJoinProfile.gender) }}</span>
-                    {{ playerGenderLabel(onlineJoinProfile.gender) }}
-                  </dd>
-                </div>
-                <div>
-                  <dt>QQ</dt>
-                  <dd>{{ onlineJoinProfile.qqNumber }}</dd>
-                </div>
-                <div>
-                  <dt>默认游玩偏好</dt>
-                  <dd>{{ profilePreferenceText(onlineJoinProfile.defaultPreference) }}</dd>
-                </div>
-              </dl>
-
-              <fieldset class="queue-online-options">
-                <legend>排队机台</legend>
-                <div class="queue-online-machine-groups">
-                  <section v-for="group in onlineJoinMachineGroups" :key="group.id">
-                    <h3 v-if="onlineJoinMachineGroups.length > 1">{{ group.name }}</h3>
-                    <div class="queue-online-machine-options is-rows">
-                      <button v-for="machine in group.machines" :key="machine.stableId || machine.id" type="button"
-                        :class="{ active: onlineJoinMachineId === machine.id }" :disabled="!machine.available"
-                        @click="selectOnlineJoinMachine(machine)">
-                        <span class="queue-online-machine-main">
-                          <strong>{{ machine.name }}</strong>
-                          <span>{{ machine.row.description }}</span>
-                        </span>
-                        <span v-if="machine.row.badge" class="queue-online-machine-badge">{{ machine.row.badge }}</span>
-                        <span v-else-if="machine.row.wait" class="queue-online-machine-wait">
-                          <small>{{ NEW_REGISTRATION_WAIT_LABEL }}</small>
-                          <strong>{{ machine.row.wait }}</strong>
-                        </span>
-                      </button>
-                    </div>
-                  </section>
-                </div>
-              </fieldset>
-
-              <fieldset v-if="onlineJoinNeedsPreference || onlineJoinPairedMachine || (onlineJoinSoloByDefault && onlineJoinPassingAvailable)" class="queue-online-options">
-                <legend>本次游玩偏好</legend>
-                <div v-if="onlineJoinNeedsPreference" class="queue-online-preference-options"
-                  :class="{ 'is-stacked': onlineJoinPassingAvailable }">
-                  <!-- In the terminal's order and words: 单人游玩 first, then 允许他人加入, which is
-                    marked 推荐. The tick box sits inside 单人游玩, as on the terminal. -->
-                  <div class="queue-online-preference-option" :class="{ active: onlineJoinPreference === 'SOLO' }">
-                    <button type="button" @click="selectOnlineJoinPreference('SOLO')">
-                      <strong>单人游玩</strong>
-                      <span>{{ PREFERENCE_DESCRIPTIONS.SOLO }}</span>
-                    </button>
-                    <SoloPassTickBox v-if="onlineJoinPassingAvailable && onlineJoinPreference === 'SOLO'"
-                      v-model="onlineJoinPassing" :disabled="onlineJoinLoading"
-                      :explanation-shown="onlineJoinProfile?.passingExplanationShown === true"
-                      :explanation-key="onlineJoinProfile?.profileId || ''" />
-                  </div>
-                  <button type="button" :class="{ active: onlineJoinPreference === 'OPEN_TO_JOIN' }"
-                    @click="selectOnlineJoinPreference('OPEN_TO_JOIN')">
-                    <strong>允许他人加入<em class="queue-online-recommended">{{ PREFERENCE_RECOMMENDED_BADGE }}</em></strong>
-                    <span>{{ PREFERENCE_DESCRIPTIONS.OPEN_TO_JOIN }}</span>
-                  </button>
-                </div>
-                <div v-if="onlineJoinSoloByDefault && onlineJoinPassingAvailable" class="queue-online-solo-default">
-                  <p>本次将使用“单人游玩”。</p>
-                  <SoloPassTickBox v-model="onlineJoinPassing" :disabled="onlineJoinLoading"
-                    :explanation-shown="onlineJoinProfile?.passingExplanationShown === true"
-                    :explanation-key="onlineJoinProfile?.profileId || ''" />
-                </div>
-                <PairedQueueTickBox v-if="onlineJoinPairedMachine" v-model="onlineJoinPairedTick"
-                  :disabled="onlineJoinLoading"
-                  :paired-machine-name="onlineJoinPairedMachine.name"
-                  :explanation-shown="onlineJoinProfile?.pairedQueueExplanationShown === true"
-                  :explanation-key="onlineJoinProfile?.profileId || ''" />
-              </fieldset>
-
-              <div v-if="onlineJoinSinglePlayerMachine" class="queue-online-capacity-notice">
-                <Users :size="18" aria-hidden="true" />
-                <p>
-                  <strong>本次将使用“单人游玩”</strong>
-                  <span>{{ selectedOnlineJoinMachine.name }} 仅能容纳一人游玩。玩家资料中的默认游玩偏好不会改变。</span>
-                </p>
-              </div>
-
-              <!-- Under the choices that change it: the machine and the tick box for two machines. -->
-              <div v-if="onlineJoinWaitSummary" class="queue-online-wait-summary" aria-live="polite">
-                <span>{{ NEW_REGISTRATION_WAIT_LABEL }}</span>
-                <strong>{{ onlineJoinWaitSummary }}</strong>
-                <small>{{ NEW_REGISTRATION_WAIT_NOTE }}</small>
-              </div>
-
-              <div class="queue-online-check-in-notice">
-                <TriangleAlert :size="18" aria-hidden="true" />
-                <p>
-                  <strong>{{ onlineCheckInNoticeTitle(onlineCheckIn) }}</strong>
-                  <span>创建后，这份登记会显示为“线上登记·待签到”。{{ onlineCheckInHow(onlineCheckIn, onlineJoinAudience === 'SELF') }}{{ onlineCheckInExpiryText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</b>完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
-                  <span v-if="!onlineJoinProfile.setupComplete">这份玩家资料尚未补全排队通知设置和 QQ 显示范围。线上登记可以先创建；到场后须先在终端补全资料，才能签到。</span>
-                </p>
-              </div>
-              <div v-if="onlineJoinAudience === 'OTHER'" class="queue-online-other-notice">
-                <TriangleAlert :size="18" aria-hidden="true" />
-                <p>
-                  <strong>请确认已取得本人同意</strong>
-                  <span>线上登记只代表排队意向，不代表本人已到场。请把机台和签到规则告知对方，并由对方本人到现场完成签到。</span>
-                </p>
-              </div>
-              <p v-if="onlineJoinError" class="queue-online-error" role="alert">{{ onlineJoinError }}</p>
-              <div class="queue-online-actions">
-                <button type="button" @click="onlineJoinAudience === 'SELF' ? closeOnlineJoin() : backToOnlineLookup()">
-                  {{ onlineJoinAudience === 'SELF' ? '取消' : '返回查询' }}
-                </button>
-                <button class="primary" type="button" :disabled="onlineJoinLoading || !onlineJoinCanSubmit"
-                  @click="submitOnlineJoin">
-                  {{ onlineJoinLoading ? '正在提交' : '完成并加入排队' }}
-                </button>
-              </div>
-              <button v-if="onlineJoinAudience === 'SELF'" class="queue-online-secondary queue-online-other-button"
-                type="button" @click="beginOtherOnlineJoin">
-                为他人创建线上登记
-              </button>
-            </div>
-
-            <div v-else-if="onlineJoinStep === 'EXISTING'" class="queue-online-result">
-              <span class="queue-online-result-icon is-information" aria-hidden="true">
-                <UserRoundCheck :size="23" />
-              </span>
-              <strong>这名玩家已经有一份有效登记，不能重复加入。</strong>
-              <p>当前在{{ existingOnlineRegistrationText() }}。<template v-if="onlineJoinExistingRegistration.online_registration_pending_check_in">{{ onlineCheckInExistingText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn, onlineJoinExistingRegistration.temporary_away_skipped_turns || 0) }}</b></template></p>
-              <p v-if="onlineJoinExistingRegistration.online_registration_pending_check_in && !onlineJoinProfile.setupComplete">这份玩家资料尚未补全。到场后须先在终端补全资料，才能签到。</p>
-              <button class="queue-online-primary" type="button"
-                @click="openExistingOnlineRegistration(onlineJoinExistingRegistration)">
-                {{ onlineJoinAudience === 'OTHER' ? '查看这份登记' : '查看我的排队' }}
-              </button>
-              <!-- U34 (maintainer, 2026-11-29): a player already in the queue can still register a friend. -->
-              <button v-if="onlineJoinAudience === 'SELF'" class="queue-online-secondary" type="button"
-                @click="beginOtherOnlineJoin">为他人创建线上登记</button>
-            </div>
-
-            <div v-else-if="onlineJoinStep === 'PENDING'" class="queue-online-result" aria-live="polite">
-              <span class="queue-online-result-icon" aria-hidden="true">
-                <RefreshCw :size="23" class="spinning" />
-              </span>
-              <strong>{{ onlineJoinTerminalApplied ? '终端已保存，正在同步队列'
-                : onlineJoinConfirming ? CONFIRMING_RESULT_TITLE : '正在等待现场终端确认' }}</strong>
-              <p>{{ onlineJoinTerminalApplied
-                ? '终端已确认创建，正在刷新最新队列位置。'
-                : onlineJoinConfirming ? CONFIRMING_REGISTRATION_DETAIL
-                  : '请保持页面打开。终端处理完成后，这里会显示最终结果；重复点击不会创建多份登记。' }}</p>
-              <p v-if="!onlineJoinProfile?.setupComplete">终端确认创建后，到场时须先补全玩家资料，才能签到。</p>
-              <button class="queue-online-secondary" type="button" @click="closeOnlineJoin">在后台等待</button>
-            </div>
-
-            <div v-else-if="onlineJoinStep === 'UNKNOWN'" class="queue-online-result is-rejected" aria-live="polite">
-              <span class="queue-online-result-icon" aria-hidden="true"><TriangleAlert :size="23" /></span>
-              <strong>暂时无法确认登记是否已经提交</strong>
-              <p>重新提交不会创建重复的登记。</p>
-              <button class="queue-online-primary" type="button" :disabled="onlineJoinLoading" @click="resendOnlineJoin">
-                重新提交
-              </button>
-            </div>
-
-            <div v-else-if="onlineJoinStep === 'REJECTED'" class="queue-online-result is-rejected" aria-live="polite">
-              <span class="queue-online-result-icon" aria-hidden="true"><TriangleAlert :size="23" /></span>
-              <strong>这次线上登记没有执行</strong>
-              <p>{{ onlineJoinResultDetail }}</p>
-              <button class="queue-online-primary" type="button" @click="retryRejectedOnlineJoin">
-                {{ onlineJoinAudience === 'SELF' ? '重新读取本人资料' : '重新查询' }}
-              </button>
-            </div>
-
-            <div v-else class="queue-online-result" :class="onlineJoinPostApplyEvent ? 'is-rejected' : 'is-success'" aria-live="polite">
-              <span class="queue-online-result-icon" aria-hidden="true">
-                <TriangleAlert v-if="onlineJoinPostApplyEvent" :size="23" />
-                <CircleCheck v-else :size="24" />
-              </span>
-              <strong>{{ onlineJoinPostApplyEvent ? eventOutcomeTitle(onlineJoinPostApplyEvent) : '已加入等待顺序' }}</strong>
-              <p>{{ onlineJoinPostApplyEvent?.detail || onlineJoinResultDetail }}</p>
-              <div v-if="!onlineJoinPostApplyEvent" class="queue-online-check-in-notice">
-                <TriangleAlert :size="18" aria-hidden="true" />
-                <p>
-                  <strong>{{ onlineCheckInNoticeTitle(onlineCheckIn) }}</strong>
-                  <span>{{ onlineCheckInHow(onlineCheckIn, onlineJoinAudience === 'SELF') }}{{ onlineCheckInExpiryText(onlineCheckIn) }}<b>{{ onlineCheckInTurnNotice(onlineCheckIn) }}</b>完成签到后，这份登记在游玩一轮之前不能延后；第一次轮到时未到场，只能移除登记，不能暂缓一次或移至队尾。</span>
-                  <span v-if="!onlineJoinProfile?.setupComplete">到场后须先在终端补全玩家资料，才能签到。</span>
-                </p>
-              </div>
-              <button class="queue-online-primary" type="button" @click="closeOnlineJoin">查看队列</button>
-            </div>
-          </section>
-        </div>
-      </Transition>
-
-      <Transition name="queue-dialog">
-        <div v-if="onlineJoinVisible && onlineJoinClosingWarning" class="queue-detail-backdrop"
-          @click.self="onlineJoinClosingWarning = null">
-          <section class="queue-confirm-dialog" role="alertdialog" aria-modal="true" :aria-label="CLOSING_WARNING_TITLE">
-            <h2>{{ CLOSING_WARNING_TITLE }}</h2>
-            <p>{{ onlineJoinClosingWarningText }}</p>
-            <div>
-              <button type="button" @click="onlineJoinClosingWarning = null">取消</button>
-              <button type="button" class="primary" @click="confirmOnlineJoinClosingWarning">{{ CLOSING_WARNING_CONFIRM }}</button>
-            </div>
-          </section>
-        </div>
-      </Transition>
-
-      <Transition name="queue-dialog">
-        <div v-if="selectedDetail" class="queue-detail-backdrop" @click.self="closeDetail">
-          <section class="queue-detail-dialog" role="dialog" aria-modal="true" :aria-label="selectedDetail.title">
-            <header class="queue-detail-header">
-              <div>
-                <!-- The player's own registration has the terminal's pencil beside its heading. -->
-                <div v-if="detailRenameOffered(selectedDetail)" class="queue-detail-title-row">
-                  <h2>{{ selectedDetail.title }}</h2>
-                  <button type="button" :disabled="detailActionSubmitting"
-                    :aria-label="REGISTRATION_RENAME_ENTRY_LABEL" :title="REGISTRATION_RENAME_ENTRY_LABEL"
-                    @click="openDetailRename">
-                    <Pencil :size="16" aria-hidden="true" />
-                  </button>
-                </div>
-                <h2 v-else>{{ selectedDetail.title }}</h2>
-                <p v-if="selectedDetail.kind === 'registration'">{{ selectedDetail.locationLabel }}</p>
-                <p v-else-if="selectedDetail.kind === 'pairedPreview'" class="queue-preview-intro">{{ selectedPairedPreview?.intro }}</p>
-                <p v-else-if="selectedDetail.kind === 'registrationLog'" class="queue-preview-intro">{{ REGISTRATION_LOG_INTRO }}</p>
-                <p v-else-if="selectedDetail.kind === 'position'">{{ selectedDetail.isPlaying ? selectedDetail.playingText : positionEstimateText(selectedDetail.estimate, selectedDetail.registrations, selectedDetail.machine, selectedDetail.estimateUncertain) }}</p>
-                <p v-else>机台 {{ selectedDetail.machine.id }}·{{ machineGroupName(selectedDetail.machine) }}</p>
-              </div>
-              <button type="button" aria-label="关闭详情" title="关闭" @click="closeDetail">
-                <X :size="20" aria-hidden="true" />
-              </button>
-            </header>
-            <p v-if="testData && selectedDetail.kind === 'registration'" class="queue-test-line">{{ TEST_NOTICE_LINE }}</p>
-
-            <template v-if="selectedDetail.kind === 'pairedPreview' && selectedPairedPreview">
-              <div v-if="selectedPairedPreview.homePosition && selectedPairedPreview.destinationPosition" class="queue-preview-places">
-                <div class="queue-preview-place">
-                  <span>{{ PAIRED_QUEUE_PREVIEW_HOME_LABEL }}</span>
-                  <strong>{{ selectedPairedPreview.homePosition }}</strong>
-                  <small v-for="line in selectedPairedPreview.homeLines" :key="line">{{ line }}</small>
-                </div>
-                <div class="queue-preview-place is-destination">
-                  <span>{{ PAIRED_QUEUE_PREVIEW_DESTINATION_LABEL }}</span>
-                  <strong>{{ selectedPairedPreview.destinationPosition }}</strong>
-                  <small v-for="line in selectedPairedPreview.destinationLines" :key="line">{{ line }}</small>
-                </div>
-              </div>
-              <div class="queue-preview-section">{{ PAIRED_QUEUE_PREVIEW_MOVE_SECTION }}</div>
-              <p class="queue-preview-when">{{ selectedPairedPreview.moveSentence }}</p>
-              <template v-if="selectedPairedPreview.progress !== null">
-                <div class="queue-preview-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-                  :aria-valuenow="Math.round(selectedPairedPreview.progress * 100)"
-                  :aria-label="selectedPairedPreview.moveSentence">
-                  <i :style="{ width: `${selectedPairedPreview.progress * 100}%` }"></i>
-                </div>
-                <div class="queue-preview-ends">
-                  <span>{{ selectedPairedPreview.startLabel }}</span>
-                  <span v-if="selectedPairedPreview.endLabel">{{ selectedPairedPreview.endLabel }}</span>
-                </div>
-              </template>
-              <p class="queue-preview-foot">{{ selectedPairedPreview.footnote }}</p>
-              <button v-if="selectedPairedPreview.location" class="queue-detail-secondary" type="button"
-                @click="openPairedPreviewRegistration">
-                {{ PAIRED_QUEUE_PREVIEW_OPEN_REGISTRATION }}
-              </button>
-            </template>
-
-            <template v-else-if="selectedDetail.kind === 'registrationLog'">
-              <div v-if="registrationLogsLoading && !registrationLogs.length" class="queue-logs-empty">
-                <RefreshCw class="spinning" :size="20" aria-hidden="true" />
-                <span>正在读取日志</span>
-              </div>
-              <div v-else-if="registrationLogsError && !registrationLogs.length" class="queue-logs-empty is-error">
-                <TriangleAlert :size="20" aria-hidden="true" />
-                <strong>暂时无法读取日志</strong>
-                <button type="button" @click="loadRegistrationLogs(true)">重新读取</button>
-              </div>
-              <div v-else-if="!registrationLogs.length" class="queue-logs-empty">
-                <OperationIcon name="log" :size="20" />
-                <strong>这份登记还没有日志</strong>
-              </div>
-              <ol v-else class="queue-log-list queue-registration-log-list">
-                <li v-for="event in registrationLogs" :key="event.eventId">
-                  <div class="queue-log-time">
-                    <time :datetime="event.occurredAt || undefined">{{ fullTimeText(event.occurredAt) }}</time>
-                    <span>{{ logMachineLabel(event) }}</span>
-                  </div>
-                  <div class="queue-log-body">
-                    <div class="queue-log-title">
-                      <strong>{{ event.title }}</strong>
-                      <span>{{ eventTypeLabel(event.type) }}</span>
-                      <span>{{ operationSourceLabel(event.operationSource) }}</span>
-                    </div>
-                    <p>{{ event.detail }}</p>
-                  </div>
-                </li>
-              </ol>
-              <button v-if="registrationLogsCursor && registrationLogs.length" class="queue-load-more" type="button"
-                :disabled="registrationLogsLoading" @click="loadRegistrationLogs(false)">
-                {{ registrationLogsLoading ? '正在读取' : '查看更早的日志' }}
-              </button>
-              <button class="queue-detail-secondary" type="button" @click="closeRegistrationLog">返回</button>
-            </template>
-
-            <template v-else-if="selectedDetail.kind === 'machine'">
-              <div class="queue-detail-pills">
-                <span>{{ machineGameTypeLabel(selectedDetail.machine.configuration) }}</span>
-                <span :class="{ 'is-absence': !selectedDetail.machine.operational }">
-                  {{ selectedDetail.machine.operational ? '正常使用' : '已停止使用' }}
-                </span>
-              </div>
-              <dl class="queue-detail-metadata">
-                <div>
-                  <dt>机台编号</dt>
-                  <dd>{{ selectedDetail.machine.id }}</dd>
-                </div>
-                <div>
-                  <dt>机台备注</dt>
-                  <dd>{{ selectedDetail.machine.configuration.remark || '未填写' }}</dd>
-                </div>
-                <div v-if="configuredMachineGroups.length > 1">
-                  <dt>所属分组</dt>
-                  <dd>{{ machineGroupName(selectedDetail.machine) }}</dd>
-                </div>
-                <div>
-                  <dt>机台类型</dt>
-                  <dd>{{ machineGameTypeLabel(selectedDetail.machine.configuration) }}</dd>
-                </div>
-                <div v-if="machineServerLabel(selectedDetail.machine.configuration)">
-                  <dt>服务器</dt>
-                  <dd>{{ machineServerLabel(selectedDetail.machine.configuration) }}</dd>
-                </div>
-                <div v-if="selectedDetail.machine.configuration.gameVersionVisible && selectedDetail.machine.configuration.gameVersion">
-                  <dt>游戏版本</dt>
-                  <dd>{{ selectedDetail.machine.configuration.gameVersion }}</dd>
-                </div>
-                <div>
-                  <dt>游玩容量</dt>
-                  <dd>{{ selectedDetail.machine.configuration.capacity }} 人</dd>
-                </div>
-                <div>
-                  <dt>计划游玩时间</dt>
-                  <dd>{{ machineRoundTimeLabel(selectedDetail.machine.configuration) }}</dd>
-                </div>
-                <div v-if="!selectedDetail.machine.operational">
-                  <dt>停止原因</dt>
-                  <dd>{{ stopReasonLabel(
-                    selectedDetail.machine.stopReason,
-                    selectedDetail.machine.stopReasonDetail
-                  ) }}</dd>
-                </div>
-              </dl>
-            </template>
-
-            <template v-else-if="selectedDetail.kind === 'position'">
-              <div class="queue-detail-pills">
-                <span>{{ selectedDetail.registrations.length }} 个登记</span>
-                <span v-if="!selectedDetail.machine.operational">
-                  机台已停止使用·{{ stopReasonLabel(
-                    selectedDetail.machine.stopReason,
-                    selectedDetail.machine.stopReasonDetail
-                  ) }}
-                </span>
-                <span v-if="selectedDetail.registrations.some((registration) => registration.temporarilyAway)" class="is-absence">包含暂时离开</span>
-                <span v-if="selectedDetail.registrations.some((registration) => registration.skipsOneTurn)" class="is-absence">包含将轮空一次</span>
-                <span v-if="selectedDetail.registrations.some((registration) => registration.deferredOnce)" class="is-absence">包含将暂缓一次</span>
-                <span v-if="selectedDetail.registrations.some((registration) => registration.noShowCount > 0)" class="is-warning">包含未到场记录</span>
-                <span v-if="selectedDetail.registrations.some((registration) => registration.onlineRegistrationPendingCheckIn)" class="is-online">包含待签到登记</span>
-                <span v-if="selectedDetail.commonPlayPreview">预计与“{{ selectedDetail.commonPlayPreview.displayId }}”共同游玩</span>
-              </div>
-              <div class="queue-detail-registration-list">
-                <button v-for="registration in selectedDetail.registrations"
-                  :key="registration.registrationId || registration.displayId" type="button"
-                  :class="[`is-${registrationTone(registration)}`, { 'is-announced': registrationIsAnnounced(registration, selectedDetail.machine), 'is-passing': registrationPassingText(registration, selectedDetail.machine) }]"
-                  @click="openRegistrationFromPosition(registration)">
-                  <span>
-                    <strong>{{ registration.displayId }}</strong>
-                    <small>{{ registrationLabel(registration, selectedDetail.machine) }}</small>
-                  </span>
-                  <UserRoundCheck v-if="isMarkedRegistration(registration)" :size="16" aria-label="我的登记" />
-                  <ChevronRight v-else :size="17" aria-hidden="true" />
-                </button>
-                <div v-if="selectedDetail.commonPlayPreview" class="queue-detail-preview">
-                  <span>
-                    <strong>{{ selectedDetail.commonPlayPreview.displayId }}</strong>
-                    <small>共同游玩预览</small>
-                  </span>
-                </div>
-              </div>
-              <p v-if="!selectedDetail.isPlaying && positionEstimateUncertain(selectedDetail.estimate, selectedDetail.registrations, selectedDetail.machine, selectedDetail.estimateUncertain)" class="queue-detail-estimate-note">
-                {{ uncertainEstimateNote('这个位置', selectedDetail.estimateUpper) }}
-              </p>
-              <p v-if="earlierThanAheadNote(selectedDetail)" class="queue-detail-estimate-note">
-                {{ earlierThanAheadNote(selectedDetail) }}
-              </p>
-              <p v-if="positionOnlineMissingNote(selectedDetail)" class="queue-detail-estimate-note">
-                {{ positionOnlineMissingNote(selectedDetail) }}
-              </p>
-            </template>
-
-            <template v-else>
-              <div class="queue-detail-pills">
-                <span v-if="selectedDetail.registration.onlineRegistrationPendingCheckIn" class="is-online">
-                  {{ onlineCheckInStateText(selectedDetail.registration.temporaryAwaySkippedTurns) }}
-                </span>
-                <span v-else-if="selectedDetail.registration.onlineRegistrationCheckedIn" class="is-online">
-                  {{ ONLINE_REGISTRATION_CHECKED_IN_FACT }}
-                </span>
-                <span :class="{ 'is-absence': absenceLabel(selectedDetail.registration) }">
-                  {{ absenceLabel(selectedDetail.registration) || preferencePillLabel(selectedDetail.registration) }}
-                </span>
-                <span>{{ registrationTypeLabel(selectedDetail.registration) }}</span>
-                <span v-if="registrationPartnerText(selectedDetail)">
-                  {{ registrationPartnerText(selectedDetail) }}
-                </span>
-                <span v-if="selectedDetail.registration.alsoQueuesAtPairedMachine && !selectedDetail.registration.skipsPairedMachineThisRound && selectedDetail.machine.pairedMachineId">
-                  {{ PAIRED_QUEUE_PILL }}
-                </span>
-                <span v-if="selectedDetail.registration.noShowCount > 0" class="is-warning">
-                  未到场 {{ selectedDetail.registration.noShowCount }} 次
-                </span>
-              </div>
-              <p v-if="selectedDetail.registration.onlineRegistrationPendingCheckIn" class="queue-detail-check-in">
-                {{ detailCheckInLimitParts(selectedDetail).before }}<strong>{{ detailCheckInLimitParts(selectedDetail).highlighted }}</strong>{{ detailCheckInLimitParts(selectedDetail).after }}
-              </p>
-              <p v-if="detailArrangementSentence(selectedDetail)" class="queue-detail-arrangement">
-                {{ detailArrangementSentence(selectedDetail) }}
-              </p>
-              <!-- Only to the player of this registration, who can act on it (maintainer, 2026-11-27). -->
-              <p v-if="selectedDetail.registration.skipsOneTurn && accountQueueRegistrationFor(selectedDetail.registration) && skipOneTurnLimitNotice(selectedDetail.registration.temporaryAwaySkippedTurns)" class="queue-detail-skip-limit">
-                {{ skipOneTurnLimitNotice(selectedDetail.registration.temporaryAwaySkippedTurns) }}
-              </p>
-              <p v-if="detailSoloPassParts(selectedDetail)" class="queue-detail-passing">{{ detailSoloPassParts(selectedDetail).before }}<span class="queue-arrangement-highlight">{{ detailSoloPassParts(selectedDetail).highlighted }}</span>{{ detailSoloPassParts(selectedDetail).after }}</p>
-              <dl class="queue-detail-metadata">
-                <div>
-                  <dt>本次游玩偏好</dt>
-                  <dd>{{ preferenceLabel(selectedDetail.registration) }}</dd>
-                </div>
-                <div v-if="absenceLabel(selectedDetail.registration)">
-                  <dt>当前状态</dt>
-                  <dd>{{ absenceLabel(selectedDetail.registration) }}</dd>
-                </div>
-                <div v-if="selectedDetail.registration.onlineRegistrationPendingCheckIn">
-                  <dt>当前状态</dt>
-                  <dd>等待现场签到</dd>
-                </div>
-                <div v-if="selectedDetail.estimatedWaitMinutes !== null || selectedDetail.registration.onlineRegistrationPendingCheckIn">
-                  <dt>预计游玩</dt>
-                  <dd>{{ positionEstimateText(selectedDetail.estimatedWaitMinutes, selectedDetail.locationRegistrations, selectedDetail.machine, selectedDetail.estimateUncertain) }}</dd>
-                </div>
-                <div v-if="selectedDetail.registration.noShowCount > 0">
-                  <dt>未到场处理</dt>
-                  <dd>{{ noShowResultLabel(selectedDetail.registration) }}</dd>
-                </div>
-                <div v-if="selectedDetail.registration.qqNumber">
-                  <dt>QQ</dt>
-                  <dd>{{ selectedDetail.registration.qqNumber }}</dd>
-                </div>
-                <div v-if="!selectedDetail.machine.operational">
-                  <dt>机台状态</dt>
-                  <dd>停止使用·{{ stopReasonLabel(
-                    selectedDetail.machine.stopReason,
-                    selectedDetail.machine.stopReasonDetail
-                  ) }}</dd>
-                </div>
-                <div>
-                  <dt>创建时间</dt>
-                  <dd>{{ registrationTimeText(selectedDetail.registration.createdAt, '尚无记录') }}</dd>
-                </div>
-                <!-- Left out in the playing position, where 尚未游玩 would contradict the screen. -->
-                <div v-if="!selectedDetail.isPlaying">
-                  <dt>上次游玩</dt>
-                  <dd>{{ registrationTimeText(selectedDetail.registration.lastPlayedAt, '尚未游玩') }}</dd>
-                </div>
-              </dl>
-              <!-- Right under the times, as the terminal puts it at the end of the line of times
-                (menu-titles-mockup.html, 2026-11-28). -->
-              <div v-if="selectedDetail.registration.registrationId" class="queue-detail-log-row">
-                <button class="queue-detail-log-link" type="button" @click="openRegistrationLog">
-                  <OperationIcon name="log" :size="14" />
-                  {{ REGISTRATION_LOG_ACTION }}
-                </button>
-              </div>
-              <p v-if="positionEstimateUncertain(selectedDetail.estimatedWaitMinutes, selectedDetail.locationRegistrations, selectedDetail.machine, selectedDetail.estimateUncertain)" class="queue-detail-estimate-note">
-                {{ uncertainEstimateNote('这份登记', selectedDetail.estimateUpper) }}
-              </p>
-              <p v-if="earlierThanAheadNote(selectedDetail)" class="queue-detail-estimate-note">
-                {{ earlierThanAheadNote(selectedDetail) }}
-              </p>
-              <p v-if="registrationOnlineMissingNote(selectedDetail)" class="queue-detail-estimate-note">
-                {{ registrationOnlineMissingNote(selectedDetail) }}
-              </p>
-              <template v-if="accountSessionActive && isAccountRegistration(selectedDetail.registration)">
-                <section v-if="accountQueueRegistrationFor(selectedDetail.registration)" class="queue-detail-account-actions">
-                  <div class="queue-detail-action-heading">
-                    <div>
-                      <strong>登记操作</strong>
-                      <span>与现场终端保持一致，提交后由终端按最新状态确认</span>
-                    </div>
-                  </div>
-                  <p v-if="!playerAccountQueueState.queue?.terminal_online" class="queue-detail-action-warning">
-                    现场终端暂时离线，当前只能查看状态。
-                  </p>
-                  <p v-else-if="accountQueueRegistrationFor(selectedDetail.registration).machine_operational === false" class="queue-detail-action-warning">
-                    {{ STOPPED_MACHINE_ACTION_NOTICE }}
-                  </p>
-                  <p v-else-if="!playerAccountQueueState.queue?.remote_actions" class="queue-detail-action-warning">
-                    现场未开启网页端远程操作，当前只能查看状态。
-                  </p>
-                  <p v-if="accountPairedQueueStatusParts(accountQueueRegistrationFor(selectedDetail.registration))" class="queue-detail-action-detail">
-                    {{ accountPairedQueueStatusParts(accountQueueRegistrationFor(selectedDetail.registration)).before }}<span class="queue-arrangement-highlight">{{ accountPairedQueueStatusParts(accountQueueRegistrationFor(selectedDetail.registration)).highlighted }}</span>{{ accountPairedQueueStatusParts(accountQueueRegistrationFor(selectedDetail.registration)).after }}
-                  </p>
-                  <template v-if="detailActionMode === 'transfer'">
-                    <!-- One row per machine, as on the terminal: what waits there and the wait after
-                      moving; a machine that cannot take the registration is grey and says why. -->
-                    <template v-if="detailOtherMachines(accountQueueRegistrationFor(selectedDetail.registration)).length > 1">
-                    <OperationTitle class="queue-detail-action-title" icon="transfer" :text="TRANSFER_CHOOSER_TITLE" />
-                    <div class="queue-detail-transfer-rows">
-                      <button v-for="row in detailTransferRows(accountQueueRegistrationFor(selectedDetail.registration))" :key="row.id" type="button"
-                        :disabled="detailActionSubmitting" :aria-disabled="row.reason ? 'true' : 'false'"
-                        :class="{ active: detailActionTargetMachineId === row.id, 'is-unavailable': row.reason }"
-                        @click="chooseDetailTransferTarget(row)">
-                        <span class="queue-detail-transfer-row-main">
-                          <strong>{{ row.name }}</strong>
-                          <small>{{ row.description }}</small>
-                        </span>
-                        <span v-if="!row.reason" class="queue-detail-transfer-row-wait">
-                          <small>{{ TRANSFER_WAIT_LABEL }}</small>
-                          <strong>{{ row.wait }}</strong>
-                        </span>
-                      </button>
-                    </div>
-                    <p v-if="accountQueueRegistrationFor(selectedDetail.registration).fixed_pair && playerAccountQueueState.queue.machines.some((machine) => machine.id !== accountQueueRegistrationFor(selectedDetail.registration).machine_id && machine.available && machine.capacity === 1)"
-                      class="queue-detail-action-note">{{ TRANSFER_FIXED_PAIR_NOTE }}</p>
-                    </template>
-                    <template v-if="detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration))">
-                      <OperationTitle class="queue-detail-action-title" icon="transfer" :text="detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).title" />
-                      <p class="queue-detail-action-detail">{{ detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).details[0] }}</p>
-                      <p class="queue-detail-action-warning-red">{{ detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).warning }}</p>
-                      <p v-for="line in detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration)).details.slice(1)" :key="line" class="queue-detail-action-detail">{{ line }}</p>
-                    </template>
-                    <p v-if="detailTransferTargetReason(accountQueueRegistrationFor(selectedDetail.registration))" class="queue-detail-action-note">
-                      {{ detailTransferTargetReason(accountQueueRegistrationFor(selectedDetail.registration)) }}
-                    </p>
-                    <div class="queue-detail-action-confirm">
-                      <button type="button" :disabled="detailActionSubmitting" @click="detailActionMode = null">取消</button>
-                      <button class="primary has-icon" type="button"
-                        :disabled="!detailActionTargetMachineId || detailActionSubmitting || Boolean(detailTransferTargetReason(accountQueueRegistrationFor(selectedDetail.registration)))"
-                        @click="submitDetailTransfer(accountQueueRegistrationFor(selectedDetail.registration))">
-                        <OperationIcon name="transfer" :size="14" />
-                        {{ detailTransferPrompt(accountQueueRegistrationFor(selectedDetail.registration))?.confirm || '确认转至其他机台' }}
-                      </button>
-                    </div>
-                  </template>
-                  <template v-else-if="detailActionMode === 'preference'">
-                    <OperationTitle class="queue-detail-action-title" icon="change-preference" :text="preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).title" />
-                    <p class="queue-detail-action-detail">{{ preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).intro }}</p>
-                    <p v-if="preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).fixedPairNote" class="queue-detail-action-note">{{ preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).fixedPairNote }}</p>
-                    <!-- The pair's own tick box, while the pair is kept: a chosen preference releases it. -->
-                    <SoloPassTickBox v-if="detailPairPassingOffered(accountQueueRegistrationFor(selectedDetail.registration)) && !detailActionPreference"
-                      v-model="detailActionPairPassing" fixed-pair class="queue-detail-pair-passing" :disabled="detailActionSubmitting"
-                      :explanation-shown="playerAccount?.profile?.passing_introduced === true"
-                      :explanation-key="playerAccount?.profile?.profile_id || ''" />
-                    <PreferenceOptions v-if="accountQueueRegistrationFor(selectedDetail.registration).machine_capacity > 1" v-model="detailActionPreference"
-                      v-model:passing="detailActionPassing" :passing-available="detailPassingOffered(accountQueueRegistrationFor(selectedDetail.registration))"
-                      :disabled="detailActionSubmitting"
-                      :passing-explanation-shown="playerAccount?.profile?.passing_introduced === true"
-                      :passing-explanation-key="playerAccount?.profile?.profile_id || ''" />
-                    <p v-else class="queue-detail-action-detail">{{ preferenceChooserText(accountQueueRegistrationFor(selectedDetail.registration)).singleMachineNote }}</p>
-                    <PairedQueueTickBox v-if="accountPairedMachineName(accountQueueRegistrationFor(selectedDetail.registration))"
-                      v-model="detailActionPairedQueue" :disabled="detailActionSubmitting"
-                      :paired-machine-name="accountPairedMachineName(accountQueueRegistrationFor(selectedDetail.registration))"
-                      :fixed-pair="accountQueueRegistrationFor(selectedDetail.registration).fixed_pair === true"
-                      :takes-effect-after-a-round="!accountQueueRegistrationFor(selectedDetail.registration).also_queues_at_paired_machine && accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING'"
-                      :explanation-shown="playerAccount?.profile?.paired_machine_queueing_introduced === true"
-                      :explanation-key="playerAccount?.profile?.profile_id || ''" />
-                    <!-- Apart from the choices above, as on the terminal: it opens its own steps. -->
-                    <template v-if="detailFriendPairOffered(accountQueueRegistrationFor(selectedDetail.registration))">
-                      <p class="queue-detail-action-group">{{ FRIEND_PAIR_SECTION_LABEL }}</p>
-                      <button type="button" class="queue-detail-friend-pair-entry"
-                        :class="{ 'is-unavailable': detailFriendPairEntry(accountQueueRegistrationFor(selectedDetail.registration)).reason }"
-                        :aria-disabled="detailFriendPairEntry(accountQueueRegistrationFor(selectedDetail.registration)).reason ? 'true' : 'false'"
-                        :disabled="detailActionSubmitting"
-                        @click="requestDetailFriendPair(accountQueueRegistrationFor(selectedDetail.registration))">
-                        <span>
-                          <strong>{{ detailFriendPairEntry(accountQueueRegistrationFor(selectedDetail.registration)).title }}</strong>
-                          <small>{{ detailFriendPairEntry(accountQueueRegistrationFor(selectedDetail.registration)).description }}</small>
-                        </span>
-                        <ChevronRight v-if="!detailFriendPairEntry(accountQueueRegistrationFor(selectedDetail.registration)).reason" :size="16" aria-hidden="true" />
-                      </button>
-                    </template>
-                    <div class="queue-detail-action-confirm">
-                      <button type="button" :disabled="detailActionSubmitting" @click="detailActionMode = null">取消</button>
-                      <button class="primary has-icon" type="button"
-                        :disabled="detailActionSubmitting || detailPreferenceChangeIsEmpty(accountQueueRegistrationFor(selectedDetail.registration))"
-                        @click="confirmDetailPreferenceChange(accountQueueRegistrationFor(selectedDetail.registration))">
-                        <OperationIcon name="change-preference" :size="14" />
-                        确认更改游玩偏好
-                      </button>
-                    </div>
-                  </template>
-                  <!-- The second question of a fixed-pair member that chose a preference, as on the
-                    terminal; 返回 goes back to 更改游玩偏好 with the choices kept. -->
-                  <template v-else-if="detailActionMode === 'release_pair'">
-                    <OperationTitle class="queue-detail-action-title" icon="dissolve-pair" :text="detailReleasePairPrompt(accountQueueRegistrationFor(selectedDetail.registration)).title" />
-                    <p class="queue-detail-action-detail">{{ detailReleasePairPrompt(accountQueueRegistrationFor(selectedDetail.registration)).detail }}</p>
-                    <div class="queue-detail-action-confirm">
-                      <button type="button" :disabled="detailActionSubmitting" @click="detailActionMode = 'preference'">返回</button>
-                      <button class="primary has-icon" type="button"
-                        :disabled="detailActionSubmitting || !preferenceChangeReleasesFixedPair(accountQueueRegistrationFor(selectedDetail.registration), detailActionPreference)"
-                        @click="submitDetailPreferenceChange(accountQueueRegistrationFor(selectedDetail.registration))">
-                        <OperationIcon name="dissolve-pair" :size="14" />
-                        {{ detailReleasePairPrompt(accountQueueRegistrationFor(selectedDetail.registration)).confirm }}
-                      </button>
-                    </div>
-                  </template>
-                  <!-- 与朋友共同游玩: the friend's registration, then the confirmation; 返回 goes back
-                    to 更改游玩偏好. -->
-                  <FriendPairFlow v-else-if="detailActionMode === 'friend_pair'" class="queue-detail-action-flow"
-                    :rows="friendPairCandidateRows(accountQueueRegistrationFor(selectedDetail.registration), queuePageRegistrations)"
-                    :disabled="detailActionSubmitting"
-                    :passing-offered="detailNewPairPassingOffered(accountQueueRegistrationFor(selectedDetail.registration))"
-                    :passing-explanation-shown="playerAccount?.profile?.passing_introduced === true"
-                    :passing-explanation-key="playerAccount?.profile?.profile_id || ''"
-                    @back="detailActionMode = 'preference'"
-                    @confirm="(choice) => submitDetailFriendPair(accountQueueRegistrationFor(selectedDetail.registration), choice)" />
-                  <RegistrationRenameForm v-else-if="detailActionMode === 'rename'" class="queue-detail-action-flow"
-                    :registration="accountQueueRegistrationFor(selectedDetail.registration)"
-                    :page-registrations="queuePageRegistrations" :disabled="detailActionSubmitting"
-                    @cancel="detailActionMode = null"
-                    @save="(displayId) => submitDetailRename(accountQueueRegistrationFor(selectedDetail.registration), displayId)" />
-                  <template v-else-if="detailActionMode === 'postpone'">
-                    <PostponeChoiceCards v-bind="postponeChooserHeading(accountQueueRegistrationFor(selectedDetail.registration))"
-                      :cards="postponeChoiceCards(playerAccountQueueState.queue?.queue_rules, (mode) => detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), mode))"
-                      :disabled="detailActionSubmitting" @choose="requestDetailAction" />
-                    <div class="queue-detail-action-confirm is-single">
-                      <button type="button" :disabled="detailActionSubmitting" @click="detailActionMode = null">取消</button>
-                    </div>
-                  </template>
-                  <template v-else-if="[...POSTPONE_CONFIRMATION_MODES, 'leave'].includes(detailActionMode)">
-                    <template v-if="detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode)">
-                      <!-- 退出排队 has an icon; 暂缓一次, 轮空一次 and 暂时离开 stay text only. -->
-                      <OperationTitle v-if="detailActionMode === 'leave'" class="queue-detail-action-title" icon="leave-queue"
-                        :text="detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).title" />
-                      <strong v-else class="queue-detail-action-title">{{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).title }}</strong>
-                      <p class="queue-detail-action-detail">{{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).detail }}</p>
-                      <!-- The turns already missed, told before confirming as on the terminal. -->
-                      <p v-if="detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).limitNotice" class="queue-detail-action-limit">
-                        {{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).limitNotice }}
-                      </p>
-                      <p v-if="detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).note" class="queue-detail-action-note">
-                        {{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).note }}
-                      </p>
-                    </template>
-                    <div class="queue-detail-action-confirm">
-                      <button v-if="POSTPONE_CONFIRMATION_MODES.includes(detailActionMode)" type="button" :disabled="detailActionSubmitting" @click="detailActionMode = 'postpone'">返回</button>
-                      <button v-else type="button" :disabled="detailActionSubmitting" @click="detailActionMode = null">取消</button>
-                      <button class="primary" :class="{ 'is-danger has-icon': detailActionMode === 'leave' }" type="button"
-                        :disabled="detailActionSubmitting || !detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode)"
-                        @click="submitDetailQueueAction(accountQueueRegistrationFor(selectedDetail.registration), detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).operation, detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode).extra || {})">
-                        <OperationIcon v-if="detailActionMode === 'leave'" name="leave-queue" :size="14" />
-                        {{ detailActionPrompt(accountQueueRegistrationFor(selectedDetail.registration), detailActionMode)?.confirm }}
-                      </button>
-                    </div>
-                  </template>
-                  <!-- One row of round buttons with no headings, as on the terminal's registration
-                    menu (menu-circles-mockup.html, 2026-11-28). An action that cannot be used is
-                    grey and says why when tapped, as on the terminal; the entry for moving
-                    machines is always there outside the playing position. -->
-                  <OperationCircleRow v-else>
-                    <template v-if="!accountQueueRegistrationFor(selectedDetail.registration).online_registration_pending_check_in">
-                      <OperationCircleButton v-if="accountQueueRegistrationFor(selectedDetail.registration).machine_capacity > 1 || accountPairedMachineName(accountQueueRegistrationFor(selectedDetail.registration))"
-                        icon="change-preference" label="更改游玩偏好" :disabled="detailActionSubmitting"
-                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'preference'))"
-                        @click="openDetailPreferenceAction(accountQueueRegistrationFor(selectedDetail.registration))" />
-                      <OperationCircleButton v-if="accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING'"
-                        icon="transfer" :label="transferEntryLabel(detailOtherMachines(accountQueueRegistrationFor(selectedDetail.registration)))" :disabled="detailActionSubmitting"
-                        :unavailable="Boolean(detailTransferUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration)))"
-                        @click="requestDetailTransfer(accountQueueRegistrationFor(selectedDetail.registration))" />
-                      <OperationCircleButton v-if="accountQueueRegistrationFor(selectedDetail.registration).deferred_once"
-                        icon="postpone" label="取消暂缓一次" :disabled="detailActionSubmitting"
-                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_defer'))"
-                        @click="cancelDetailPostponement('cancel_defer')" />
-                      <OperationCircleButton v-else-if="accountQueueRegistrationFor(selectedDetail.registration).skips_one_turn"
-                        icon="postpone" label="取消轮空一次" :disabled="detailActionSubmitting"
-                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_skip_one_turn'))"
-                        @click="cancelDetailPostponement('cancel_skip_one_turn')" />
-                      <OperationCircleButton v-else-if="accountQueueRegistrationFor(selectedDetail.registration).temporarily_away"
-                        icon="postpone" label="取消暂时离开" :disabled="detailActionSubmitting"
-                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'cancel_temporary_leave'))"
-                        @click="cancelDetailPostponement('cancel_temporary_leave')" />
-                      <OperationCircleButton v-else-if="accountQueueRegistrationFor(selectedDetail.registration).position !== 'PLAYING'"
-                        icon="postpone" label="延后游玩" :disabled="detailActionSubmitting"
-                        :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'postpone'))"
-                        @click="requestDetailAction('postpone')" />
-                    </template>
-                    <OperationCircleButton icon="leave-queue" label="退出排队" danger :disabled="detailActionSubmitting"
-                      :unavailable="Boolean(detailActionUnavailableReason(accountQueueRegistrationFor(selectedDetail.registration), 'leave'))"
-                      @click="requestDetailAction('leave')" />
-                  </OperationCircleRow>
-                  <p v-if="detailActionError" class="queue-detail-action-error" role="alert">{{ detailActionError }}</p>
-                  <p v-if="detailActionNoticeText" class="queue-detail-action-notice" role="status">{{ detailActionNoticeText }}</p>
-                </section>
-              </template>
-              <button v-if="selectedDetail.registration.registrationId && !accountSessionActive && !isMarkedRegistration(selectedDetail.registration)"
-                class="queue-detail-primary" type="button" @click="requestMarkAsSelf(selectedDetail.registration)">
-                <UserRoundCheck :size="18" aria-hidden="true" />
-                标记为自己
-              </button>
-              <button v-else-if="!accountSessionActive && isMarkedRegistration(selectedDetail.registration)"
-                class="queue-detail-secondary" type="button" @click="clearMarkedSelf(); closeDetail()">
-                取消标记为自己
-              </button>
-              <p v-if="!accountSessionActive" class="queue-detail-privacy">
-                标记使用的昵称、QQ 号和登记信息仅保存在此浏览器中。
-              </p>
-              <p v-else class="queue-detail-privacy">
-                已登录玩家资料，打开自己的登记即可查看与终端一致的操作菜单。
-              </p>
-            </template>
-          </section>
-        </div>
-      </Transition>
-
-      <Transition name="queue-dialog">
-        <div v-if="pendingSelfRegistration" class="queue-detail-backdrop"
-          @click.self="pendingSelfRegistration = null">
-          <section class="queue-confirm-dialog" role="alertdialog" aria-modal="true" aria-label="更换我的登记">
-            <h2>更换“我的排队”标记？</h2>
-            <p>当前标记的是“{{ markedSelf?.displayId }}”。确认后，将改为跟踪“{{ pendingSelfRegistration.displayId }}”。</p>
-            <div>
-              <button type="button" @click="pendingSelfRegistration = null">保留原标记</button>
-              <button type="button" class="primary" @click="confirmReplaceMarkedSelf">确认更换</button>
-            </div>
-          </section>
-        </div>
-      </Transition>
-    </Teleport>
-
-    <footer class="queue-footer" :class="{ 'is-error': loadError }" aria-live="polite">
-      <span v-if="loadError && hasSnapshot">连接中断，当前显示上次同步结果</span>
-      <span v-else-if="hasSnapshot">现场数据每 10 秒自动刷新</span>
-    </footer>
-  </main>
+    <!-- 更换“我的排队”标记 -->
+    <div v-if="pendingSelfRegistration" class="q-dim" @click.self="pendingSelfRegistration = null">
+      <section class="q-dialog" role="alertdialog" aria-modal="true" aria-label="更换我的登记">
+        <h2 class="q-dialog-title">更换“我的排队”标记？</h2>
+        <p>当前标记的是“{{ markedSelf?.displayId }}”。确认后，将改为跟踪“{{ pendingSelfRegistration.displayId }}”。</p>
+        <button class="q-primary" type="button" @click="confirmReplaceMarkedSelf(); openOwnRegistration()">确认更换</button>
+        <div class="q-dialog-close"><button class="q-text-btn" type="button" @click="pendingSelfRegistration = null">保留原标记</button></div>
+      </section>
+    </div>
+  </div>
 </template>
-
-<style scoped>
-.queue-panel {
-  --queue-page: #f5f5f7;
-  --queue-card: #ffffff;
-  --queue-position: #fafafc;
-  --queue-text: #1d1d1f;
-  --queue-secondary: #6e6e73;
-  --queue-tertiary: #8e8e93;
-  --queue-separator: #d2d2d7;
-  --queue-blue: #007aff;
-  --queue-soft-blue: #eaf3ff;
-  --queue-orange: #b85c00;
-  --queue-soft-orange: #fff1dc;
-  --queue-red: #c9342c;
-  --queue-soft-red: #ffefee;
-  --queue-online: #087f73;
-  --queue-soft-online: #e8f7f4;
-  --queue-disabled: #e8e8ed;
-  width: 100%;
-  max-width: 1040px;
-  margin: 0 auto;
-  padding: 6px 4px 36px;
-  color: var(--queue-text);
-}
-
-:global(.maimai-queue-page .VPPage) { background: var(--queue-page, #f5f5f7); }
-:global(html.dark .maimai-queue-page .VPPage) { background: #000000; }
-:global(html.dark .maimai-queue-page .queue-panel) {
-  --queue-page: #000000;
-  --queue-card: #1c1c1e;
-  --queue-position: #242426;
-  --queue-text: #f5f5f7;
-  --queue-secondary: #a1a1a6;
-  --queue-tertiary: #8e8e93;
-  --queue-separator: #38383a;
-  --queue-blue: #0a84ff;
-  --queue-soft-blue: #142b44;
-  --queue-orange: #ffb35c;
-  --queue-soft-orange: #3b2b13;
-  --queue-red: #ff6961;
-  --queue-soft-red: #3b1716;
-  --queue-online: #63d8ca;
-  --queue-soft-online: #143632;
-  --queue-disabled: #2c2c2e;
-}
-
-.queue-panel, .queue-panel * { box-sizing: border-box; letter-spacing: 0; }
-button { font: inherit; letter-spacing: 0; -webkit-tap-highlight-color: transparent; }
-.queue-header { display: flex; margin: 24px 4px 20px; flex-direction: column; gap: 18px; }
-.queue-venue {
-  display: block;
-  margin-bottom: 5px;
-  color: var(--queue-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
-.queue-heading h1 { margin: 0; border: 0; font-size: 34px; font-weight: 660; line-height: 1.15; letter-spacing: 0; }
-.queue-heading p { display: flex; margin: 7px 0 0; flex-wrap: wrap; gap: 0; color: var(--queue-secondary); font-size: 13px; line-height: 1.55; }
-.queue-heading strong { color: var(--queue-text); font-weight: 560; }
-.queue-heading-separator { display: inline-block; width: .24em; height: .24em; margin: .655em .38em; flex: 0 0 .24em; border-radius: 50%; background: var(--queue-tertiary); }
-.queue-toolbar { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
-.queue-view-tabs { display: grid; width: 100%; padding: 3px; grid-template-columns: 1fr 1fr; border-radius: 10px; background: color-mix(in srgb, var(--queue-separator) 42%, transparent); }
-.queue-view-tabs button { display: flex; min-height: 36px; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; color: var(--queue-secondary); background: transparent; cursor: pointer; font-size: 12px; transition: color .16s ease, background .16s ease, box-shadow .16s ease; }
-.queue-view-tabs button.active { color: var(--queue-text); background: var(--queue-card); box-shadow: 0 1px 3px rgba(0, 0, 0, .08); }
-.queue-system { display: grid; width: 100%; min-width: 0; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
-.queue-system time { font-size: 16px; font-weight: 570; font-variant-numeric: tabular-nums; }
-.queue-system-status { display: flex; min-width: 0; align-items: center; gap: 10px; }
-.queue-system-divider { width: 1px; height: 16px; background: var(--queue-separator); }
-.queue-availability { display: flex; min-width: 0; align-items: center; gap: 7px; color: var(--queue-secondary); font-size: 12px; line-height: 1.35; }
-.queue-availability > span { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: #8e8e93; }
-.queue-availability.is-closed > span { background: #ff9500; }
-.queue-availability.is-outside > span { background: #ff3b30; }
-.queue-system-actions { display: flex; align-items: center; gap: 6px; }
-.queue-version-button, .queue-refresh { display: grid; width: 40px; height: 40px; padding: 0; place-items: center; border: 1px solid color-mix(in srgb, var(--queue-separator) 72%, transparent); border-radius: 50%; color: var(--queue-text); background: var(--queue-card); cursor: pointer; transition: border-color .16s ease, background .16s ease, transform .12s ease; }
-.queue-refresh:disabled { opacity: .55; }
-.queue-version-button:active, .queue-refresh:active:not(:disabled) { transform: scale(.95); }
-.queue-refresh:focus-visible, button:focus-visible, [role='button']:focus-visible { outline: 2px solid var(--queue-blue); outline-offset: 2px; }
-.spinning { animation: queue-spin .8s linear infinite; }
-.queue-test-notice { display: flex; margin: 0 0 16px; padding: 11px 12px; align-items: flex-start; gap: 9px; border-left: 3px solid #ff9500; color: var(--queue-orange); background: color-mix(in srgb, var(--queue-soft-orange) 68%, var(--queue-card)); }
-.queue-test-notice svg { display: block; flex: 0 0 auto; margin-top: 1px; }
-.queue-test-notice div, .queue-test-notice strong, .queue-test-notice span { display: block; }
-.queue-test-notice strong { font-size: 12px; font-weight: 650; line-height: 1.4; }
-.queue-test-notice span { margin-top: 2px; color: var(--queue-secondary); font-size: 11px; line-height: 1.55; }
-.queue-test-line { margin: 12px 0 14px; padding: 9px 12px; border-radius: 10px; color: var(--queue-orange); background: color-mix(in srgb, var(--queue-soft-orange) 68%, var(--queue-card)); font-size: 12px; line-height: 1.5; }
-.queue-stale-notice { display: flex; margin: 0 0 16px; padding: 11px 12px; align-items: flex-start; gap: 9px; border-left: 3px solid #ff9500; color: var(--queue-orange); background: color-mix(in srgb, var(--queue-soft-orange) 62%, var(--queue-card)); }
-.queue-stale-notice svg { display: block; flex: 0 0 auto; margin-top: 1px; }
-.queue-stale-notice div, .queue-stale-notice strong, .queue-stale-notice span { display: block; }
-.queue-stale-notice strong { font-size: 12px; font-weight: 650; line-height: 1.4; }
-.queue-stale-notice span { margin-top: 2px; color: var(--queue-secondary); font-size: 11px; line-height: 1.55; }
-
-.queue-self { display: grid; margin: 0 0 18px; padding: 17px 18px; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: start; gap: 13px; border: 1px solid color-mix(in srgb, var(--queue-blue) 28%, var(--queue-separator)); border-radius: 14px; background: color-mix(in srgb, var(--queue-soft-blue) 72%, var(--queue-card)); }
-.queue-self.is-clickable { cursor: pointer; }
-.queue-self.is-clickable:focus-visible { outline: 2px solid var(--queue-blue); outline-offset: 2px; }
-.queue-self.is-warning { border-color: color-mix(in srgb, #ff9500 36%, var(--queue-separator)); background: color-mix(in srgb, var(--queue-soft-orange) 74%, var(--queue-card)); }
-.queue-self.is-danger { border-color: color-mix(in srgb, var(--queue-red) 36%, var(--queue-separator)); background: color-mix(in srgb, var(--queue-soft-red) 76%, var(--queue-card)); }
-.queue-self.is-online { border-color: color-mix(in srgb, var(--queue-online) 36%, var(--queue-separator)); background: color-mix(in srgb, var(--queue-soft-online) 78%, var(--queue-card)); }
-.queue-self.is-muted { border-color: var(--queue-separator); background: var(--queue-card); }
-.queue-self-icon { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 50%; color: var(--queue-blue); background: var(--queue-card); }
-.queue-self.is-warning .queue-self-icon { color: var(--queue-orange); }
-.queue-self.is-danger .queue-self-icon { color: var(--queue-red); }
-.queue-self.is-online .queue-self-icon { color: var(--queue-online); }
-.queue-self-main { min-width: 0; }
-.queue-self-eyebrow { color: var(--queue-secondary); font-size: 10px; font-weight: 600; }
-.queue-self h2 { margin: 1px 0 0; border: 0; font-size: 19px; font-weight: 650; line-height: 1.3; letter-spacing: 0; overflow-wrap: anywhere; }
-.queue-self-main > strong { display: block; margin-top: 7px; font-size: 13px; font-weight: 620; line-height: 1.45; }
-.queue-self-status-badge { width: fit-content; padding: 4px 7px; border-radius: 6px; color: var(--queue-blue); background: var(--queue-soft-blue); }
-.queue-self.is-warning .queue-self-status-badge { color: var(--queue-orange); background: var(--queue-soft-orange); }
-.queue-self.is-danger .queue-self-status-badge { color: var(--queue-red); background: var(--queue-soft-red); }
-.queue-self.is-online .queue-self-status-badge { color: var(--queue-online); background: var(--queue-soft-online); }
-.queue-self-main > p { margin: 3px 0 0; color: var(--queue-secondary); font-size: 11px; line-height: 1.6; }
-.queue-self-facts { display: flex; margin-top: 9px; flex-wrap: wrap; gap: 6px; }
-.queue-self-facts span { display: flex; padding: 4px 7px; align-items: center; gap: 4px; border-radius: 6px; color: var(--queue-secondary); background: color-mix(in srgb, var(--queue-card) 82%, transparent); font-size: 10px; }
-.queue-self-clear { padding: 7px 8px; border: 0; color: var(--queue-secondary); background: transparent; cursor: pointer; font-size: 11px; }
-.queue-self-account-badge { padding: 5px 7px; border-radius: 6px; color: var(--queue-blue); background: var(--queue-soft-blue); font-size: 10px; font-weight: 600; white-space: nowrap; }
-.queue-feedback { margin: 0 0 18px; }
-.queue-feedback > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 7px; }
-.queue-feedback > header strong { color: var(--queue-secondary); font-size: 10px; font-weight: 650; }
-.queue-feedback > header button, .queue-feedback-dismiss { border: 0; color: var(--queue-tertiary); background: transparent; cursor: pointer; font-size: 10px; }
-.queue-feedback article { display: flex; margin-top: 6px; padding: 10px 11px; align-items: flex-start; justify-content: space-between; gap: 10px; border-left: 3px solid var(--queue-blue); background: var(--queue-soft-blue); }
-.queue-feedback article.is-error, .queue-feedback article.is-unknown { border-color: var(--queue-orange); background: var(--queue-soft-orange); }
-.queue-feedback article strong, .queue-feedback article p { display: block; }
-.queue-feedback article strong { font-size: 11px; font-weight: 640; }
-.queue-feedback article p { margin: 3px 0 0; color: var(--queue-secondary); font-size: 10px; line-height: 1.5; }
-.queue-feedback article > div > button { margin-top: 7px; padding: 4px 7px; border: 1px solid var(--queue-separator); border-radius: 6px; color: var(--queue-text); background: var(--queue-card); cursor: pointer; font-size: 10px; }
-
-.queue-online-entry { display: grid; min-height: 66px; margin: 0 0 16px; padding: 11px 12px; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 11px; border: 1px solid color-mix(in srgb, var(--queue-online) 24%, var(--queue-separator)); border-radius: 11px; background: color-mix(in srgb, var(--queue-soft-online) 48%, var(--queue-card)); }
-.queue-online-entry.is-disabled { border-color: var(--queue-separator); background: var(--queue-card); }
-.queue-online-entry-icon { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: var(--queue-online); background: var(--queue-card); line-height: 0; }
-.queue-online-entry-icon > svg { display: block; }
-.queue-online-entry.is-disabled .queue-online-entry-icon { color: var(--queue-tertiary); background: var(--queue-position); }
-.queue-online-entry > div { min-width: 0; }
-.queue-online-entry > div > strong, .queue-online-entry > div > span { display: block; }
-.queue-online-entry > div > strong { font-size: 13px; font-weight: 620; line-height: 1.4; }
-.queue-online-entry > div > span { margin-top: 2px; color: var(--queue-secondary); font-size: 10px; line-height: 1.45; }
-.queue-online-entry > button { min-height: 36px; padding: 0 13px; border: 0; border-radius: 8px; color: #fff; background: var(--queue-blue); cursor: pointer; font-size: 11px; font-weight: 600; }
-.queue-online-entry > button:disabled { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
-
-.queue-unavailable { display: flex; min-height: 184px; padding: 28px 22px; align-items: center; gap: 15px; border: 1px solid var(--queue-separator); border-radius: 14px; background: var(--queue-card); }
-.queue-unavailable-icon { display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; border-radius: 50%; color: var(--queue-secondary); background: var(--queue-position); }
-.queue-unavailable h2, .queue-machine-message p { margin: 0; border: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
-.queue-unavailable p, .queue-machine-message span { display: block; margin: 6px 0 0; color: var(--queue-secondary); font-size: 12px; line-height: 1.6; }
-.queue-natural-notice { display: flex; margin-bottom: 16px; padding: 13px 15px; align-items: flex-start; gap: 10px; border-left: 3px solid #34c759; color: var(--queue-secondary); background: color-mix(in srgb, #34c759 7%, var(--queue-card)); }
-.queue-natural-notice svg { flex: 0 0 auto; color: #248a3d; }
-.queue-natural-notice.is-outside { border-left-color: #ff9500; background: color-mix(in srgb, var(--queue-soft-orange) 72%, var(--queue-card)); }
-.queue-natural-notice.is-outside svg { color: var(--queue-orange); }
-.queue-natural-notice strong, .queue-natural-notice span { display: block; }
-.queue-natural-notice strong { color: var(--queue-text); font-size: 13px; }
-.queue-natural-notice span { margin-top: 2px; font-size: 11px; line-height: 1.5; }
-
-.queue-machine-groups { display: flex; min-width: 0; margin: 0 0 14px; padding: 3px; overflow-x: auto; gap: 3px; border-radius: 10px; background: color-mix(in srgb, var(--queue-separator) 42%, transparent); scrollbar-width: thin; }
-.queue-machine-groups.is-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden; }
-.queue-machine-groups button { display: flex; min-width: 112px; min-height: 42px; padding: 6px 12px; align-items: flex-start; justify-content: center; flex-direction: column; border: 0; border-radius: 8px; color: var(--queue-secondary); background: transparent; cursor: pointer; white-space: nowrap; }
-.queue-machine-groups.is-pair button { width: 100%; min-width: 0; align-items: center; text-align: center; }
-.queue-machine-groups button.active { color: var(--queue-text); background: var(--queue-card); box-shadow: 0 1px 3px rgba(0, 0, 0, .08); }
-.queue-machine-groups span, .queue-machine-groups small { display: block; }
-.queue-machine-groups span, .queue-machine-groups small { width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.queue-machine-groups span { font-size: 11px; font-weight: 620; }
-.queue-machine-groups small { margin-top: 1px; color: var(--queue-tertiary); font-size: 9px; }
-.queue-machine-list { display: grid; gap: 16px; }
-.queue-machine-list.is-single { grid-template-columns: minmax(0, 1fr); }
-.queue-machine { min-width: 0; padding: 17px; border: 1px solid color-mix(in srgb, var(--queue-separator) 74%, transparent); border-radius: 14px; background: var(--queue-card); }
-.queue-machine:only-child { grid-column: 1 / -1; }
-.queue-machine-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.queue-machine-header > button { display: flex; min-width: 0; min-height: 48px; margin: -7px 0 -7px -7px; padding: 7px; align-items: center; flex: 1 1 auto; gap: 8px; border: 0; border-radius: 8px; color: var(--queue-text); background: transparent; text-align: left; cursor: pointer; }
-.queue-machine-header > button:hover { background: var(--queue-position); }
-.queue-machine-header > button > span { display: block; min-width: 0; flex: 1 1 auto; }
-.queue-machine-header > button > svg { flex: 0 0 auto; color: var(--queue-tertiary); }
-.queue-machine-title, .queue-machine-summary { display: block; }
-.queue-machine-title { overflow-wrap: anywhere; font-size: 19px; font-weight: 620; line-height: 1.35; }
-.queue-machine-summary { margin-top: 3px; color: var(--queue-secondary); font-size: 11px; line-height: 1.45; }
-.queue-machine-state { padding: 5px 8px; flex: 0 0 auto; border-radius: 6px; color: var(--queue-orange); background: var(--queue-soft-orange); font-size: 10px; font-weight: 650; }
-.queue-machine-message { display: flex; min-height: 142px; padding: 24px 8px 8px; justify-content: center; flex-direction: column; }
-.queue-machine-message.is-stopped { min-height: 0; margin-top: 12px; padding: 12px 13px; border-radius: 9px; background: color-mix(in srgb, var(--queue-soft-orange) 82%, var(--queue-position)); }
-.queue-machine-message.is-stopped p { font-size: 13px; }
-.queue-machine-message.is-stopped span { margin-top: 3px; }
-.queue-position-list { display: grid; margin-top: 14px; gap: 10px; }
-.queue-position { min-width: 0; padding: 11px; border: 1px solid var(--queue-separator); border-radius: 11px; background: var(--queue-position); }
-.queue-position.is-playing { border-color: color-mix(in srgb, var(--queue-blue) 25%, var(--queue-separator)); background: var(--queue-soft-blue); }
-.queue-position.is-actionable { cursor: pointer; transition: border-color .16s ease, background .16s ease, transform .14s ease; -webkit-tap-highlight-color: transparent; }
-.queue-position.is-actionable:hover { border-color: color-mix(in srgb, var(--queue-blue) 42%, var(--queue-separator)); }
-.queue-position.is-actionable:active { transform: scale(.997); }
-.queue-position > header { display: flex; min-height: 25px; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.queue-position > header > span, .queue-position-heading > span { color: var(--queue-tertiary); font-size: 11px; font-weight: 580; line-height: 1.4; }
-.queue-position.is-playing > header > span { color: var(--queue-blue); }
-.queue-position > header > svg { margin-top: -1px; flex: 0 0 auto; color: var(--queue-tertiary); }
-.queue-position-heading { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
-.queue-position-heading small { color: var(--queue-secondary); font-size: 10px; font-weight: 450; line-height: 1.45; }
-.queue-position-empty { display: grid; min-height: 72px; place-items: center; color: var(--queue-tertiary); font-size: 12px; }
-.queue-registration-grid { display: grid; min-width: 0; margin-top: 6px; grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); gap: 7px; }
-/* Each tile asks for --tile-width, the longer of its two lines with the nickname counted up to
-   six characters (registrationTileWidth); tiles that do not fit side by side take a row each
-   (usability U5). Beside the overtime notice of the playing position the grid stays, with
-   columns wide enough for six characters. */
-.queue-registration-grid:not(:has(> .queue-overtime)) { display: flex; flex-wrap: wrap; }
-.queue-registration-grid:not(:has(> .queue-overtime)) > .queue-registration { flex: 1 1 var(--tile-width, 96px); min-width: min(var(--tile-width, 96px), 100%); }
-.queue-registration-grid:has(> .queue-overtime) { grid-template-columns: repeat(auto-fit, minmax(min(124px, 100%), 1fr)); }
-.queue-overtime:only-child { grid-column: 1 / -1; }
-.queue-registration, .queue-overtime { min-width: 0; min-height: 70px; border-radius: 8px; background: var(--queue-card); }
-.queue-registration { position: relative; display: flex; padding: 10px 28px 10px 10px; justify-content: center; flex-direction: column; border: 1px solid transparent; color: inherit; text-align: left; cursor: pointer; transition: background .16s ease, border-color .16s ease, transform .12s ease; -webkit-tap-highlight-color: transparent; }
-.queue-registration:hover { background: color-mix(in srgb, var(--queue-soft-blue) 50%, var(--queue-card)); }
-.queue-registration:active { transform: scale(.985); }
-.queue-position.is-playing .queue-registration { border-color: color-mix(in srgb, var(--queue-blue) 8%, transparent); background: color-mix(in srgb, var(--queue-card) 90%, var(--queue-soft-blue)); }
-.queue-registration.is-absence { background: color-mix(in srgb, var(--queue-soft-orange) 72%, var(--queue-card)); }
-.queue-registration.is-warning { border-color: color-mix(in srgb, var(--queue-red) 22%, transparent); background: color-mix(in srgb, var(--queue-soft-red) 72%, var(--queue-card)); }
-.queue-registration.is-online { border-color: color-mix(in srgb, var(--queue-online) 22%, transparent); background: color-mix(in srgb, var(--queue-soft-online) 76%, var(--queue-card)); }
-.queue-registration.is-preview { padding-right: 10px; color: var(--queue-secondary); border-color: color-mix(in srgb, var(--queue-tertiary) 18%, transparent); background: var(--queue-disabled); cursor: default; }
-.queue-registration.is-preview:hover { background: var(--queue-disabled); }
-.queue-registration.is-preview:active { transform: none; }
-.queue-registration.is-preview span { color: var(--queue-tertiary); }
-.queue-registration.is-paired-preview { padding-right: 28px; cursor: pointer; }
-.queue-registration-log-list { margin-top: 14px; }
-.queue-registration-log-list li { grid-template-columns: 92px minmax(0, 1fr); gap: 14px; padding: 12px 2px; }
-
-/* The details of a preview of the other machine's registration (approved mockup, 2026-11-28). */
-.queue-detail-header p.queue-preview-intro { line-height: 1.6; }
-.queue-preview-places { display: grid; margin-top: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-.queue-preview-place { display: grid; min-width: 0; align-content: start; gap: 2px; padding: 10px 11px; border: 1px solid var(--queue-separator); border-radius: 9px; background: var(--queue-position); }
-.queue-preview-place span { color: var(--queue-secondary); font-size: 10px; font-weight: 650; line-height: 1.4; }
-.queue-preview-place strong { margin-top: 2px; font-size: 14px; font-weight: 600; line-height: 1.35; }
-.queue-preview-place small { color: var(--queue-secondary); font-size: 10px; line-height: 1.5; }
-.queue-preview-place.is-destination { border-color: color-mix(in srgb, var(--queue-blue) 45%, transparent); background: var(--queue-soft-blue); }
-.queue-preview-place.is-destination span { color: var(--queue-blue); }
-.queue-preview-section { display: flex; margin-top: 16px; align-items: center; gap: 8px; color: var(--queue-secondary); font-size: 10px; font-weight: 650; line-height: 1.4; }
-.queue-preview-section::after { flex: 1; height: 1px; background: var(--queue-separator); content: ""; }
-.queue-preview-when { margin: 8px 0 0; color: var(--queue-blue); font-size: 12px; font-weight: 570; line-height: 1.6; }
-.queue-preview-bar { height: 5px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: var(--queue-separator); }
-.queue-preview-bar i { display: block; height: 100%; border-radius: 3px; background: var(--queue-blue); }
-.queue-preview-ends { display: flex; margin-top: 5px; justify-content: space-between; gap: 8px; color: var(--queue-secondary); font-size: 10px; line-height: 1.4; }
-.queue-preview-foot { margin: 12px 0 0; color: var(--queue-secondary); font-size: 10px; line-height: 1.6; }
-.queue-registration.is-self { border-color: color-mix(in srgb, var(--queue-blue) 54%, var(--queue-separator)); }
-.queue-registration > svg { position: absolute; top: 50%; right: 8px; color: var(--queue-tertiary); transform: translateY(-50%); }
-.queue-registration.is-self > svg { color: var(--queue-blue); }
-.queue-registration strong { overflow: hidden; font-size: 14px; font-weight: 570; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
-.queue-registration span { margin-top: 4px; color: var(--queue-secondary); font-size: 10px; line-height: 1.35; }
-.queue-registration.is-absence span { color: var(--queue-orange); font-weight: 570; }
-.queue-registration.is-warning span { color: var(--queue-red); font-weight: 570; }
-.queue-registration.is-online span { color: var(--queue-online); font-weight: 570; }
-.queue-registration.is-announced span { color: var(--queue-blue); font-weight: 570; }
-.queue-registration.is-passing span { color: var(--queue-blue); font-weight: 570; }
-.queue-overtime { display: flex; padding: 10px; justify-content: center; flex-direction: column; color: var(--queue-orange); background: var(--queue-soft-orange); }
-.queue-overtime strong { font-size: 11px; line-height: 1.4; }
-.queue-overtime span { margin-top: 4px; font-size: 9px; line-height: 1.45; }
-
-.queue-logs { padding: 17px; border: 1px solid var(--queue-separator); border-radius: 14px; background: var(--queue-card); }
-.queue-logs-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
-.queue-logs-header h2 { margin: 0; border: 0; font-size: 20px; font-weight: 630; letter-spacing: 0; }
-.queue-logs-header p { margin: 4px 0 0; color: var(--queue-secondary); font-size: 11px; line-height: 1.5; }
-/* On a narrow screen the sentence wraps at its comma, never leaving one or two characters alone. */
-.queue-logs-header p span { display: inline-block; }
-.queue-log-filter-groups { display: grid; width: 100%; min-width: 0; margin-top: 13px; gap: 6px; }
-.queue-log-filters { display: flex; width: 100%; min-width: 0; padding: 3px; gap: 0; overflow: hidden; border-radius: 9px; background: var(--queue-position); }
-.queue-log-filters button { min-width: 0; min-height: 30px; padding: 0 7px; flex: 1 1 0; overflow: hidden; border: 0; border-radius: 7px; color: var(--queue-secondary); background: transparent; cursor: pointer; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; transition: color .16s ease, background .16s ease, box-shadow .16s ease; }
-.queue-log-filters button.active { color: var(--queue-text); background: var(--queue-card); box-shadow: 0 1px 3px rgba(0, 0, 0, .08); }
-.queue-log-list { margin: 17px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--queue-separator); }
-.queue-log-list li { display: grid; padding: 14px 2px; grid-template-columns: 112px minmax(0, 1fr); gap: 18px; border-bottom: 1px solid var(--queue-separator); }
-.queue-log-list li.is-self { margin: 0 -9px; padding-right: 11px; padding-left: 11px; border-radius: 8px; background: var(--queue-soft-blue); }
-.queue-log-time time, .queue-log-time span { display: block; }
-.queue-log-time time { color: var(--queue-secondary); font-size: 10px; font-variant-numeric: tabular-nums; line-height: 1.45; }
-.queue-log-time span { margin-top: 3px; color: var(--queue-tertiary); font-size: 9px; }
-.queue-log-body { min-width: 0; }
-.queue-log-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.queue-log-title strong { font-size: 13px; font-weight: 610; line-height: 1.4; }
-.queue-log-title span, .queue-log-title em { padding: 3px 6px; border-radius: 5px; color: var(--queue-secondary); background: var(--queue-position); font-size: 9px; font-style: normal; line-height: 1.3; }
-.queue-log-title em { color: var(--queue-blue); background: var(--queue-soft-blue); }
-.queue-log-body p { margin: 5px 0 0; color: var(--queue-secondary); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
-.queue-logs-empty { display: flex; min-height: 210px; padding: 28px; align-items: center; justify-content: center; flex-direction: column; gap: 7px; color: var(--queue-tertiary); text-align: center; }
-.queue-logs-empty strong { color: var(--queue-text); font-size: 14px; }
-.queue-logs-empty span { max-width: 420px; color: var(--queue-secondary); font-size: 11px; line-height: 1.6; }
-.queue-logs-empty.is-error svg { color: var(--queue-orange); }
-.queue-logs-empty button, .queue-load-more { min-height: 36px; margin-top: 6px; padding: 0 13px; border: 1px solid var(--queue-separator); border-radius: 8px; color: var(--queue-text); background: var(--queue-card); cursor: pointer; font-size: 11px; }
-.queue-load-more { display: block; margin: 14px auto 0; }
-
-.queue-detail-backdrop { position: fixed; z-index: 10000; inset: 0; display: grid; padding: 18px; place-items: center; background: rgba(0, 0, 0, .42); }
-.queue-detail-dialog, .queue-confirm-dialog { --queue-card: #fff; --queue-position: #f5f5f7; --queue-text: #1d1d1f; --queue-secondary: #6e6e73; --queue-tertiary: #8e8e93; --queue-separator: #d2d2d7; --queue-blue: #007aff; --queue-soft-blue: #eaf3ff; --queue-orange: #b85c00; --queue-soft-orange: #fff1dc; --queue-red: #c9342c; --queue-soft-red: #ffefee; --queue-online: #087f73; --queue-soft-online: #e8f7f4; width: min(100%, 480px); max-height: min(680px, calc(100vh - 36px)); padding: 20px; overflow-y: auto; border: 1px solid var(--queue-separator); border-radius: 16px; color: var(--queue-text); background: var(--queue-card); box-shadow: 0 20px 54px rgba(0, 0, 0, .22); }
-:global(html.dark .queue-detail-dialog), :global(html.dark .queue-confirm-dialog) { --queue-card: #1c1c1e; --queue-position: #242426; --queue-text: #f5f5f7; --queue-secondary: #a1a1a6; --queue-tertiary: #8e8e93; --queue-separator: #38383a; --queue-blue: #0a84ff; --queue-soft-blue: #142b44; --queue-orange: #ffb35c; --queue-soft-orange: #3b2b13; --queue-red: #ff6961; --queue-soft-red: #3b1716; --queue-online: #63d8ca; --queue-soft-online: #143632; }
-.queue-detail-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.queue-detail-header > div { min-width: 0; }
-.queue-detail-header h2, .queue-confirm-dialog h2 { margin: 0; border: 0; overflow-wrap: anywhere; font-size: 22px; font-weight: 640; line-height: 1.3; letter-spacing: 0; }
-.queue-detail-header p { margin: 4px 0 0; color: var(--queue-secondary); font-size: 12px; }
-.queue-detail-header > button { display: grid; width: 38px; height: 38px; padding: 0; flex: 0 0 auto; place-items: center; border: 0; border-radius: 50%; color: var(--queue-secondary); background: var(--queue-position); cursor: pointer; }
-.queue-detail-pills { display: flex; margin-top: 16px; flex-wrap: wrap; gap: 7px; }
-.queue-detail-pills span { padding: 5px 8px; border-radius: 6px; color: var(--queue-secondary); background: var(--queue-position); font-size: 10px; line-height: 1.35; }
-.queue-detail-pills span.is-absence { color: var(--queue-orange); background: var(--queue-soft-orange); }
-.queue-detail-pills span.is-warning { color: var(--queue-red); background: var(--queue-soft-red); }
-.queue-detail-pills span.is-online { color: var(--queue-online); background: var(--queue-soft-online); }
-.queue-detail-arrangement { margin: 12px 0 0; padding: 9px 11px; border-radius: 8px; color: var(--queue-blue); background: var(--queue-soft-blue); font-size: 12px; font-weight: 570; line-height: 1.6; }
-.queue-arrangement-highlight { color: var(--queue-blue); font-weight: 570; }
-.queue-detail-check-in strong, .queue-online-check-in-notice b, .queue-self-main > p strong { font-weight: 640; }
-.queue-online-check-in-notice b, .queue-self-main > p strong { color: var(--queue-text); }
-.queue-detail-check-in { margin: 12px 0 0; padding: 9px 11px; border-radius: 8px; color: var(--queue-online); background: var(--queue-soft-online); font-size: 12px; line-height: 1.6; }
-.queue-detail-estimate-note { margin: 14px 0 0; color: var(--queue-secondary); font-size: 12px; line-height: 1.65; }
-.queue-detail-passing { margin: 12px 0 0; color: var(--queue-secondary); font-size: 12px; line-height: 1.6; }
-.queue-detail-skip-limit { margin: 12px 0 0; color: var(--queue-orange); font-size: 12px; font-weight: 570; line-height: 1.6; }
-.queue-detail-registration-list { display: grid; margin-top: 16px; gap: 8px; }
-.queue-detail-registration-list button { display: flex; min-width: 0; min-height: 54px; padding: 10px 12px; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--queue-separator); border-radius: 9px; color: var(--queue-text); background: var(--queue-position); text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease, transform .12s ease; }
-.queue-detail-preview { display: flex; min-width: 0; min-height: 54px; padding: 10px 12px; align-items: center; border: 1px solid color-mix(in srgb, var(--queue-tertiary) 18%, transparent); border-radius: 9px; color: var(--queue-secondary); background: var(--queue-disabled); }
-.queue-detail-preview span, .queue-detail-preview strong, .queue-detail-preview small { display: block; min-width: 0; }
-.queue-detail-preview strong { overflow: hidden; font-size: 12px; font-weight: 570; text-overflow: ellipsis; white-space: nowrap; }
-.queue-detail-preview small { margin-top: 3px; color: var(--queue-tertiary); font-size: 9px; }
-.queue-detail-registration-list button:active { transform: scale(.99); }
-.queue-detail-registration-list button.is-absence { border-color: color-mix(in srgb, var(--queue-orange) 18%, var(--queue-separator)); background: color-mix(in srgb, var(--queue-soft-orange) 72%, var(--queue-position)); }
-.queue-detail-registration-list button.is-warning { border-color: color-mix(in srgb, var(--queue-red) 18%, var(--queue-separator)); background: color-mix(in srgb, var(--queue-soft-red) 72%, var(--queue-position)); }
-.queue-detail-registration-list button.is-online { border-color: color-mix(in srgb, var(--queue-online) 20%, var(--queue-separator)); background: color-mix(in srgb, var(--queue-soft-online) 76%, var(--queue-position)); }
-.queue-detail-registration-list button > span { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
-.queue-detail-registration-list strong { overflow-wrap: anywhere; font-size: 13px; font-weight: 580; }
-.queue-detail-registration-list small { color: var(--queue-secondary); font-size: 10px; }
-.queue-detail-registration-list button.is-absence small { color: var(--queue-orange); }
-.queue-detail-registration-list button.is-warning small { color: var(--queue-red); }
-.queue-detail-registration-list button.is-online small { color: var(--queue-online); }
-.queue-detail-registration-list button.is-announced small { color: var(--queue-blue); font-weight: 570; }
-.queue-detail-registration-list button.is-passing small { color: var(--queue-blue); font-weight: 570; }
-.queue-detail-registration-list svg { flex: 0 0 auto; color: var(--queue-tertiary); }
-.queue-detail-metadata { margin: 18px 0 0; border-top: 1px solid var(--queue-separator); }
-.queue-detail-metadata > div { display: grid; min-height: 44px; padding: 9px 0; grid-template-columns: minmax(82px, auto) minmax(0, 1fr); align-items: center; gap: 16px; border-bottom: 1px solid var(--queue-separator); }
-.queue-detail-metadata dt, .queue-detail-metadata dd { margin: 0; font-size: 11px; line-height: 1.5; }
-.queue-detail-metadata dt { color: var(--queue-tertiary); }
-.queue-detail-metadata dd { overflow-wrap: anywhere; text-align: right; }
-.queue-detail-account-actions { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--queue-separator); }
-.queue-detail-action-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.queue-detail-action-heading strong, .queue-detail-action-heading span { display: block; }
-.queue-detail-action-heading strong { font-size: 13px; font-weight: 620; }
-.queue-detail-action-heading span { margin-top: 3px; color: var(--queue-secondary); font-size: 10px; line-height: 1.45; }
-.queue-detail-action-warning { margin: 12px 0 0; padding: 9px 10px; border-left: 3px solid var(--queue-orange); color: var(--queue-secondary); background: var(--queue-soft-orange); font-size: 10px; line-height: 1.5; }
-.queue-detail-action-group { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--queue-secondary); font-size: 10px; font-weight: 620; }
-.queue-detail-action-group::after { content: ''; flex: 1; height: 1px; background: var(--queue-separator); }
-.queue-detail-action-confirm.is-single { grid-template-columns: 1fr; }
-.queue-detail-action-warning-red { margin: 8px 0 0; padding: 9px 10px; border-left: 3px solid var(--queue-red); color: var(--queue-red); background: var(--queue-soft-red); font-size: 10px; line-height: 1.6; }
-.queue-detail-action-confirm button { min-height: 40px; padding: 7px 9px; border: 1px solid var(--queue-separator); border-radius: 8px; color: var(--queue-text); background: var(--queue-position); cursor: pointer; font-size: 11px; line-height: 1.35; }
-/* A confirmation of an operation with an icon carries it left of the words (OperationIcon.vue). */
-.queue-detail-action-confirm button.has-icon { display: flex; align-items: center; justify-content: center; gap: 6px; }
-.queue-detail-action-confirm button.is-danger:not(:disabled) { color: var(--queue-red) !important; }
-.queue-detail-action-confirm button:disabled { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
-.queue-detail-action-title { display: block; margin-top: 13px; font-size: 12px; font-weight: 620; }
-.queue-detail-log-row { display: flex; justify-content: flex-end; }
-.queue-detail-log-link { display: flex; min-height: 44px; padding: 0 2px; align-items: center; gap: 5px; border: 0; color: var(--queue-blue); background: none; cursor: pointer; font: inherit; font-size: 11px; font-weight: 570; }
-.queue-detail-action-detail, .queue-detail-action-note { margin: 7px 0 0; color: var(--queue-secondary); font-size: 10px; line-height: 1.6; }
-.queue-detail-action-note { color: var(--queue-orange); }
-.queue-detail-pair-passing { margin: 7px 0 6px; }
-.queue-detail-action-limit { margin: 7px 0 0; color: var(--queue-orange); font-size: 11px; font-weight: 570; line-height: 1.6; }
-.queue-detail-action-flow { margin-top: 13px; }
-.queue-detail-friend-pair-entry { display: flex; width: 100%; min-height: 52px; margin-top: 6px; padding: 9px 11px; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--queue-separator); border-radius: 9px; color: var(--queue-text); background: var(--queue-card); cursor: pointer; text-align: left; font: inherit; }
-.queue-detail-friend-pair-entry > span { display: grid; min-width: 0; gap: 3px; }
-.queue-detail-friend-pair-entry strong { font-size: 12px; font-weight: 620; line-height: 1.4; }
-.queue-detail-friend-pair-entry small { color: var(--queue-secondary); font-size: 10px; font-weight: 400; line-height: 1.55; }
-.queue-detail-friend-pair-entry > svg { flex: none; color: var(--queue-tertiary); }
-.queue-detail-friend-pair-entry.is-unavailable { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
-.queue-detail-friend-pair-entry.is-unavailable small { color: var(--queue-tertiary); }
-.queue-detail-friend-pair-entry:disabled { cursor: default; }
-.queue-detail-title-row { display: flex; align-items: flex-start; gap: 2px; }
-.queue-detail-title-row h2 { min-width: 0; }
-.queue-detail-title-row button { display: grid; width: 34px; height: 34px; margin-top: -2px; padding: 0; flex: none; place-items: center; border: 0; border-radius: 50%; color: var(--queue-blue); background: transparent; cursor: pointer; }
-.queue-detail-title-row button:hover { background: var(--queue-position); }
-.queue-detail-title-row button:disabled { color: var(--queue-tertiary); cursor: default; }
-.queue-detail-action-choices { display: grid; margin-top: 9px; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 7px; }
-.queue-detail-action-choices.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.queue-detail-action-choices button { min-height: 40px; padding: 7px 9px; border: 1px solid var(--queue-separator); border-radius: 8px; color: var(--queue-text); background: var(--queue-position); cursor: pointer; font-size: 11px; }
-.queue-detail-action-choices button.active { border-color: var(--queue-blue); color: var(--queue-blue); background: var(--queue-soft-blue); }
-.queue-detail-action-choices button:disabled { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
-.queue-detail-transfer-rows { display: grid; margin-top: 9px; gap: 7px; }
-.queue-detail-transfer-rows button { display: flex; min-height: 52px; padding: 9px 11px; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--queue-separator); border-radius: 8px; color: var(--queue-text); background: var(--queue-position); cursor: pointer; text-align: left; font: inherit; }
-.queue-detail-transfer-rows button.active { border-color: var(--queue-blue); background: var(--queue-soft-blue); }
-.queue-detail-transfer-rows button.is-unavailable { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
-.queue-detail-transfer-rows button:disabled { cursor: default; }
-.queue-detail-transfer-rows strong, .queue-detail-transfer-rows small { display: block; }
-.queue-detail-transfer-rows strong { font-size: 12px; font-weight: 620; line-height: 1.4; }
-.queue-detail-transfer-rows small { color: var(--queue-secondary); font-size: 10px; font-weight: 400; line-height: 1.5; }
-.queue-detail-transfer-rows button.active .queue-detail-transfer-row-main strong { color: var(--queue-blue); }
-.queue-detail-transfer-rows button.is-unavailable small { color: var(--queue-tertiary); }
-.queue-detail-transfer-row-main { display: grid; min-width: 0; gap: 2px; }
-.queue-detail-transfer-row-wait { display: grid; flex: none; gap: 2px; text-align: right; }
-.queue-detail-transfer-row-wait small { color: var(--queue-tertiary); }
-.queue-detail-action-confirm { display: grid; margin-top: 10px; grid-template-columns: 1fr 1.35fr; gap: 7px; }
-.queue-detail-action-confirm button.primary { border-color: var(--queue-blue); color: #fff; background: var(--queue-blue); }
-.queue-detail-action-confirm button.primary.is-danger:not(:disabled) { border-color: var(--queue-red) !important; color: #fff !important; background: var(--queue-red) !important; }
-.queue-detail-action-error, .queue-detail-action-notice { margin: 9px 0 0; padding: 8px 9px; border-radius: 7px; font-size: 10px; line-height: 1.5; }
-.queue-detail-action-error { color: var(--queue-red); background: var(--queue-soft-red); }
-.queue-detail-action-notice { color: var(--queue-online); background: var(--queue-soft-online); }
-.queue-detail-primary, .queue-detail-secondary { display: flex; width: 100%; min-height: 44px; margin-top: 17px; padding: 0 14px; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 9px; cursor: pointer; font-size: 12px; font-weight: 600; transition: filter .16s ease, transform .12s ease; }
-.queue-detail-primary:active, .queue-detail-secondary:active { transform: scale(.99); }
-.queue-detail-primary { color: #fff; background: var(--queue-blue); }
-.queue-detail-secondary { color: var(--queue-text); background: var(--queue-position); }
-.queue-detail-privacy { max-width: 34em; margin: 8px auto 0; color: var(--queue-tertiary); font-size: 10px; line-height: 1.5; text-align: center; text-wrap: balance; }
-
-.queue-version-dialog { width: min(100%, 460px); }
-.queue-system-details { margin-top: 17px; }
-.queue-system-details h3, .queue-version-section-title { margin: 0; border: 0; color: var(--queue-secondary); font-size: 10px; font-weight: 650; line-height: 1.4; }
-.queue-system-details dl { margin: 8px 0 0; border-top: 1px solid var(--queue-separator); }
-.queue-system-details dl > div { display: grid; min-height: 42px; padding: 8px 0; grid-template-columns: minmax(80px, auto) minmax(0, 1fr); align-items: center; gap: 16px; border-bottom: 1px solid var(--queue-separator); }
-.queue-system-details dt, .queue-system-details dd { margin: 0; font-size: 10px; line-height: 1.5; }
-.queue-system-details dt { color: var(--queue-tertiary); }
-.queue-system-details dd { overflow-wrap: anywhere; text-align: right; }
-.queue-version-section-title { margin-top: 18px; }
-.queue-version-loading { display: flex; min-height: 170px; align-items: center; justify-content: center; flex-direction: column; gap: 10px; color: var(--queue-secondary); font-size: 11px; }
-.queue-version-error { margin: 16px 0 0; padding: 10px 11px; border-left: 3px solid var(--queue-orange); color: var(--queue-secondary); background: var(--queue-soft-orange); font-size: 10px; line-height: 1.55; }
-.queue-version-list { margin-top: 8px; border-top: 1px solid var(--queue-separator); }
-.queue-version-list > section { padding: 13px 0; border-bottom: 1px solid var(--queue-separator); }
-.queue-version-list > section > header { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; }
-.queue-version-list > section > header strong { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
-.queue-version-list > section > header span { padding: 4px 7px; flex: 0 0 auto; border-radius: 6px; color: var(--queue-secondary); background: var(--queue-position); font-size: 9px; font-weight: 620; }
-.queue-version-list > section > header span.is-latest { color: #248a3d; background: color-mix(in srgb, #34c759 12%, var(--queue-card)); }
-.queue-version-list > section > header span.is-update-available { color: var(--queue-orange); background: var(--queue-soft-orange); }
-.queue-version-list > section > header span.is-ahead { color: var(--queue-blue); background: var(--queue-soft-blue); }
-.queue-version-list dl { display: grid; margin: 9px 0 0; gap: 5px; }
-.queue-version-list dl > div { display: grid; grid-template-columns: minmax(74px, auto) minmax(0, 1fr); gap: 14px; }
-.queue-version-list dt, .queue-version-list dd { margin: 0; font-size: 10px; line-height: 1.45; }
-.queue-version-list dt { color: var(--queue-tertiary); }
-.queue-version-list dd { overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
-.queue-mobile-download { text-decoration: none; }
-.queue-version-caption, .queue-version-notice { margin: 6px 0 0; color: var(--queue-secondary); font-size: 11px; line-height: 1.6; }
-
-.queue-online-dialog { width: min(100%, 520px); }
-.queue-online-form { display: grid; margin-top: 18px; gap: 16px; }
-.queue-online-field { display: grid; gap: 7px; }
-.queue-online-field > span, .queue-online-options legend { color: var(--queue-secondary); font-size: 11px; font-weight: 580; line-height: 1.4; }
-.queue-online-field input { width: 100%; height: 46px; padding: 0 13px; border: 1px solid var(--queue-separator); border-radius: 9px; outline: 0; color: var(--queue-text); background: var(--queue-position); font: inherit; font-size: 13px; letter-spacing: 0; transition: border-color .16s ease, box-shadow .16s ease, background .16s ease; }
-.queue-online-field input:focus { border-color: var(--queue-blue); background: var(--queue-card); box-shadow: 0 0 0 3px color-mix(in srgb, var(--queue-blue) 14%, transparent); }
-.queue-online-field input::placeholder { color: var(--queue-tertiary); }
-.queue-online-options { min-width: 0; margin: 0; padding: 0; border: 0; }
-.queue-online-options legend { margin-bottom: 7px; padding: 0; }
-.queue-online-machine-groups { display: grid; gap: 11px; }
-.queue-online-machine-groups section { min-width: 0; }
-.queue-online-machine-groups h3 { margin: 0 0 6px; border: 0; color: var(--queue-tertiary); font-size: 9px; font-weight: 620; line-height: 1.4; }
-.queue-online-machine-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px; }
-.queue-online-preference-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.queue-online-preference-options.is-stacked { grid-template-columns: minmax(0, 1fr); }
-.queue-online-preference-option { min-width: 0; border: 1px solid var(--queue-separator); border-radius: 9px; background: var(--queue-position); }
-.queue-online-preference-option.active { border-color: color-mix(in srgb, var(--queue-blue) 62%, var(--queue-separator)); background: var(--queue-soft-blue); }
-.queue-online-preference-options .queue-online-preference-option > button { width: 100%; border: 0; background: transparent; }
-.queue-online-preference-option > .solo-pass-tick-box { margin: 0 11px 10px; }
-.queue-online-solo-default { display: grid; gap: 8px; }
-.queue-online-solo-default > p { margin: 0; color: var(--queue-secondary); font-size: 12px; line-height: 1.5; }
-.queue-online-solo-default > .solo-pass-tick-box { padding: 10px 11px; border: 1px solid var(--queue-separator); border-top: 1px solid var(--queue-separator); border-radius: 9px; background: var(--queue-position); }
-.queue-online-machine-options button, .queue-online-preference-options button { display: flex; min-width: 0; min-height: 62px; padding: 10px 11px; justify-content: center; flex-direction: column; border: 1px solid var(--queue-separator); border-radius: 9px; color: var(--queue-text); background: var(--queue-position); text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease, transform .12s ease; }
-.queue-online-machine-options button:active:not(:disabled), .queue-online-preference-options button:active { transform: scale(.99); }
-.queue-online-machine-options button.active, .queue-online-preference-options button.active { border-color: color-mix(in srgb, var(--queue-blue) 62%, var(--queue-separator)); background: var(--queue-soft-blue); }
-.queue-online-machine-options button:disabled { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
-.queue-online-machine-options strong, .queue-online-machine-options span, .queue-online-machine-options small, .queue-online-preference-options strong, .queue-online-preference-options span { display: block; }
-.queue-online-machine-options strong, .queue-online-preference-options strong { font-size: 12px; font-weight: 610; line-height: 1.4; }
-.queue-online-machine-options span, .queue-online-preference-options span { margin-top: 4px; color: var(--queue-secondary); font-size: 9px; line-height: 1.45; }
-.queue-online-machine-options small { margin-top: 5px; color: var(--queue-online); font-size: 9px; font-weight: 610; line-height: 1.35; }
-.queue-online-machine-options button:disabled span { color: var(--queue-tertiary); }
-.queue-online-machine-options button:disabled small { color: var(--queue-tertiary); }
-/* One machine per row, as the terminal lists them: what waits there on the left, the wait of a new registration or a grey badge on the right. */
-.queue-online-machine-options.is-rows { grid-template-columns: minmax(0, 1fr); }
-.queue-online-machine-options.is-rows button { align-items: center; justify-content: space-between; flex-direction: row; gap: 12px; }
-.queue-online-machine-options.is-rows .queue-online-machine-main { min-width: 0; margin-top: 0; }
-.queue-online-machine-options.is-rows .queue-online-machine-wait { margin-top: 0; flex: none; text-align: right; }
-.queue-online-machine-options.is-rows .queue-online-machine-wait small { margin-top: 0; color: var(--queue-tertiary); font-weight: 400; }
-.queue-online-machine-options.is-rows .queue-online-machine-wait strong { margin-top: 2px; }
-.queue-online-machine-options.is-rows .queue-online-machine-badge { margin-top: 0; padding: 3px 8px; flex: none; border-radius: 100px; color: var(--queue-secondary); background: color-mix(in srgb, var(--queue-tertiary) 18%, transparent); font-weight: 570; }
-.queue-online-recommended { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 100px; color: var(--queue-blue); background: color-mix(in srgb, var(--queue-blue) 13%, transparent); font-size: 9px; font-style: normal; font-weight: 610; line-height: 1.5; vertical-align: 1px; }
-.queue-online-wait-summary { display: grid; padding: 11px 12px; gap: 2px; border: 1px solid var(--queue-separator); border-radius: 9px; background: var(--queue-position); }
-.queue-online-wait-summary span { color: var(--queue-secondary); font-size: 10px; line-height: 1.45; }
-.queue-online-wait-summary strong { font-size: 15px; font-weight: 640; line-height: 1.4; }
-.queue-online-wait-summary small { color: var(--queue-tertiary); font-size: 10px; line-height: 1.5; }
-.queue-online-profile { margin: 0; border-top: 1px solid var(--queue-separator); }
-.queue-online-profile > div { display: grid; min-height: 42px; padding: 8px 0; grid-template-columns: minmax(92px, auto) minmax(0, 1fr); align-items: center; gap: 14px; border-bottom: 1px solid var(--queue-separator); }
-.queue-online-profile dt, .queue-online-profile dd { margin: 0; font-size: 11px; line-height: 1.5; }
-.queue-online-profile dt { color: var(--queue-tertiary); }
-.queue-online-profile dd { overflow-wrap: anywhere; text-align: right; }
-.queue-online-gender { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
-.queue-online-gender > span { color: var(--queue-tertiary); font-size: 15px; font-weight: 650; }
-.queue-online-gender.is-male > span { color: #1677d2; }
-.queue-online-gender.is-female > span { color: #d7558b; }
-.queue-online-check-in-notice { display: flex; padding: 11px 12px; align-items: flex-start; gap: 9px; border-left: 3px solid var(--queue-online); color: var(--queue-online); background: var(--queue-soft-online); }
-.queue-online-check-in-notice > svg { margin-top: 1px; flex: 0 0 auto; }
-.queue-online-check-in-notice p { margin: 0; }
-.queue-online-check-in-notice strong, .queue-online-check-in-notice span { display: block; }
-.queue-online-check-in-notice strong { font-size: 11px; font-weight: 640; line-height: 1.45; }
-.queue-online-check-in-notice span { margin-top: 2px; color: var(--queue-secondary); font-size: 10px; line-height: 1.55; }
-.queue-online-other-notice { display: flex; padding: 11px 12px; align-items: flex-start; gap: 9px; border-left: 3px solid var(--queue-orange); color: var(--queue-orange); background: var(--queue-soft-orange); }
-.queue-online-other-notice > svg { margin-top: 1px; flex: 0 0 auto; }
-.queue-online-other-notice p { margin: 0; }
-.queue-online-other-notice strong, .queue-online-other-notice span { display: block; }
-.queue-online-other-notice strong { font-size: 11px; font-weight: 640; line-height: 1.45; }
-.queue-online-other-notice span { margin-top: 2px; color: var(--queue-secondary); font-size: 10px; line-height: 1.55; }
-.queue-online-capacity-notice { display: flex; padding: 11px 12px; align-items: flex-start; gap: 9px; border-left: 3px solid var(--queue-blue); color: var(--queue-blue); background: var(--queue-soft-blue); }
-.queue-online-capacity-notice > svg { margin-top: 1px; flex: 0 0 auto; }
-.queue-online-capacity-notice p { margin: 0; }
-.queue-online-capacity-notice strong, .queue-online-capacity-notice span { display: block; }
-.queue-online-capacity-notice strong { font-size: 11px; font-weight: 640; line-height: 1.45; }
-.queue-online-capacity-notice span { margin-top: 2px; color: var(--queue-secondary); font-size: 10px; line-height: 1.55; }
-.queue-machine-metadata { margin-top: 16px; }
-.queue-online-error { margin: -4px 0 0; padding: 9px 10px; border-radius: 7px; color: var(--queue-red); background: var(--queue-soft-red); font-size: 10px; line-height: 1.5; }
-.queue-online-primary, .queue-online-secondary { display: flex; width: 100%; min-height: 44px; padding: 0 14px; align-items: center; justify-content: center; border: 0; border-radius: 9px; cursor: pointer; font-size: 12px; font-weight: 600; }
-.queue-online-primary { color: #fff; background: var(--queue-blue); }
-.queue-online-secondary { color: var(--queue-text); background: var(--queue-position); }
-.queue-online-primary:disabled { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
-.queue-online-hint { max-width: 38em; margin: -8px auto 0; color: var(--queue-tertiary); font-size: 9px; line-height: 1.5; text-align: center; }
-.queue-online-actions { display: grid; grid-template-columns: 1fr 1.35fr; gap: 8px; }
-.queue-online-actions button { min-height: 44px; border: 0; border-radius: 9px; color: var(--queue-text); background: var(--queue-position); cursor: pointer; font-size: 11px; font-weight: 590; }
-.queue-online-actions button.primary { color: #fff; background: var(--queue-blue); }
-.queue-online-actions button:disabled { color: var(--queue-tertiary); background: var(--queue-disabled); cursor: default; }
-.queue-online-other-button { margin-top: 0; border: 1px solid var(--queue-separator); }
-.queue-online-result { display: flex; min-height: 250px; padding: 24px 4px 4px; align-items: center; justify-content: center; flex-direction: column; text-align: center; }
-.queue-online-result-icon { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 50%; color: var(--queue-blue); background: var(--queue-soft-blue); }
-.queue-online-result-icon.is-information { color: var(--queue-online); background: var(--queue-soft-online); }
-.queue-online-result.is-success .queue-online-result-icon { color: #248a3d; background: color-mix(in srgb, #34c759 12%, var(--queue-card)); }
-.queue-online-result.is-rejected .queue-online-result-icon { color: var(--queue-red); background: var(--queue-soft-red); }
-.queue-online-result > strong { margin-top: 14px; font-size: 16px; font-weight: 640; line-height: 1.4; }
-.queue-online-result > p { max-width: 38em; margin: 6px 0 0; color: var(--queue-secondary); font-size: 11px; line-height: 1.65; }
-.queue-online-result > .queue-online-check-in-notice { width: 100%; margin-top: 16px; text-align: left; }
-.queue-online-result > .queue-online-primary, .queue-online-result > .queue-online-secondary { margin-top: 18px; }
-.queue-confirm-dialog { width: min(100%, 420px); }
-.queue-confirm-dialog p { margin: 8px 0 0; color: var(--queue-secondary); font-size: 12px; line-height: 1.65; }
-.queue-confirm-dialog > div { display: grid; margin-top: 18px; grid-template-columns: 1fr 1fr; gap: 8px; }
-.queue-confirm-dialog button { min-height: 42px; border: 0; border-radius: 9px; color: var(--queue-text); background: var(--queue-position); cursor: pointer; font-size: 11px; font-weight: 580; }
-.queue-confirm-dialog button.primary { color: #fff; background: var(--queue-blue); }
-.queue-dialog-enter-active, .queue-dialog-leave-active { transition: opacity .18s ease; }
-.queue-dialog-enter-active .queue-detail-dialog, .queue-dialog-enter-active .queue-confirm-dialog, .queue-dialog-leave-active .queue-detail-dialog, .queue-dialog-leave-active .queue-confirm-dialog { transition: transform .2s ease, opacity .18s ease; }
-.queue-dialog-enter-from, .queue-dialog-leave-to { opacity: 0; }
-.queue-dialog-enter-from .queue-detail-dialog, .queue-dialog-enter-from .queue-confirm-dialog, .queue-dialog-leave-to .queue-detail-dialog, .queue-dialog-leave-to .queue-confirm-dialog { opacity: 0; transform: translateY(8px) scale(.985); }
-.queue-footer { min-height: 38px; padding: 14px 4px 0; color: var(--queue-tertiary); font-size: 11px; text-align: center; }
-.queue-footer.is-error { color: var(--queue-orange); }
-
-@media (min-width: 620px) {
-  .queue-header { align-items: flex-end; flex-direction: row; justify-content: space-between; }
-  .queue-toolbar { width: auto; align-items: center; flex-direction: row; }
-  .queue-view-tabs { width: 190px; }
-  .queue-system { width: auto; grid-template-columns: auto minmax(92px, auto) auto; }
-  .queue-position-list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-  .queue-machine-list.is-single .queue-position-list {
-    grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
-  }
-  .queue-machine-list.is-single .queue-position-list:has(> .queue-position:nth-child(2):last-child) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .queue-position.is-playing { grid-column: 1 / -1; }
-  .queue-position.is-playing .queue-registration-grid:has(> .queue-overtime):has(> .queue-registration + .queue-registration) {
-    grid-template-columns: minmax(0, 1.25fr) repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 820px) {
-  .queue-panel { padding-top: 12px; }
-  .queue-heading h1 { font-size: 38px; }
-}
-
-@media (min-width: 1100px) {
-  .queue-machine-list { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-  .queue-machine-list.is-single { grid-template-columns: minmax(0, 1fr); }
-}
-
-@media (max-width: 619px) {
-  .queue-position.is-playing .queue-registration-grid:has(> .queue-overtime) > .queue-overtime {
-    grid-column: 1 / -1;
-  }
-  .queue-position.is-playing .queue-overtime + .queue-registration:last-child {
-    grid-column: 1 / -1;
-  }
-  .queue-self { grid-template-columns: 38px minmax(0, 1fr); padding: 15px; }
-  .queue-self-icon { width: 38px; height: 38px; }
-  .queue-self-clear { grid-column: 2; justify-self: start; padding: 4px 0; }
-  .queue-self-account-badge { grid-column: 2; justify-self: start; }
-  .queue-logs { padding: 15px; }
-  /* Stale data: the warning below says 队列数据已过期, so the top row does not repeat it and
-     leaves the room to the time (maintainer, 2026-11-29: “去掉重复的状态”). */
-  .queue-system.is-stale { grid-template-columns: minmax(0, 1fr) auto; }
-  .queue-system.is-stale .queue-system-status { display: none; }
-  .queue-logs-header { align-items: stretch; flex-direction: column; }
-  .queue-log-filters button { padding: 0 3px; font-size: 9px; }
-  .queue-log-list li { grid-template-columns: 1fr; gap: 7px; }
-  .queue-log-time { display: flex; align-items: center; gap: 7px; }
-  .queue-log-time span { margin: 0; }
-  .queue-detail-backdrop { padding: 10px; align-items: end; }
-  .queue-detail-dialog, .queue-confirm-dialog { width: 100%; max-height: calc(100vh - 20px); padding: 18px; border-radius: 14px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spinning { animation: none; }
-  .queue-dialog-enter-active, .queue-dialog-leave-active,
-  .queue-dialog-enter-active .queue-detail-dialog, .queue-dialog-enter-active .queue-confirm-dialog,
-  .queue-dialog-leave-active .queue-detail-dialog, .queue-dialog-leave-active .queue-confirm-dialog { transition: none; }
-}
-
-@keyframes queue-spin { to { transform: rotate(360deg); } }
-</style>
